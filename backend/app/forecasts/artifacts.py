@@ -5,7 +5,7 @@ from typing import Any
 
 from shapely.geometry import shape
 
-from app.engines.contracts import DetectionResult, ForecastConfig, ForecastResult, PlannerResult
+from app.engines.contracts import DetectionResult, ForecastConfig, ForecastResult, PlannerResult, UnsupportedManifestSource
 from app.forecasts.models import ForecastSnapshot, experiment_observations
 from app.geodata.models import ObservationGeometry, Point
 
@@ -73,8 +73,10 @@ def build_artifacts(
         forecast.reference_time != publication.config.reference_time
         or forecast.horizon_s != publication.config.horizon_s
         or forecast.metric_crs != inputs.metric_crs
+        or forecast.bounds != inputs.bounds
+        or detection.bounds != inputs.bounds
     ):
-        raise ValueError("Engine output differs from the input reference time, horizon, or metric CRS.")
+        raise ValueError("Engine output differs from the input reference time, horizon, metric CRS, or scenario bounds.")
 
     artifacts: list[Artifact] = []
     layers: list[dict] = []
@@ -102,15 +104,17 @@ def build_artifacts(
          for item in observations],
         {item.source_id for item in observations}, {item.provenance for item in observations}, "observation_time",
     )
-    forecast_sources = {*detection.source_ids, inputs.wind.source_id}
-    forecast_sources.update(layer.source_id for layer in (inputs.terrain, inputs.land_cover) if layer is not None)
+    forecast_sources = (
+        set(forecast.metadata.source_ids) if forecast.metadata is not None
+        else {*detection.source_ids, inputs.wind.source_id}
+    )
     add_layer(
         "hazard_forecast", "Modeled hazard",
         [_feature(_public_geometry(frame.geometry), {
             "forecast_id": publication.forecast_id, "offset_s": frame.offset_s,
             "valid_at": utc(forecast.reference_time + timedelta(seconds=frame.offset_s)),
             "result_type": "model_output", "provenance": forecast.provenance,
-        }) for frame in forecast.frames],
+        }) for frame in forecast.frames if frame.geometry is not None],
         forecast_sources, {forecast.provenance}, "forecast_frames",
     )
 
@@ -138,6 +142,10 @@ def build_artifacts(
             {item.source for item in snapshot.destinations}, {item.provenance for item in snapshot.destinations},
         )
 
+    used_sources = {source_id for layer in layers for source_id in layer["source_ids"]}
+    manifest_sources = tuple(source for source in inputs.sources if source.source_id in used_sources)
+    if any(source.provenance == "modeled" for source in manifest_sources):
+        raise UnsupportedManifestSource()
     manifest = {
         "schema_version": "1.0", "forecast_id": publication.forecast_id,
         "incident_id": publication.incident_id, "scenario_id": publication.scenario_id,
@@ -149,7 +157,7 @@ def build_artifacts(
             {**source.model_dump(mode="json", include={
                 "source_id", "name", "provenance", "dataset_reference", "observed_at",
             }), "received_at": utc(source.available_at) if source.available_at else None}
-            for source in inputs.sources
+            for source in manifest_sources
         ],
         "limitations": list(dict.fromkeys((*detection.limitations, *forecast.limitations, *planner.limitations))),
         "layers": layers,

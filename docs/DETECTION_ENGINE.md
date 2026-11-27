@@ -55,7 +55,7 @@ For P0, `initial_hazard` and `spread_seeds` refer to the same geometries. The fo
 
 `detect(HazardInputs, Observation, datetime) -> DetectionResult` conforms to the existing protocol. It accepts typed models and leaves input objects intact. The result preserves the original fields and adds ordered seed observation IDs, typed observation timings, unconfirmed thermal observations, and typed source coverage. `source_ids` identifies the seed source. Timings and source coverage describe the validated observations supplied to Detection, including observations from other acquisitions.
 
-`DetectionError` subclasses carry stable codes for insufficient seeds, invalid initial selection, unverified availability, inconsistent coverage, invalid geometry, incompatible provenance, invalid reference time, and invalid inputs. The orchestrator persists the code with the corresponding fixed public message in the existing `error.code` and `error.message` fields. The standard application composition registers Detection, and jobs still return `engine_unavailable` while Forecast and Planner remain unavailable.
+`DetectionError` subclasses carry stable codes for insufficient seeds, invalid initial selection, unverified availability, inconsistent coverage, invalid geometry, incompatible provenance, invalid reference time, and invalid inputs. The orchestrator persists the code with the corresponding fixed public message in the existing `error.code` and `error.message` fields. The standard WW-02.2 composition registers Detection and Forecast, and jobs return `engine_unavailable` while Planner remains unavailable. [Forecast Engine](FORECAST_ENGINE.md)
 
 ## Computational complexity
 

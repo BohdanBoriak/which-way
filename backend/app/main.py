@@ -12,6 +12,7 @@ from pydantic import BaseModel, ValidationError
 from app.config import private_storage, public_artifacts_storage
 from app.engines.contracts import Engines
 from app.engines.detection import detect
+from app.engines.forecast import forecast
 from app.forecasts.models import ErrorDetail, ForecastAccepted, ForecastStatus, StartForecast
 from app.forecasts.orchestrator import ForecastOrchestrator, WorkerUnavailable
 from app.forecasts.publisher import ForecastPublisher
@@ -55,7 +56,7 @@ def create_app(
     scenes = load_scenarios(storage)
     store = IncidentStore(storage / "incidents.sqlite3")
     jobs = ForecastRepository(store.database)
-    orchestrator = ForecastOrchestrator(jobs, ForecastPublisher(artifacts), engines or Engines(detection=detect))
+    orchestrator = ForecastOrchestrator(jobs, ForecastPublisher(artifacts), engines or Engines(detection=detect, forecast=forecast))
     client_errors = {404: {"model": ErrorResponse}, 422: {"model": ErrorResponse}}
 
     @asynccontextmanager
