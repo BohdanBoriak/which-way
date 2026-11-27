@@ -1,0 +1,120 @@
+import Ajv2020, { type ValidateFunction } from 'ajv/dist/2020.js'
+import addFormats from 'ajv-formats'
+import type { Feature, FeatureCollection, LineString, MultiPolygon, Point, Polygon } from 'geojson'
+import geoSchema from '../../../contracts/schemas/geojson.schema.json?raw'
+import manifestSchema from '../../../contracts/schemas/forecast-manifest.schema.json?raw'
+import { ApiError, artifactGet } from '../api/client'
+import { api } from '../api/operations'
+import type { Bounds, Destination, DestinationProperties, Observation, Provenance, ScenarioType, Source } from '../api/types'
+
+type Properties = { provenance: Provenance; forecast_id?: string }
+type HazardProperties = { forecast_id: string; offset_s: number; valid_at: string; provenance: 'modeled' | 'synthetic' }
+export type RoadStatus = 'already_affected' | 'predicted_affected' | 'not_affected_within_horizon' | 'unknown'
+export type RoadProperties = {
+  edge_id: string
+  forecast_id: string
+  availability_status: RoadStatus
+  seconds_to_hazard: number | null
+  hazard_arrival_time: string | null
+  provenance: 'modeled' | 'synthetic'
+}
+export type ObservationType = 'thermal_anomaly' | 'active_fire' | 'burned_area' | 'synthetic_ignition'
+type ObservationProperties = Observation & { observation_type: ObservationType; provenance: 'observed' | 'synthetic' }
+type Collection<Role, G extends Point | LineString | Polygon | MultiPolygon, P> =
+  FeatureCollection<G, P> & { role: Role; forecast_id: string }
+export type ForecastLayer =
+  | Collection<'observations', Point | Polygon | MultiPolygon, ObservationProperties>
+  | Collection<'hazard_forecast', Polygon | MultiPolygon, HazardProperties>
+  | Collection<'road_clock', LineString, RoadProperties>
+  | Collection<'evacuation_points', Point, DestinationProperties>
+export type LayerRole = ForecastLayer['role']
+export type Manifest = {
+  schema_version: '1.0'
+  forecast_id: string
+  incident_id: string
+  scenario_id: string
+  scenario_type: ScenarioType
+  hazard_type: 'wildfire'
+  created_at: string
+  forecast_reference_time: string
+  forecast_horizon_s: number
+  forecast_step_s: number
+  bounds: Bounds
+  model: { name: string; version: string } | null
+  sources: Array<Source & Pick<Observation, 'observed_at' | 'received_at'>>
+  limitations: string[]
+  layers: { id: string; title: string; role: LayerRole; url: string; provenance: Provenance[]; source_ids: string[] }[]
+}
+export type ForecastData = { manifest: Manifest; layers: ForecastLayer[] }
+
+const ajv = new Ajv2020({ strict: false })
+addFormats(ajv, ['date-time'])
+ajv.addSchema(JSON.parse(geoSchema), 'https://which-way.local/contracts/geojson.schema.json')
+const validateLayer = ajv.getSchema('https://which-way.local/contracts/geojson.schema.json') as ValidateFunction<ForecastLayer>
+const validateManifest = ajv.addSchema(
+  JSON.parse(manifestSchema), 'https://which-way.local/contracts/forecast-manifest.schema.json',
+).getSchema('https://which-way.local/contracts/forecast-manifest.schema.json') as ValidateFunction<Manifest>
+
+function invalid(message: string): never {
+  throw new ApiError(`Forecast unavailable: ${message}`)
+}
+
+export async function loadForecastData(
+  expected: { forecast_id: string; incident_id: string; scenario_id: string },
+  signal?: AbortSignal,
+): Promise<ForecastData> {
+  const forecast = await api.forecast(expected.forecast_id, signal)
+  const directory = `/data/forecasts/${expected.forecast_id}/`
+  if (forecast.forecast_id !== expected.forecast_id || forecast.incident_id !== expected.incident_id) {
+    invalid('forecast status does not match the incident and forecast')
+  }
+  if (forecast.status !== 'completed') invalid('the forecast is not published')
+  if (forecast.manifest_url !== `${directory}manifest.json`) invalid('manifest URL does not match the forecast')
+
+  const manifest = await artifactGet(forecast.manifest_url, signal)
+  if (!validateManifest(manifest)) invalid('invalid manifest')
+  if (manifest.forecast_id !== expected.forecast_id || manifest.incident_id !== expected.incident_id
+    || manifest.scenario_id !== expected.scenario_id) invalid('manifest identifiers do not match')
+  const reference = Date.parse(manifest.forecast_reference_time)
+  const step = manifest.forecast_step_s
+  const horizon = manifest.forecast_horizon_s
+  const [west, south, east, north] = manifest.bounds
+  if (horizon % step || west >= east || south >= north) invalid('invalid forecast bounds or timeline')
+  if (new Set(manifest.layers.map((layer) => layer.role)).size !== manifest.layers.length
+    || new Set(manifest.layers.map((layer) => layer.id)).size !== manifest.layers.length) invalid('duplicate layers')
+
+  const layers = await Promise.all(manifest.layers.map(async (entry) => {
+    if (!entry.url.startsWith(directory)) invalid(`layer ${entry.role} points to a different forecast`)
+    const layer = await artifactGet(entry.url, signal)
+    if (!validateLayer(layer) || layer.forecast_id !== expected.forecast_id || layer.role !== entry.role) {
+      invalid(`invalid or mismatched ${entry.role} layer`)
+    }
+    const features: Feature<GeoJSON.Geometry, Properties>[] = layer.features
+    for (const { properties } of features) {
+      if (properties.forecast_id !== undefined && properties.forecast_id !== expected.forecast_id) {
+        invalid(`feature in ${entry.role} belongs to another forecast`)
+      }
+      if (!entry.provenance.includes(properties.provenance)) invalid(`inconsistent ${entry.role} provenance`)
+    }
+    if (layer.role === 'hazard_forecast' && layer.features.some(({ properties }) => {
+      const offset = properties.offset_s
+      return offset > horizon || offset % step !== 0 || Date.parse(properties.valid_at) !== reference + offset * 1000
+    })) invalid('hazard forecast contains an invalid frame')
+    if (layer.role === 'road_clock' && layer.features.some(({ properties }) => {
+      const arrival = properties.hazard_arrival_time === null ? null : Date.parse(properties.hazard_arrival_time)
+      if (properties.availability_status === 'already_affected') return arrival !== null && arrival > reference
+      if (properties.availability_status !== 'predicted_affected') return false
+      const offset = properties.seconds_to_hazard!
+      return offset > horizon || arrival !== reference + offset * 1000
+    })) invalid('Road Clock contains an invalid arrival time')
+    return layer
+  }))
+  return { manifest, layers }
+}
+
+export function forecastDestinations(data: ForecastData | undefined): Destination[] {
+  const layer = data?.layers.find((layer) => layer.role === 'evacuation_points')
+  return layer?.features.map(({ geometry, properties }) => ({
+    ...properties, position: { type: geometry.type, coordinates: [geometry.coordinates[0]!, geometry.coordinates[1]!] },
+  })) ?? []
+}

@@ -1,0 +1,92 @@
+// API shapes from contracts/openapi.yaml and its referenced GeoJSON schema.
+export type Position = [longitude: number, latitude: number]
+export type Bounds = [west: number, south: number, east: number, north: number]
+export type Point = { type: 'Point'; coordinates: Position }
+export type LineString = { type: 'LineString'; coordinates: Position[] }
+export type ScenarioType = 'historical' | 'current' | 'synthetic'
+export type Provenance = 'observed' | 'modeled' | 'synthetic'
+export type Source = {
+  source_id: string
+  name: string
+  provenance: 'observed' | 'synthetic'
+  dataset_reference: string
+}
+export type Observation = {
+  observation_id: string
+  source_id: string
+  observed_at: string
+  received_at: string
+}
+export type DestinationProperties = {
+  destination_id: string
+  name: string
+  source: string
+  provenance: 'observed' | 'synthetic'
+  verification_status: 'demonstration' | 'unverified' | 'officially_verified'
+}
+export type Destination = DestinationProperties & { position: Point }
+export type Scenario = {
+  scenario_id: string
+  name: string
+  description: string
+  hazard_type: 'wildfire'
+  scenario_type: ScenarioType
+  bounds: Bounds
+  reference_time: string
+  data_sources: Source[]
+}
+export type ScenarioDetail = Scenario & {
+  initial_observations: Observation[]
+  demonstration_start_positions: { id: string; name: string; position: Point; provenance: 'synthetic' }[]
+  evacuation_points: Destination[]
+}
+export type Incident = { incident_id: string; scenario_id: string; created_at: string } &
+  ({ status: 'created'; forecast_id: null } | { status: 'active'; forecast_id: string })
+export type StartForecast = {
+  initial_observation:
+    | { kind: 'catalog_observation'; source_id: string; observation_id: string }
+    | { kind: 'synthetic_ignition'; position: Point; observed_at: string }
+  forecast_reference_time: string
+  forecast_horizon_s: number
+  forecast_step_s: number
+  demo_weather_override?: { demonstration_only: true; wind_speed_m_s: number; wind_from_deg: number }
+}
+export type ErrorDetail = { code: string; message: string }
+export type Forecast = { forecast_id: string; incident_id: string; created_at: string } &
+  ({ status: 'pending' | 'running' } | { status: 'completed'; manifest_url: string } |
+   { status: 'failed'; error: ErrorDetail })
+export type RouteRequest = {
+  incident_id: string
+  forecast_id: string
+  origin: Point
+  departure_time: string
+  travel_mode: 'driving'
+  destination_id?: string
+}
+export type RouteResult = { forecast_id: string; warnings: string[] } &
+  ({
+    status: 'route_found'
+    geometry: LineString
+    destination: Destination
+    distance_m: number
+    duration_s: number
+    estimated_arrival_time: string
+    minimum_time_margin_s?: number
+  } | { status: 'no_route' | 'insufficient_data'; reason: string })
+type AlertDemonstration = { specification_version: '1.2'; demonstration_only: true }
+type AlertFields = {
+  hazard_type: 'wildfire'
+  area: { center: Point; semi_major_axis_m: number; semi_minor_axis_m: number; azimuth_deg: number }
+  onset_time: string
+  recommended_action: 'evacuate'
+}
+type AlertValidation = { validation: { status: 'valid'; warnings: string[] } }
+export type EncodeAlertRequest = AlertDemonstration & {
+  reference_time: string
+  alert: AlertFields & { duration_s: number }
+}
+export type DecodeAlertRequest = AlertDemonstration & { reference_time: string; encoded_message: string }
+export type EncodeAlertResult = AlertDemonstration & AlertValidation & { encoded_message: string }
+export type DecodeAlertResult = AlertDemonstration & AlertValidation & {
+  alert: AlertFields & { duration_band: 'unknown' | 'under_6_hours' | 'between_6_and_12_hours' | 'between_12_and_24_hours' }
+}

@@ -16,6 +16,7 @@ const props = withDefaults(
     center?: LngLatLike
     zoom?: number
     label?: string
+    offline?: boolean
   }>(),
   {
     styleUrl: DEFAULT_STYLE_URL,
@@ -34,17 +35,27 @@ const error = ref<string | null>(null)
 onMounted(() => {
   if (!container.value) return
   try {
+    let mapLoaded = false
     const instance = new MapLibreMap({
       container: container.value,
-      style: props.styleUrl,
+      style: props.offline ? {
+        version: 8,
+        sources: {},
+        layers: [{ id: 'background', type: 'background', paint: { 'background-color': '#e8edf0' } }],
+      } : props.styleUrl,
       center: props.center,
       zoom: props.zoom,
     })
     instance.addControl(new NavigationControl(), 'top-right')
-    instance.on('load', () => emit('ready', instance))
+    instance.on('load', () => {
+      mapLoaded = true
+      error.value = null
+      emit('ready', instance)
+    })
     instance.on('error', (event: { error?: unknown }) => {
       // Tile or style failures are reported but do not destroy the map.
       console.error('Map error', event.error)
+      if (!mapLoaded) error.value = 'The map style could not be loaded.'
     })
     map.value = instance
   } catch (cause) {

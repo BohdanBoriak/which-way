@@ -1,0 +1,17 @@
+**
+!frontend/
+!frontend/package.json
+!frontend/package-lock.json
+!frontend/index.html
+!frontend/vite.config.ts
+!frontend/tsconfig*.json
+!frontend/nginx.conf
+!frontend/src/
+!frontend/src/**
+!frontend/mock/
+!frontend/mock/**
+!contracts/
+!contracts/schemas/
+!contracts/schemas/**
+!contracts/examples/
+!contracts/examples/**
