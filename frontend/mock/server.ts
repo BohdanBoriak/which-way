@@ -1,12 +1,23 @@
+import { readFileSync } from 'node:fs'
 import { readFile } from 'node:fs/promises'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { isDeepStrictEqual } from 'node:util'
 import type { Plugin } from 'vite'
-import fixtures from '../../contracts/examples/api.json' with { type: 'json' }
+import type { RouteRequest } from '../src/api/types'
 
-const cases = fixtures.cases
-type Reply = { status: number; response: unknown }
-type RouteBody = Partial<typeof cases.route_found.request>
+type Reply<Body = unknown> = { status: number; response: Body; request?: unknown }
+type ForecastReply = Reply<{ forecast_id: string }>
+type DemoCases = Record<'health' | 'scenario_list' | 'incident_active' | 'ewss_decode_invalid'
+  | 'not_found' | 'route_found' | 'no_route' | 'insufficient_data', Reply> & {
+    scenario_detail: Reply<{ scenario_id: string }>
+    incident_created: Reply<{ incident_id: string }>
+    forecast_accepted: ForecastReply
+    forecast_replacement_accepted: ForecastReply
+    forecast_pending: ForecastReply
+    forecast_running: ForecastReply
+    forecast_completed: ForecastReply
+    forecast_failed: ForecastReply
+  }
 const missing = (entity: string): Reply => ({
   status: 404, response: { error: { code: `${entity}_not_found`, message: `Unknown ${entity}` } },
 })
@@ -24,6 +35,7 @@ async function readJson(request: IncomingMessage): Promise<unknown> {
 }
 
 export function mockApi() {
+  const { cases } = JSON.parse(readFileSync(new URL('../../contracts/examples/api.json', import.meta.url), 'utf8')) as { cases: DemoCases }
   const scenario = cases.scenario_detail.response.scenario_id
   const incident = cases.incident_created.response.incident_id
   const completed = cases.forecast_completed.response.forecast_id
@@ -86,10 +98,9 @@ export function mockApi() {
       }
       if (path === '/api/routes') {
         if (!activeForecast) return missing('forecast')
-        const input = body as RouteBody | null
         for (const item of [cases.route_found, cases.no_route, cases.insufficient_data]) {
-          const { destination_id, ...required } = item.request
-          if (isDeepStrictEqual(input, item.request) || isDeepStrictEqual(input, required)) return item
+          const { destination_id, ...required } = item.request as RouteRequest
+          if (isDeepStrictEqual(body, item.request) || isDeepStrictEqual(body, required)) return item
         }
         return rejected('Use the fixture start and a test departure of 12:05, 12:15 or 12:35 UTC.')
       }

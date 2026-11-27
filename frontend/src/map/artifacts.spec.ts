@@ -6,6 +6,10 @@ import roadsFixture from '../../../contracts/examples/forecasts/forecast_demo_01
 import observationsFixture from '../../../contracts/examples/forecasts/forecast_demo_01/observations.geojson?raw'
 import destinationsFixture from '../../../contracts/examples/forecasts/forecast_demo_01/evacuation-points.geojson?raw'
 import { forecastDestinations, loadForecastData, type Manifest } from './artifacts'
+import canonicalGeoSchema from '../../../contracts/schemas/geojson.schema.json?raw'
+import canonicalManifestSchema from '../../../contracts/schemas/forecast-manifest.schema.json?raw'
+import packagedGeoSchema from './schemas/geojson.schema.json?raw'
+import packagedManifestSchema from './schemas/forecast-manifest.schema.json?raw'
 import { mapFeatures, roadLegend } from './layers'
 
 const expected = { incident_id: 'incident_demo_01', forecast_id: 'forecast_demo_01', scenario_id: 'scenario_demo_01' }
@@ -30,6 +34,11 @@ function mockForecast(overrides: Record<string, unknown> = {}) {
 afterEach(() => vi.unstubAllGlobals())
 
 describe('published forecast', () => {
+  it('packages the canonical 1.0 schemas in the frontend build context', () => {
+    expect(JSON.parse(packagedGeoSchema)).toEqual(JSON.parse(canonicalGeoSchema))
+    expect(JSON.parse(packagedManifestSchema)).toEqual(JSON.parse(canonicalManifestSchema))
+  })
+
   it('draws the scenario bounds as a closed outline before any forecast is published', () => {
     expect(mapFeatures(undefined, 0, undefined, [24, 49, 24.04, 49.04]).features).toEqual([{
       type: 'Feature', properties: { role: 'scenario_extent' },
