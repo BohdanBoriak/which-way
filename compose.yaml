@@ -1,0 +1,12 @@
+services:
+  backend:
+    build: ./backend
+    ports:
+      - "127.0.0.1:${BACKEND_PORT:-8000}:8000"
+    volumes:
+      - public_artifacts:/var/lib/which-way/artifacts
+      - private_storage:/var/lib/which-way/private
+
+volumes:
+  public_artifacts:
+  private_storage:
