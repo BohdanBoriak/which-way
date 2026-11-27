@@ -19,7 +19,7 @@ async function request<T>(path: string, signal?: AbortSignal, body?: object): Pr
     })
   } catch (error) {
     if (signal?.aborted || (error instanceof DOMException && error.name === 'AbortError')) throw error
-    throw new ApiError(path.startsWith('/api/') ? 'Backend is unreachable' : 'Forecast artifacts are unreachable')
+    throw new ApiError(path.startsWith('/api/') ? 'Backend is unreachable' : 'Forecast artifacts are unreachable', null, 'network_unavailable')
   }
 
   if (!response.ok) {
@@ -65,4 +65,8 @@ export function artifactGet(path: string, signal?: AbortSignal) {
 
 export function describeError(error: unknown) {
   return error instanceof ApiError ? error.message : 'Could not complete the request. Try again.'
+}
+
+export function isConnectionError(error: unknown) {
+  return error instanceof ApiError && (error.code === 'network_unavailable' || (error.status !== null && error.status >= 500))
 }
