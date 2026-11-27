@@ -1,51 +1,26 @@
 # WHICH WAY frontend
 
-One shared Vue 3, TypeScript, and Vite application serves both user interfaces:
+The shared Vue application serves the Operator Dashboard at `/operator` and the Citizen Interface at `/citizen?incident_id=…`.
 
-| Route | Interface | Directory |
-| --- | --- | --- |
-| `/operator` | Operator Dashboard | `src/operator/` |
-| `/citizen` | Citizen Interface | `src/citizen/` |
+## Run the synthetic demonstration
 
-`/` and unknown paths redirect to `/operator`.
-
-## Structure
-
-```text
-src/
-  api/        Centralized backend client. All requests use same-origin /api/ URLs.
-  assets/     Global styles and shared design tokens (main.css).
-  citizen/    Citizen Interface views and components.
-  map/        Shared MapLibre map component and map defaults.
-  operator/   Operator Dashboard views and components.
-  router/     Application routes.
-  shared/     Components used by both interfaces.
-```
-
-Rules for parallel work:
-
-- Keep interface-specific code in `src/operator/` or `src/citizen/`.
-- Move a component to `src/shared/` only when both interfaces use it, and coordinate changes to `src/shared/`, `src/map/`, `src/api/`, `src/router/`, and `src/assets/main.css`.
-- Add backend calls only in `src/api/`, with types taken from the agreed OpenAPI contract in `contracts/`. The Vue bootstrap uses health. WW-FE-05 connects the live scenario and incident operations. [Frontend handoff](../docs/FRONTEND_HANDOFF.md)
-- Add map layers through the `ready` event of `MapView.vue`, which provides the MapLibre `Map` instance. Do not create a second map wrapper.
-- Label any local demonstration data explicitly. Never fall back silently to fabricated data.
-
-## Development
-
-Use a supported Node.js LTS version matching the lockfile, such as Node.js 24.15 or newer in the Node.js 24 line. From `frontend/`:
+Use Node.js 22.22.2, 24.15.0, or a compatible newer release. Run from `frontend/`:
 
 ```powershell
 npm ci
-npm run dev
+npm run dev:mock
 ```
 
-Vite serves the application at `http://localhost:5173` and proxies `/api/` to `http://127.0.0.1:8000`, preserving the path. If the backend uses another port, set `WHICH_WAY_API_TARGET` before starting Vite:
+1. Open `/operator`, create an incident and run the forecast with the default catalog observation and timing.
+2. Wait for publication. Move the forecast slider to update the hazard geometry and Road Clock. Select the synthetic ignition and run again to demonstrate a failed replacement while preserving the published forecast.
+3. Open the Citizen Interface from the incident link. Use the fixture start and request a driving route. On the scenario clock, departures at 12:05, 12:15 and 12:35 UTC replay the contract's route found, no route and insufficient data cases, respectively.
+4. Open the Galileo EWSS form to exercise the encode request and the invalid decode example. A validated encoded payload requires the backend.
 
-```powershell
-$env:WHICH_WAY_API_TARGET = 'http://127.0.0.1:8001'; npm run dev
-```
+Mock mode uses the canonical HTTP and GeoJSON fixtures directly. Its single demo incident lives in the Vite process and is reset when the server restarts. Its basemap is intentionally blank so the demo can run offline after installing packages.
 
-Checks:
+## Connect to the backend
+
+`npm run dev` uses the live API. Vite proxies `/api/` and `/data/` to `http://127.0.0.1:8000` by default. Set `WHICH_WAY_API_TARGET` and `WHICH_WAY_DATA_TARGET` before starting Vite when those services use other origins. WW-01 serves health, the scenario catalog, and incident creation and retrieval. Live mode reports endpoint and artifact errors while forecast, routing, and EWSS services are being implemented. The live basemap uses OpenFreeMap and requires network access.
 
 ```powershell
 npm run typecheck
@@ -53,8 +28,14 @@ npm test
 npm run build
 ```
 
+API types follow `contracts/openapi.yaml`. Published artifacts are parsed against the canonical JSON schemas and checked for matching identifiers and forecast times before display. Both screens use the same API client and MapLibre layers. Screen layouts and global styles are separate from the request and selection logic.
+
 ## Container
 
-`Dockerfile` builds the application and serves it with Nginx on port 80. Compose publishes it on `127.0.0.1:8080` by default. `nginx.conf` provides SPA routing, proxies `/api/` to `http://backend:8000`, and serves allowable files from forecast directories with a manifest on the read-only public volume. See [development setup](../docs/DEVELOPMENT.md#two-service-docker-compose-stack).
+Build from the repository root so the image build can read the canonical schemas:
 
-The basemap is loaded from the keyless public OpenFreeMap service, so the map needs internet access.
+```powershell
+docker build -f frontend/Dockerfile -t which-way-frontend .
+```
+
+Nginx serves port 80, resolves `backend:8000` on the Docker network and preserves same-origin API paths. Mount `public_artifacts` read-only at `/srv/which-way/artifacts`. Nginx serves the contract's manifest and GeoJSON paths under `/data/forecasts/` and supports direct browser navigation to the SPA routes. The compiled production image uses live mode.
