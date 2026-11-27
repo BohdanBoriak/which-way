@@ -1,16 +1,16 @@
 # Frontend handoff
 
-Only `GET /api/health` runs in the WW-00.2 backend. All other operations in the [canonical OpenAPI contract](../contracts/openapi.yaml) and all `/data/` publishing are planned. WHICH WAY is an experimental decision-support prototype. Display forecast and data limitations wherever they affect a user's decision.
+WW-01 serves health, the scenario catalog, and incident creation and retrieval. Forecasts, routes, alerts, SOS, and `/data/` publishing are planned. WHICH WAY is an experimental decision-support prototype. Display forecast and data limitations wherever they affect a user's decision. [Canonical OpenAPI contract](../contracts/openapi.yaml)
 
 ## Operations
 
 | Scope | Method and path | Result |
 | --- | --- | --- |
 | P0, live | `GET /api/health` | Backend health, HTTP 200 |
-| P0 | `GET /api/scenarios` | Available scenarios and configured sources |
-| P0 | `GET /api/scenarios/{scenario_id}` | Initial observations, synthetic starts, and evacuation destinations |
-| P0 | `POST /api/incidents` | New incident, HTTP 201 |
-| P0 | `GET /api/incidents/{incident_id}` | Incident state and current published forecast ID |
+| P0, live | `GET /api/scenarios` | Available scenarios and configured sources |
+| P0, live | `GET /api/scenarios/{scenario_id}` | Initial observations, synthetic starts, and evacuation destinations |
+| P0, live | `POST /api/incidents` | New incident, HTTP 201 |
+| P0, live | `GET /api/incidents/{incident_id}` | Persisted incident state with `forecast_id: null` in WW-01 |
 | P0 | `POST /api/incidents/{incident_id}/forecasts` | Accepted calculation and forecast ID, HTTP 202 |
 | P0 | `GET /api/forecasts/{forecast_id}` | Calculation state and, on completion, the manifest URL |
 | P0 | `POST /api/routes` | Driving route evaluation for a specific forecast |
@@ -85,5 +85,19 @@ The backend implementation must select and verify a test profile for provider, r
 ## Local integration
 
 - Use same-origin `/api/` and `/data/` requests. Proxy `/api/` through Vite to the backend for live operations. In development mock mode, explicitly serve fixture responses for planned operations and mount `contracts/examples/forecasts/` at `/data/forecasts/`.
+- The built-in live scenario is `scenario_demo_01`. Keep its synthetic provenance and demonstration destination visible. EMSR435 is a historical data candidate. It appears in the catalog only when a complete, cutoff-validated input bundle is available. [Input preparation and limitations](GEODATA.md)
 - [HTTP fixtures](../contracts/examples/api.json) contain named cases keyed by scenario or outcome. Use the case's `request` and `response` values as the JSON bodies. The `operation_id`, `parameters`, and `status` fields describe their HTTP context. The replacement forecast fails on purpose, leaving the original active. The EWSS fixtures cover an encode request and a deliberately invalid decode payload.
 - In deployment, Nginx serves the UI and the read-only public artifact mount. It proxies `/api/` to FastAPI over the internal Docker network. See the [deployment plan](DEVELOPMENT.md#frontend-integration).
+
+With the backend running locally, the Operator Dashboard can exercise the live flow in PowerShell:
+
+```powershell
+$api = 'http://127.0.0.1:8000/api'
+Invoke-RestMethod "$api/scenarios"
+Invoke-RestMethod "$api/scenarios/scenario_demo_01"
+$incident = Invoke-RestMethod "$api/incidents" -Method Post -ContentType 'application/json' `
+  -Body '{"scenario_id":"scenario_demo_01"}'
+Invoke-RestMethod "$api/incidents/$($incident.incident_id)"
+```
+
+Use the returned ID for the Citizen Interface. WW-01 incidents stay in `created` state, including after a backend restart. A missing scenario or incident returns HTTP 404, and invalid requests return HTTP 422. Both use the standard `error` object.

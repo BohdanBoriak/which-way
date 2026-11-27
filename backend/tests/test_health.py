@@ -1,10 +1,12 @@
+from pathlib import Path
+
 from fastapi.testclient import TestClient
 
-from app.main import app
+from app.main import create_app
 
 
-def test_health() -> None:
-    with TestClient(app) as client:
+def test_health(tmp_path: Path) -> None:
+    with TestClient(create_app(tmp_path)) as client:
         response = client.get("/api/health")
 
     assert response.status_code == 200

@@ -2,7 +2,9 @@
 
 The monorepo targets two application containers managed by Docker Compose. The Python 3.12 and FastAPI backend is a modular monolith. The Nginx frontend container will serve the Vue 3, TypeScript, and Vite application, which uses MapLibre GL JS for maps. The current Compose file starts the backend.
 
-REST is the control plane for commands, application state, and personalized operations. In deployment, Nginx will proxy same-origin `/api/` requests to the backend. The backend uses Python calls and typed data structures between modules. Scientific engines run independently of HTTP and SQLite. SQLite will store application state in private backend storage.
+REST is the control plane for commands, application state, and personalized operations. Nginx and FastAPI share gateway functions. Nginx owns same-origin request forwarding and static serving. FastAPI owns API validation, application errors, and application access checks. The backend uses Python calls and typed data structures between modules. SQLite stores application state in private backend storage.
+
+WW-01 prepares the scenario catalog, incident state, and typed geospatial inputs. WW-01.1 will add a Pipeline Orchestrator as an internal Python module. The mathematical engines consume prepared data and remain independent of the API, SQLite, and the orchestrator.
 
 ## Storage and forecast publication
 
@@ -20,6 +22,7 @@ The frontend server will expose committed public artifacts at same-origin `/data
 | Module | Responsibility |
 | --- | --- |
 | `geodata` | Ingest and prepare geospatial observations and reference data with provenance. |
+| `scenarios` | List scenario metadata and provide validated inputs to scientific engines. |
 | `hazard` | Compute wildfire propagation and publish forecast artifacts. |
 | `road_clock` | Determine road segment availability over time. |
 | `routing` | Compute time-dependent evacuation routes or report no route. |

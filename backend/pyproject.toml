@@ -15,5 +15,8 @@ test = ["httpx2", "pytest"]
 [tool.setuptools.packages.find]
 include = ["app", "app.*"]
 
+[tool.setuptools.package-data]
+"app.geodata" = ["demo.json"]
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]

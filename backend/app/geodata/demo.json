@@ -1,0 +1,138 @@
+{
+  "name": "Synthetic forest-fire exercise",
+  "description": "Fictional observations, wind and roads for development. The evacuation point is a demonstration location.",
+  "inputs": {
+    "scenario_id": "scenario_demo_01",
+    "scenario_type": "synthetic",
+    "bounds": [24, 49, 24.04, 49.04],
+    "metric_crs": "EPSG:32635",
+    "forecast_reference_time": "2026-11-27T12:00:00Z",
+    "sources": [
+      {
+        "source_id": "source_demo_01",
+        "name": "Synthetic workshop inputs",
+        "provenance": "synthetic",
+        "dataset_reference": "which-way-fixture-01",
+        "observed_at": "2026-11-27T11:45:00Z",
+        "available_at": "2026-11-27T11:50:00Z",
+        "coverage": [24, 49, 24.04, 49.04],
+        "crs": "OGC:CRS84",
+        "attribution": "WHICH WAY synthetic exercise",
+        "limitations": [
+          "Synthetic observations, weather and road data. No external source data."
+        ]
+      }
+    ],
+    "observations": [
+      {
+        "observation_id": "observation_demo_01",
+        "source_id": "source_demo_01",
+        "observed_at": "2026-11-27T11:45:00Z",
+        "received_at": "2026-11-27T11:50:00Z",
+        "observation_type": "synthetic_ignition",
+        "provenance": "synthetic",
+        "geometry": {
+          "type": "Point",
+          "coordinates": [24.018, 49.026]
+        }
+      }
+    ],
+    "wind": {
+      "source_id": "source_demo_01",
+      "valid_at": "2026-11-27T12:00:00Z",
+      "wind_speed_m_s": 3,
+      "wind_from_deg": 270
+    },
+    "road_network": {
+      "source_id": "source_demo_01",
+      "nodes": [
+        {
+          "node_id": "demo_node_1",
+          "position": [24.006, 49.01]
+        },
+        {
+          "node_id": "demo_node_2",
+          "position": [24.012, 49.011]
+        },
+        {
+          "node_id": "demo_node_3",
+          "position": [24.021, 49.016]
+        }
+      ],
+      "edges": [
+        {
+          "edge_id": "demo_edge_1_2",
+          "from_node_id": "demo_node_1",
+          "to_node_id": "demo_node_2",
+          "coordinates": [
+            [24.006, 49.01],
+            [24.012, 49.011]
+          ],
+          "length_m": 455,
+          "speed_m_s": 10,
+          "travel_time_s": 45.5,
+          "speed_basis": "synthetic",
+          "tags": {
+            "access": "yes"
+          }
+        },
+        {
+          "edge_id": "demo_edge_2_1",
+          "from_node_id": "demo_node_2",
+          "to_node_id": "demo_node_1",
+          "coordinates": [
+            [24.012, 49.011],
+            [24.006, 49.01]
+          ],
+          "length_m": 455,
+          "speed_m_s": 10,
+          "travel_time_s": 45.5,
+          "speed_basis": "synthetic",
+          "tags": {
+            "access": "yes"
+          }
+        },
+        {
+          "edge_id": "demo_edge_2_3",
+          "from_node_id": "demo_node_2",
+          "to_node_id": "demo_node_3",
+          "coordinates": [
+            [24.012, 49.011],
+            [24.021, 49.016]
+          ],
+          "length_m": 860,
+          "speed_m_s": 10,
+          "travel_time_s": 86,
+          "speed_basis": "synthetic",
+          "tags": {
+            "access": "yes"
+          }
+        }
+      ]
+    }
+  },
+  "demonstration_start_positions": [
+    {
+      "id": "start_demo_01",
+      "name": "Synthetic departure point",
+      "position": {
+        "type": "Point",
+        "coordinates": [24.006, 49.01]
+      },
+      "provenance": "synthetic"
+    }
+  ],
+  "evacuation_points": [
+    {
+      "destination_id": "destination_demo_01",
+      "name": "Synthetic meeting point",
+      "position": {
+        "type": "Point",
+        "coordinates": [24.021, 49.016]
+      },
+      "source": "source_demo_01",
+      "provenance": "synthetic",
+      "verification_status": "demonstration"
+    }
+  ]
+}

@@ -1,6 +1,6 @@
 # Public API and artifacts
 
-[OpenAPI 3.1](openapi.yaml) is the canonical MVP REST contract. Only `GET /api/health` is live in WW-00.2. It returns HTTP 200 and `{"status":"ok"}`. FastAPI exposes the live schema at `/openapi.json`.
+[OpenAPI 3.1](openapi.yaml) is the canonical MVP REST contract. The WW-01 backend implements `GET /api/health`, `GET /api/scenarios`, `GET /api/scenarios/{scenario_id}`, `POST /api/incidents`, and `GET /api/incidents/{incident_id}`. FastAPI exposes the implemented operations at `/openapi.json`.
 
 - [Forecast manifest schema](schemas/forecast-manifest.schema.json) and [GeoJSON schema](schemas/geojson.schema.json) define the versioned files served under `/data/`.
 - [HTTP fixtures](examples/api.json) and the [example forecast manifest](examples/forecasts/forecast_demo_01/manifest.json) provide synthetic test data.
@@ -16,3 +16,5 @@
 ## Frontend development
 
 Proxy `/api/` to `http://127.0.0.1:8000` for live operations, preserving paths. Use a development mock for planned operations and serve mock artifacts under the same-origin `/data/` path. Keep mock mode explicit. See the [integration instructions](../docs/FRONTEND_HANDOFF.md#local-integration).
+
+The live catalog includes `scenario_demo_01` with synthetic provenance. A newly created incident returns HTTP 201 and persists with `status: created` and `forecast_id: null`. Forecasts, routes, alerts, SOS, and public artifact publishing remain planned. [Geospatial inputs and preparation commands](../docs/GEODATA.md)
