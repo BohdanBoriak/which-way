@@ -1,0 +1,21 @@
+{
+  "type": "FeatureCollection",
+  "forecast_id": "forecast_demo_01",
+  "role": "evacuation_points",
+  "features": [
+    {
+      "type": "Feature",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [24.021, 49.016]
+      },
+      "properties": {
+        "destination_id": "destination_demo_01",
+        "name": "Synthetic meeting point",
+        "source": "source_demo_01",
+        "provenance": "synthetic",
+        "verification_status": "demonstration"
+      }
+    }
+  ]
+}

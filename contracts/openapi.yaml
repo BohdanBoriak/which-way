@@ -1,0 +1,714 @@
+openapi: 3.1.1
+info:
+  title: WHICH WAY MVP API
+  version: 0.1.0
+  description: |
+    Target contract for the experimental wildfire decision-support prototype.
+    Only GET /api/health is implemented at WW-00.2. SOS is P1. All other operations are P0.
+servers:
+  - url: /
+tags:
+  - name: System
+  - name: Scenarios
+  - name: Incidents
+  - name: Forecasts
+  - name: Routing
+  - name: Galileo EWSS
+  - name: SOS (P1)
+paths:
+  /api/health:
+    get:
+      tags: [System]
+      operationId: getHealth
+      summary: Check backend health
+      responses:
+        '200':
+          description: Backend is responding.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Health' }
+              example: { status: ok }
+  /api/scenarios:
+    get:
+      tags: [Scenarios]
+      operationId: listScenarios
+      summary: List available scenarios and their available data sources
+      responses:
+        '200':
+          description: Available scenarios. An empty array is valid.
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/Scenario' }
+        default: { $ref: '#/components/responses/Error' }
+  /api/scenarios/{scenario_id}:
+    parameters:
+      - name: scenario_id
+        in: path
+        required: true
+        schema: { $ref: '#/components/schemas/EntityId' }
+    get:
+      tags: [Scenarios]
+      operationId: getScenario
+      summary: Get scenario inputs and configured evacuation destinations
+      responses:
+        '200':
+          description: Scenario detail.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ScenarioDetail' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        default: { $ref: '#/components/responses/Error' }
+  /api/incidents:
+    post:
+      tags: [Incidents]
+      operationId: createIncident
+      summary: Create an incident for a scenario
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CreateIncident' }
+      responses:
+        '201':
+          description: Incident created.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Incident' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '422': { $ref: '#/components/responses/InvalidRequest' }
+        default: { $ref: '#/components/responses/Error' }
+  /api/incidents/{incident_id}:
+    parameters:
+      - $ref: '#/components/parameters/IncidentId'
+    get:
+      tags: [Incidents]
+      operationId: getIncident
+      summary: Get the incident and its current published forecast
+      responses:
+        '200':
+          description: Incident state.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Incident' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        default: { $ref: '#/components/responses/Error' }
+  /api/incidents/{incident_id}/forecasts:
+    parameters:
+      - $ref: '#/components/parameters/IncidentId'
+    post:
+      tags: [Forecasts]
+      operationId: startForecast
+      summary: Accept a forecast calculation
+      description: |
+        The step must divide the horizon. Both the observation time and its data availability
+        time must be at or before the forecast reference time. Inline synthetic ignition and
+        meteorological overrides are available only for synthetic scenarios.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/StartForecast' }
+      responses:
+        '202':
+          description: Forecast accepted for calculation. Poll its forecast_id.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ForecastAccepted' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409':
+          description: A forecast for the incident is already pending or running.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '422': { $ref: '#/components/responses/InvalidRequest' }
+        default: { $ref: '#/components/responses/Error' }
+  /api/forecasts/{forecast_id}:
+    parameters:
+      - name: forecast_id
+        in: path
+        required: true
+        schema: { $ref: '#/components/schemas/EntityId' }
+    get:
+      tags: [Forecasts]
+      operationId: getForecast
+      summary: Get forecast state
+      responses:
+        '200':
+          description: Forecast state. A completed forecast has a published manifest.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Forecast' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        default: { $ref: '#/components/responses/Error' }
+  /api/routes:
+    post:
+      tags: [Routing]
+      operationId: calculateRoute
+      summary: Calculate a driving route for a pinned forecast version
+      description: |
+        If destination_id is omitted, select from the scenario destinations available to the pinned forecast.
+        Route calculations use the requested completed forecast and preserve its version in
+        the result. An evaluation outside available forecast coverage yields insufficient_data.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/RouteRequest' }
+      responses:
+        '200':
+          description: Route found, no route with available evidence, or insufficient data.
+          headers:
+            Cache-Control: { $ref: '#/components/headers/NoStore' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RouteResult' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409':
+          description: The forecast has not completed or belongs to a different incident.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '422': { $ref: '#/components/responses/InvalidRequest' }
+        default: { $ref: '#/components/responses/Error' }
+  /api/alerts/encode:
+    post:
+      tags: [Galileo EWSS]
+      operationId: encodeAlert
+      summary: Encode a demonstration wildfire message locally
+      description: |
+        Uses Galileo EWSS CAMF Issue 1.2. The backend applies a configured test profile and
+        rejects unrepresentable input with 422. The encoded result is for local demonstration.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/EncodeAlertRequest' }
+      responses:
+        '200':
+          description: Locally encoded and validated demonstration message.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/EncodeAlertResult' }
+        '422': { $ref: '#/components/responses/InvalidRequest' }
+        default: { $ref: '#/components/responses/Error' }
+  /api/alerts/decode:
+    post:
+      tags: [Galileo EWSS]
+      operationId: decodeAlert
+      summary: Decode a locally generated demonstration message
+      description: Use the same CAMF issue and reference_time supplied to the encoder.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/DecodeAlertRequest' }
+      responses:
+        '200':
+          description: Validated message decoded to the supported demonstration fields.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/DecodeAlertResult' }
+        '422': { $ref: '#/components/responses/InvalidRequest' }
+        default: { $ref: '#/components/responses/Error' }
+  /api/sos:
+    post:
+      tags: [SOS (P1)]
+      operationId: createSos
+      summary: Submit a synthetic demonstration SOS
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CreateSos' }
+      responses:
+        '201':
+          description: Demonstration SOS recorded in private storage.
+          headers:
+            Cache-Control: { $ref: '#/components/headers/NoStore' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Sos' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '422': { $ref: '#/components/responses/InvalidRequest' }
+        default: { $ref: '#/components/responses/Error' }
+    get:
+      tags: [SOS (P1)]
+      operationId: listSos
+      summary: List demonstration SOS messages for an incident
+      description: The server must authenticate the requester and verify operator access to the incident.
+      security:
+        - operatorToken: []
+      parameters:
+        - name: incident_id
+          in: query
+          required: true
+          schema: { $ref: '#/components/schemas/EntityId' }
+      responses:
+        '200':
+          description: Private demonstration SOS records, newest first.
+          headers:
+            Cache-Control: { $ref: '#/components/headers/NoStore' }
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/Sos' }
+        '401':
+          description: Operator authentication is required.
+          headers:
+            WWW-Authenticate:
+              required: true
+              schema: { type: string, const: Bearer }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '403':
+          description: The authenticated requester lacks operator access.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '422': { $ref: '#/components/responses/InvalidRequest' }
+        default: { $ref: '#/components/responses/Error' }
+components:
+  parameters:
+    IncidentId:
+      name: incident_id
+      in: path
+      required: true
+      schema: { $ref: '#/components/schemas/EntityId' }
+  headers:
+    NoStore:
+      required: true
+      schema: { type: string, const: no-store }
+  securitySchemes:
+    operatorToken:
+      type: http
+      scheme: bearer
+      description: Server-validated demonstration operator credential.
+  responses:
+    Error:
+      description: API error.
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+    InvalidRequest:
+      description: The request or its inputs failed validation.
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+    NotFound:
+      description: A referenced resource was not found.
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+  schemas:
+    Health:
+      type: object
+      required: [status]
+      properties:
+        status: { type: string, const: ok }
+    EntityId:
+      type: string
+      pattern: '^[A-Za-z0-9_-]+$'
+      description: Opaque identifier, unique for its entity type.
+    UtcTime:
+      type: string
+      format: date-time
+      pattern: 'Z$'
+      description: Absolute RFC 3339 timestamp in UTC with a Z suffix.
+    Point:
+      $ref: './schemas/geojson.schema.json#/$defs/Point'
+    LineString:
+      $ref: './schemas/geojson.schema.json#/$defs/LineString'
+    Bounds:
+      $ref: './schemas/geojson.schema.json#/$defs/Bounds'
+    HazardType:
+      type: string
+      const: wildfire
+    ScenarioType:
+      type: string
+      enum: [historical, current, synthetic]
+    ConfiguredSource:
+      type: object
+      required: [source_id, name, provenance, dataset_reference]
+      properties:
+        source_id: { $ref: '#/components/schemas/EntityId' }
+        name: { type: string, minLength: 1 }
+        provenance: { type: string, enum: [observed, synthetic] }
+        dataset_reference:
+          type: string
+          minLength: 1
+          description: Stable dataset identifier or URL. For fixtures, a synthetic dataset identifier.
+    Scenario:
+      type: object
+      required: [scenario_id, name, description, hazard_type, scenario_type, bounds, reference_time, data_sources]
+      properties:
+        scenario_id: { $ref: '#/components/schemas/EntityId' }
+        name: { type: string, minLength: 1 }
+        description: { type: string, minLength: 1 }
+        hazard_type: { $ref: '#/components/schemas/HazardType' }
+        scenario_type: { $ref: '#/components/schemas/ScenarioType' }
+        bounds: { $ref: '#/components/schemas/Bounds' }
+        reference_time:
+          $ref: '#/components/schemas/UtcTime'
+          description: Default starting point for a forecast, subject to available inputs.
+        data_sources:
+          type: array
+          items: { $ref: '#/components/schemas/ConfiguredSource' }
+    ScenarioDetail:
+      allOf:
+        - $ref: '#/components/schemas/Scenario'
+        - type: object
+          required: [initial_observations, demonstration_start_positions, evacuation_points]
+          properties:
+            initial_observations:
+              type: array
+              items: { $ref: '#/components/schemas/ObservationOption' }
+            demonstration_start_positions:
+              type: array
+              items: { $ref: '#/components/schemas/DemonstrationStart' }
+            evacuation_points:
+              type: array
+              items: { $ref: '#/components/schemas/Destination' }
+    ObservationOption:
+      type: object
+      required: [observation_id, source_id, observed_at, received_at]
+      properties:
+        observation_id: { $ref: '#/components/schemas/EntityId' }
+        source_id: { $ref: '#/components/schemas/EntityId' }
+        observed_at: { $ref: '#/components/schemas/UtcTime' }
+        received_at:
+          $ref: '#/components/schemas/UtcTime'
+          description: Earliest documented time the record was available to this forecasting workflow.
+    DemonstrationStart:
+      type: object
+      required: [id, name, position, provenance]
+      properties:
+        id: { $ref: '#/components/schemas/EntityId' }
+        name: { type: string, minLength: 1 }
+        position: { $ref: '#/components/schemas/Point' }
+        provenance: { type: string, const: synthetic }
+    Destination:
+      $ref: './schemas/geojson.schema.json#/$defs/DestinationProperties'
+      type: object
+      required: [position]
+      properties:
+        position: { $ref: '#/components/schemas/Point' }
+    CreateIncident:
+      type: object
+      additionalProperties: false
+      required: [scenario_id]
+      properties:
+        scenario_id: { $ref: '#/components/schemas/EntityId' }
+    Incident:
+      type: object
+      required: [incident_id, scenario_id, status, created_at, forecast_id]
+      properties:
+        incident_id: { $ref: '#/components/schemas/EntityId' }
+        scenario_id: { $ref: '#/components/schemas/EntityId' }
+        created_at: { $ref: '#/components/schemas/UtcTime' }
+        status:
+          type: string
+          enum: [created, active]
+          description: Active once the first forecast is published.
+        forecast_id:
+          description: Latest successfully published forecast. Null before the first publication.
+          oneOf:
+            - $ref: '#/components/schemas/EntityId'
+            - type: 'null'
+      if:
+        properties:
+          status: { const: created }
+      then:
+        properties:
+          forecast_id: { type: 'null' }
+      else:
+        properties:
+          forecast_id: { type: string }
+    StartForecast:
+      type: object
+      additionalProperties: false
+      required: [initial_observation, forecast_reference_time, forecast_horizon_s, forecast_step_s]
+      properties:
+        initial_observation:
+          oneOf:
+            - $ref: '#/components/schemas/CatalogObservation'
+            - $ref: '#/components/schemas/SyntheticIgnition'
+        forecast_reference_time:
+          $ref: '#/components/schemas/UtcTime'
+          description: Initial model time and input availability cutoff.
+        forecast_horizon_s: { type: integer, minimum: 1 }
+        forecast_step_s:
+          type: integer
+          minimum: 1
+          description: Output frame interval in seconds. This is independent of the model solver time step.
+        demo_weather_override: { $ref: '#/components/schemas/DemoWeatherOverride' }
+    CatalogObservation:
+      type: object
+      additionalProperties: false
+      required: [kind, source_id, observation_id]
+      properties:
+        kind: { type: string, const: catalog_observation }
+        source_id: { $ref: '#/components/schemas/EntityId' }
+        observation_id: { $ref: '#/components/schemas/EntityId' }
+    SyntheticIgnition:
+      type: object
+      additionalProperties: false
+      required: [kind, position, observed_at]
+      properties:
+        kind: { type: string, const: synthetic_ignition }
+        position: { $ref: '#/components/schemas/Point' }
+        observed_at: { $ref: '#/components/schemas/UtcTime' }
+    DemoWeatherOverride:
+      type: object
+      additionalProperties: false
+      required: [demonstration_only, wind_speed_m_s, wind_from_deg]
+      properties:
+        demonstration_only: { type: boolean, const: true }
+        wind_speed_m_s: { type: number, minimum: 0 }
+        wind_from_deg:
+          type: number
+          minimum: 0
+          exclusiveMaximum: 360
+          description: Direction the wind comes from, clockwise from north.
+    ForecastAccepted:
+      type: object
+      required: [forecast_id, status]
+      properties:
+        forecast_id: { $ref: '#/components/schemas/EntityId' }
+        status: { type: string, const: pending }
+    Forecast:
+      oneOf:
+        - $ref: '#/components/schemas/ForecastInProgress'
+        - $ref: '#/components/schemas/ForecastCompleted'
+        - $ref: '#/components/schemas/ForecastFailed'
+    ForecastState:
+      type: object
+      required: [forecast_id, incident_id, created_at]
+      properties:
+        forecast_id: { $ref: '#/components/schemas/EntityId' }
+        incident_id: { $ref: '#/components/schemas/EntityId' }
+        created_at: { $ref: '#/components/schemas/UtcTime' }
+    ForecastInProgress:
+      allOf:
+        - $ref: '#/components/schemas/ForecastState'
+        - type: object
+          required: [status]
+          properties:
+            status: { type: string, enum: [pending, running] }
+      unevaluatedProperties: false
+    ForecastCompleted:
+      allOf:
+        - $ref: '#/components/schemas/ForecastState'
+        - type: object
+          required: [status, manifest_url]
+          properties:
+            status: { type: string, const: completed }
+            manifest_url:
+              type: string
+              pattern: '^/data/forecasts/[A-Za-z0-9_-]+/manifest\.json$'
+              description: Same-origin URL for this forecast_id. Available when publication completes.
+      unevaluatedProperties: false
+    ForecastFailed:
+      allOf:
+        - $ref: '#/components/schemas/ForecastState'
+        - type: object
+          required: [status, error]
+          properties:
+            status: { type: string, const: failed }
+            error: { $ref: '#/components/schemas/ErrorDetail' }
+      unevaluatedProperties: false
+    RouteRequest:
+      type: object
+      additionalProperties: false
+      required: [incident_id, forecast_id, origin, departure_time, travel_mode]
+      properties:
+        incident_id: { $ref: '#/components/schemas/EntityId' }
+        forecast_id: { $ref: '#/components/schemas/EntityId' }
+        origin: { $ref: '#/components/schemas/Point' }
+        departure_time: { $ref: '#/components/schemas/UtcTime' }
+        travel_mode: { type: string, const: driving }
+        destination_id:
+          $ref: '#/components/schemas/EntityId'
+          description: Optional destination available to the pinned forecast. Omit to request server selection.
+    RouteResult:
+      oneOf:
+        - $ref: '#/components/schemas/RouteFound'
+        - $ref: '#/components/schemas/RouteUnavailable'
+    RouteOutcome:
+      type: object
+      required: [forecast_id, warnings]
+      properties:
+        forecast_id: { $ref: '#/components/schemas/EntityId' }
+        warnings:
+          type: array
+          items: { type: string, minLength: 1 }
+    RouteFound:
+      allOf:
+        - $ref: '#/components/schemas/RouteOutcome'
+        - type: object
+          required: [status, geometry, destination, distance_m, duration_s, estimated_arrival_time]
+          properties:
+            status: { type: string, const: route_found }
+            geometry: { $ref: '#/components/schemas/LineString' }
+            destination: { $ref: '#/components/schemas/Destination' }
+            distance_m: { type: number, minimum: 0 }
+            duration_s: { type: integer, minimum: 0 }
+            estimated_arrival_time:
+              $ref: '#/components/schemas/UtcTime'
+              description: Departure time plus duration_s.
+            minimum_time_margin_s:
+              type: number
+              minimum: 0
+              description: |
+                Smallest modeled difference between hazard arrival and time of exiting a traversed
+                road edge, over edges with a known hazard arrival. Omit when undefined.
+      unevaluatedProperties: false
+    RouteUnavailable:
+      allOf:
+        - $ref: '#/components/schemas/RouteOutcome'
+        - type: object
+          required: [status, reason]
+          properties:
+            status:
+              type: string
+              enum: [no_route, insufficient_data]
+            reason: { type: string, minLength: 1 }
+      unevaluatedProperties: false
+    AlertFields:
+      type: object
+      required: [hazard_type, area, onset_time, recommended_action]
+      properties:
+        hazard_type: { $ref: '#/components/schemas/HazardType' }
+        area: { $ref: '#/components/schemas/AlertEllipse' }
+        onset_time:
+          allOf:
+            - $ref: '#/components/schemas/UtcTime'
+            - pattern: 'T[0-9]{2}:[0-9]{2}:00Z$'
+          description: Hazard onset on a UTC minute boundary in the reference week or following week.
+        recommended_action: { type: string, enum: [evacuate] }
+    AlertEllipse:
+      type: object
+      additionalProperties: false
+      required: [center, semi_major_axis_m, semi_minor_axis_m, azimuth_deg]
+      properties:
+        center: { $ref: '#/components/schemas/Point' }
+        semi_major_axis_m: { type: number, exclusiveMinimum: 0 }
+        semi_minor_axis_m: { type: number, exclusiveMinimum: 0 }
+        azimuth_deg:
+          type: number
+          minimum: -90
+          exclusiveMaximum: 90
+          description: CAMF major-axis orientation, positive from east toward north.
+    AlertDemonstration:
+      type: object
+      required: [specification_version, demonstration_only]
+      properties:
+        specification_version: { type: string, const: '1.2' }
+        demonstration_only: { type: boolean, const: true }
+    EncodeAlertRequest:
+      allOf:
+        - $ref: '#/components/schemas/AlertDemonstration'
+        - type: object
+          required: [alert, reference_time]
+          properties:
+            reference_time:
+              $ref: '#/components/schemas/UtcTime'
+              description: UTC clock used to determine the current CAMF week, starting Monday.
+            alert:
+              $ref: '#/components/schemas/AlertFields'
+              required: [duration_s]
+              properties:
+                duration_s:
+                  type: integer
+                  minimum: 1
+                  exclusiveMaximum: 86400
+                  not: { enum: [21600, 43200] }
+                  description: Expected duration in seconds, encoded as a CAMF duration band.
+              unevaluatedProperties: false
+      unevaluatedProperties: false
+    EncodedMessage:
+      type: string
+      minLength: 1
+      contentEncoding: base64
+      description: Opaque Base64 API transport for a CAMF message.
+    AlertValidation:
+      type: object
+      required: [status, warnings]
+      properties:
+        status: { type: string, const: valid }
+        warnings:
+          type: array
+          items: { type: string, minLength: 1 }
+    EncodeAlertResult:
+      allOf:
+        - $ref: '#/components/schemas/AlertDemonstration'
+        - type: object
+          required: [encoded_message, validation]
+          properties:
+            encoded_message: { $ref: '#/components/schemas/EncodedMessage' }
+            validation: { $ref: '#/components/schemas/AlertValidation' }
+    DecodeAlertRequest:
+      allOf:
+        - $ref: '#/components/schemas/AlertDemonstration'
+        - type: object
+          required: [encoded_message, reference_time]
+          properties:
+            encoded_message: { $ref: '#/components/schemas/EncodedMessage' }
+            reference_time:
+              $ref: '#/components/schemas/UtcTime'
+              description: Reference for resolving absolute onset from the encoded time.
+      unevaluatedProperties: false
+    DecodeAlertResult:
+      allOf:
+        - $ref: '#/components/schemas/AlertDemonstration'
+        - type: object
+          required: [alert, validation]
+          properties:
+            alert:
+              $ref: '#/components/schemas/AlertFields'
+              required: [duration_band]
+              properties:
+                duration_band:
+                  type: string
+                  enum: [unknown, under_6_hours, between_6_and_12_hours, between_12_and_24_hours]
+            validation: { $ref: '#/components/schemas/AlertValidation' }
+    CreateSos:
+      type: object
+      additionalProperties: false
+      required: [incident_id, position, demonstration_only]
+      properties:
+        incident_id: { $ref: '#/components/schemas/EntityId' }
+        position:
+          $ref: '#/components/schemas/Point'
+          description: Synthetic test location for the incident.
+        demonstration_only: { type: boolean, const: true }
+    Sos:
+      type: object
+      required: [sos_id, incident_id, position, created_at, demonstration_only]
+      properties:
+        sos_id: { $ref: '#/components/schemas/EntityId' }
+        incident_id: { $ref: '#/components/schemas/EntityId' }
+        position: { $ref: '#/components/schemas/Point' }
+        created_at: { $ref: '#/components/schemas/UtcTime' }
+        demonstration_only: { type: boolean, const: true }
+    Error:
+      type: object
+      required: [error]
+      properties:
+        error: { $ref: '#/components/schemas/ErrorDetail' }
+    ErrorDetail:
+      type: object
+      required: [code, message]
+      properties:
+        code:
+          type: string
+          pattern: '^[a-z][a-z0-9_]*$'
+          description: Stable machine-readable error code.
+        message:
+          type: string
+          minLength: 1
+          description: Displayable summary with no sensitive details.

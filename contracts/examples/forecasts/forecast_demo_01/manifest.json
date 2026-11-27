@@ -1,0 +1,72 @@
+{
+  "schema_version": "1.0",
+  "forecast_id": "forecast_demo_01",
+  "incident_id": "incident_demo_01",
+  "scenario_id": "scenario_demo_01",
+  "scenario_type": "synthetic",
+  "hazard_type": "wildfire",
+  "created_at": "2026-11-27T12:02:00Z",
+  "forecast_reference_time": "2026-11-27T12:00:00Z",
+  "forecast_horizon_s": 1800,
+  "forecast_step_s": 900,
+  "bounds": [24, 49, 24.04, 49.04],
+  "model": null,
+  "sources": [
+    {
+      "source_id": "source_demo_01",
+      "name": "Synthetic workshop inputs",
+      "provenance": "synthetic",
+      "dataset_reference": "which-way-fixture-01",
+      "observed_at": "2026-11-27T11:45:00Z",
+      "received_at": "2026-11-27T11:50:00Z"
+    }
+  ],
+  "limitations": ["Synthetic UI fixtures with hand-authored geometry and times. No model was run."],
+  "layers": [
+    {
+      "id": "fire_observations",
+      "title": "Synthetic ignition",
+      "role": "observations",
+      "format": "geojson",
+      "url": "/data/forecasts/forecast_demo_01/observations.geojson",
+      "provenance": ["synthetic"],
+      "source_ids": ["source_demo_01"],
+      "temporal": {
+        "kind": "observation_time"
+      }
+    },
+    {
+      "id": "fire_forecast",
+      "title": "Synthetic forecast frames",
+      "role": "hazard_forecast",
+      "format": "geojson",
+      "url": "/data/forecasts/forecast_demo_01/hazard.geojson",
+      "provenance": ["synthetic"],
+      "source_ids": ["source_demo_01"],
+      "temporal": {
+        "kind": "forecast_frames"
+      }
+    },
+    {
+      "id": "roads",
+      "title": "Synthetic Road Clock",
+      "role": "road_clock",
+      "format": "geojson",
+      "url": "/data/forecasts/forecast_demo_01/road-clock.geojson",
+      "provenance": ["synthetic"],
+      "source_ids": ["source_demo_01"],
+      "temporal": {
+        "kind": "hazard_arrival"
+      }
+    },
+    {
+      "id": "destinations",
+      "title": "Synthetic evacuation destinations",
+      "role": "evacuation_points",
+      "format": "geojson",
+      "url": "/data/forecasts/forecast_demo_01/evacuation-points.geojson",
+      "provenance": ["synthetic"],
+      "source_ids": ["source_demo_01"]
+    }
+  ]
+}
