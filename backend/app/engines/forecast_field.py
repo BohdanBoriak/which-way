@@ -1,11 +1,13 @@
 """Continuous homogeneous arrival times in the projected metric plane."""
 
 from collections.abc import Callable, Iterator
-from math import hypot, isfinite, sqrt
+from math import hypot, sqrt
+from sys import float_info
 
 import numpy as np
 from numpy.typing import ArrayLike, NDArray
 from shapely import distance, get_coordinates, intersects_xy, points
+from shapely.geometry import GeometryCollection, MultiPoint, MultiPolygon, Point, Polygon
 from shapely.geometry.base import BaseGeometry
 
 from app.engines.contracts import Arrival, ForecastError, ModeledArrival, SpreadRates
@@ -16,12 +18,42 @@ class InvalidSpreadParameters(ForecastError):
     public_message = "The forecast spread-rate configuration is invalid."
 
 
+class InvalidArrivalField(ForecastError):
+    code = "invalid_arrival_field"
+    public_message = "The arrival field requires valid seed geometry, coverage, and a positive horizon."
+
+
 def validate_rates(rates: SpreadRates) -> None:
+    if not isinstance(rates, SpreadRates):
+        raise InvalidSpreadParameters("Expected a spread-rate configuration.")
     values = (rates.head_m_s, rates.back_m_s, rates.transverse_m_s)
-    if any(type(rate) not in (int, float) or not isfinite(rate) or not 1e-9 <= rate <= 1e3 for rate in values):
+    if any(type(rate) not in (int, float) or not 1e-9 <= rate <= 1e3 for rate in values):
         raise InvalidSpreadParameters("Rates must be finite and between 1e-9 and 1e3 metres per second.")
     if rates.head_m_s < rates.back_m_s:
         raise InvalidSpreadParameters("The head rate must be at least the backing rate.")
+
+
+def _valid_geometry(geometry: BaseGeometry, allowed_types: tuple[type[BaseGeometry], ...]) -> bool:
+    if not isinstance(geometry, allowed_types) or geometry.is_empty:
+        return False
+    if isinstance(geometry, (GeometryCollection, MultiPoint, MultiPolygon)):
+        if not all(_valid_geometry(part, allowed_types) for part in geometry.geoms):
+            return False
+    elif not np.isfinite(get_coordinates(geometry, include_z=geometry.has_z, include_m=geometry.has_m)).all():
+        return False
+    return geometry.is_valid
+
+
+def _require_unit_heading(heading: tuple[float, float]) -> None:
+    try:
+        components = np.asarray(heading)
+    except (TypeError, ValueError, OverflowError) as error:
+        raise InvalidSpreadParameters("The projected heading must be a unit vector.") from error
+    if (
+        components.shape != (2,) or components.dtype.kind not in "fiu"
+        or not np.isfinite(components).all() or not np.isclose(hypot(*components), 1, rtol=0, atol=1e-12)
+    ):
+        raise InvalidSpreadParameters("The projected heading must be a unit vector.")
 
 
 def _rings(geometry: BaseGeometry) -> Iterator[NDArray[np.float64]]:
@@ -43,8 +75,13 @@ class MetricArrivalField:
         geographic_mask: Callable[[NDArray[np.float64], NDArray[np.float64]], NDArray[np.bool_]] | None = None,
     ) -> None:
         validate_rates(rates)
-        if not np.isfinite(heading).all() or not np.isclose(hypot(*heading), 1, rtol=0, atol=1e-12):
-            raise InvalidSpreadParameters("The projected heading must be a unit vector.")
+        _require_unit_heading(heading)
+        if type(horizon_s) is not int or not 0 < horizon_s <= float_info.max:
+            raise InvalidArrivalField("The horizon must be a positive integer in the supported numeric range.")
+        if not _valid_geometry(seeds, (Point, MultiPoint, Polygon, MultiPolygon, GeometryCollection)):
+            raise InvalidArrivalField("Seeds must be nonempty valid point or polygon geometries.")
+        if not _valid_geometry(coverage, (Polygon, MultiPolygon)):
+            raise InvalidArrivalField("Coverage must be nonempty valid polygonal geometry.")
         self.seeds = seeds
         self.coverage = coverage
         self.horizon_s = horizon_s

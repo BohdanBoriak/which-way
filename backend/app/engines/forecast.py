@@ -5,6 +5,7 @@ from datetime import datetime, timedelta
 from math import isfinite
 from typing import Literal
 
+from pydantic import TypeAdapter, ValidationError
 from pyproj.exceptions import ProjError
 from shapely.errors import GEOSException
 
@@ -15,7 +16,10 @@ from app.engines.forecast_field import InvalidSpreadParameters, MetricArrivalFie
 from app.engines.forecast_spatial import (
     PROJECTION_SPACING_M, InvalidForecastProjection, MetricDomain, forecast_frames, make_grid, project_seeds,
 )
-from app.geodata.models import HazardInputs, SourceMetadata
+from app.geodata.models import Bounds, HazardInputs, SourceMetadata, contains
+
+
+_BOUNDS = TypeAdapter(Bounds)
 
 
 @dataclass(frozen=True)
@@ -30,6 +34,11 @@ class ForecastParameters:
 class InvalidForecastInputs(ForecastError):
     code = "invalid_forecast_inputs"
     public_message = "The forecast time grid or input context is invalid."
+
+
+class InvalidWindCoverage(ForecastError):
+    code = "invalid_wind_coverage"
+    public_message = "Verified wind coverage is required for the entire forecast area."
 
 
 class InsufficientInitializationEvidence(ForecastError):
@@ -53,6 +62,16 @@ def _source_ready(source: SourceMetadata, reference: datetime) -> bool:
         _utc_time(source.observed_at) and _utc_time(source.available_at) and source.available_by(reference)
         and (source.provenance == "synthetic" or (isinstance(evidence, str) and bool(evidence.strip())))
     )
+
+
+def _require_wind_coverage(source: SourceMetadata, scenario_bounds: Bounds) -> None:
+    try:
+        coverage = _BOUNDS.validate_python(source.coverage, strict=True)
+    except ValidationError as error:
+        raise InvalidWindCoverage("The wind source has invalid or missing geographic bounds.") from error
+    west, south, east, north = scenario_bounds
+    if not (contains(coverage, (west, south)) and contains(coverage, (east, north))):
+        raise InvalidWindCoverage("Declared wind bounds do not cover the entire scenario.")
 
 
 def _initialization(detection: DetectionResult, inputs: HazardInputs) -> Initialization:
@@ -170,6 +189,7 @@ def forecast(
             or (inputs.scenario_type != "synthetic" and wind_source.provenance == "synthetic")
         ):
             raise InvalidForecastInputs("Wind must have valid direction, speed, and availability at the forecast reference.")
+        _require_wind_coverage(wind_source, inputs.bounds)
         source_ids.add(wind_source.source_id)
     rates, basis, base, gain = _rates(parameters, inputs)
     offsets = range(0, horizon + 1, step)

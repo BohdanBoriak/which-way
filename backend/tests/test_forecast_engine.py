@@ -17,7 +17,7 @@ from app import main
 from app.engines.contracts import Engines, ForecastConfig, ModeledArrival, SpreadRates
 from app.engines.detection import detect
 from app.engines.forecast import (
-    ForecastParameters, InsufficientInitializationEvidence, InvalidForecastInputs, InvalidSpreadParameters,
+    ForecastParameters, InsufficientInitializationEvidence, InvalidForecastInputs, InvalidSpreadParameters, InvalidWindCoverage,
     UnconfiguredSpreadRates, forecast,
 )
 from app.engines.forecast_spatial import ForecastResourceLimit, MetricDomain
@@ -56,6 +56,50 @@ def model(inputs, parameters=ForecastParameters(), horizon=900, step=300):
     t0 = inputs.forecast_reference_time
     initial = detect(inputs, inputs.observations[0], t0)
     return forecast(initial, inputs, ForecastConfig(t0, horizon, step), parameters=parameters)
+
+
+def wind_coverage(inputs, coverage):
+    sources = tuple(
+        source.model_copy(update={"coverage": coverage}) if source.source_id == inputs.wind.source_id else source
+        for source in inputs.sources
+    )
+    return inputs.model_copy(update={"sources": sources})
+
+
+@pytest.mark.parametrize("bounds", [(23.9, 48.9, 24.1, 49.1), (24.0, 49.0, 24.04, 49.04)],
+                         ids=["larger-than-scenario", "exact-scenario"])
+def test_r14_m1_accepts_full_or_identical_wind_bounds(bounds):
+    inputs = wind_coverage(observed_scene(point(24.018, 49.026)).inputs, bounds)
+    result = model(inputs, ForecastParameters(directional_rates=SpreadRates(2, 1, 1.5)))
+    assert result.bounds == inputs.bounds
+    assert result.metadata.source_ids == ("source_demo_01", "test_wind")
+
+
+@pytest.mark.parametrize("bounds", [(24.0, 49.0, 24.02, 49.04), (25, 49, 26, 50)], ids=["partial", "disjoint"])
+def test_r14_m1_rejects_insufficient_wind_coverage(bounds):
+    inputs = wind_coverage(observed_scene(point(24.018, 49.026)).inputs, bounds)
+    with pytest.raises(InvalidWindCoverage) as failure:
+        model(inputs, ForecastParameters(directional_rates=SpreadRates(2, 1, 1.5)))
+    assert failure.value.code == "invalid_wind_coverage"
+
+
+@pytest.mark.parametrize("bounds", [
+    None, (24, 49, 24), (24.04, 49, 24, 49.04), (24, 49, 24.04, float("inf")), (24, 49, 24.04, 91),
+], ids=["missing", "incomplete", "reversed", "nonfinite", "geographic-range"])
+def test_r14_m1_rejects_invalid_direct_wind_bounds(bounds):
+    inputs = wind_coverage(observed_scene(point(24.018, 49.026)).inputs, bounds)
+    with pytest.raises(InvalidWindCoverage):
+        model(inputs, ForecastParameters(directional_rates=SpreadRates(2, 1, 1.5)))
+
+
+def test_r14_m0_is_independent_of_wind_coverage():
+    inputs = observed_scene(point(24.018, 49.026)).inputs
+    parameters = ForecastParameters(model="M0", base_rate_m_s=1)
+    full = model(inputs, parameters)
+    partial = model(wind_coverage(inputs, (24.0, 49.0, 24.02, 49.04)), parameters)
+    assert full.frames == partial.frames
+    assert full.metadata == partial.metadata
+    assert "test_wind" not in partial.metadata.source_ids
 
 
 def test_f11_calm_wind_matches_m0_and_positive_wind_rate_basis_is_explicit():
@@ -277,4 +321,23 @@ def test_f36_default_composition_returns_engine_unavailable_without_artifacts(tm
     with TestClient(main.create_app(tmp_path / "private", artifacts=public)) as client:
         response = submit(client, terminal).json()
         assert response["status"] == "failed" and response["error"]["code"] == "engine_unavailable"
+    assert not public.exists()
+
+
+def test_r14_invalid_wind_coverage_propagates_through_pipeline(tmp_path, monkeypatch, terminal, check_openapi):
+    scene = observed_scene(point(24.018, 49.026))
+    inputs = wind_coverage(scene.inputs, (24.0, 49.0, 24.02, 49.04))
+    scene = scene.model_copy(update={"inputs": inputs})
+    monkeypatch.setattr(main, "load_scenarios", lambda _: {scene.inputs.scenario_id: scene})
+    parameters = ForecastParameters(directional_rates=SpreadRates(2, 1, 1.5))
+    engines = Engines(detect, partial(forecast, parameters=parameters), plan_stub)
+    public = tmp_path / "public"
+    with TestClient(main.create_app(tmp_path / "private", artifacts=public, engines=engines)) as client:
+        response = submit(client, terminal)
+        assert response.json()["status"] == "failed"
+        assert response.json()["error"] == {
+            "code": "invalid_wind_coverage",
+            "message": "Verified wind coverage is required for the entire forecast area.",
+        }
+        check_openapi(client, response, "/api/forecasts/{forecast_id}", "getForecast")
     assert not public.exists()

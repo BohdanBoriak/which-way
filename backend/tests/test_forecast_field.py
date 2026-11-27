@@ -5,10 +5,10 @@ from math import cos, radians, sin
 import numpy as np
 import pytest
 from pyproj import Proj
-from shapely.geometry import MultiPoint, MultiPolygon, Point, Polygon, box
+from shapely.geometry import GeometryCollection, LineString, MultiPoint, MultiPolygon, Point, Polygon, box
 
 from app.engines.contracts import ModeledArrival, SpreadRates
-from app.engines.forecast_field import InvalidSpreadParameters, MetricArrivalField
+from app.engines.forecast_field import InvalidArrivalField, InvalidSpreadParameters, MetricArrivalField
 from app.engines.forecast_spatial import InvalidForecastProjection, MetricDomain
 
 
@@ -141,3 +141,60 @@ def test_f18_f19_f20_boundary_beyond_horizon_and_missing_are_distinct():
 def test_f23_f24_invalid_rates_raise_typed_error(rates):
     with pytest.raises(InvalidSpreadParameters):
         field(rates=rates)
+
+
+@pytest.fixture(params=[SpreadRates(2, 2, 2), SpreadRates(4, 1, 2)], ids=["M0", "M1"])
+def r15_rates(request):
+    return request.param
+
+
+@pytest.mark.parametrize("seeds", [
+    Point(), MultiPoint(), MultiPolygon(), GeometryCollection(),
+    LineString([(0, 0), (2, 0)]),
+    GeometryCollection([Point(0, 0), LineString([(3, 0), (4, 0)])]),
+    Polygon([(0, 0), (2, 2), (0, 2), (2, 0)]),
+    MultiPolygon([box(0, 0, 2, 2), box(1, 1, 3, 3)]),
+    Point(float("inf"), 0), Point(0, 0, float("inf")),
+], ids=[
+    "empty-point", "empty-multipoint", "empty-multipolygon", "empty-collection",
+    "line", "mixed-with-line", "self-intersection", "overlapping-parts", "nonfinite-xy", "nonfinite-z",
+])
+def test_r15_rejects_invalid_seed_geometry(r15_rates, seeds):
+    with pytest.raises(InvalidArrivalField, match="Seeds") as failure:
+        field(seeds=seeds, rates=r15_rates)
+    assert failure.value.code == "invalid_arrival_field"
+
+
+@pytest.mark.parametrize("coverage", [
+    Polygon(), MultiPolygon(), Point(0, 0), GeometryCollection([box(0, 0, 5, 5)]),
+    Polygon([(0, 0), (2, 2), (0, 2), (2, 0)]),
+    Polygon([(0, 0), (float("inf"), 0), (1, 1)]),
+], ids=["empty-polygon", "empty-multipolygon", "point", "collection", "self-intersection", "nonfinite"])
+def test_r15_rejects_invalid_coverage(r15_rates, coverage):
+    with pytest.raises(InvalidArrivalField, match="Coverage"):
+        MetricArrivalField(Point(0, 0), coverage, 500, r15_rates, (1.0, 0.0))
+
+
+@pytest.mark.parametrize("horizon", [0, -10, False, 5.5, float("nan"), float("inf"), 10**400],
+                         ids=["zero", "negative", "boolean", "fractional", "nan", "infinite", "out-of-range"])
+def test_r15_rejects_invalid_horizon(r15_rates, horizon):
+    with pytest.raises(InvalidArrivalField, match="horizon"):
+        field(rates=r15_rates, horizon=horizon)
+
+
+@pytest.mark.parametrize(("seeds", "probe"), [
+    (Point(0, 0), (4, 0)), (MultiPoint([(0, 0), (10, 0)]), (14, 0)),
+    (box(-2, -2, 2, 2), (6, 0)), (MultiPolygon([box(-2, -2, 2, 2), box(10, -2, 12, 2)]), (16, 0)),
+    (GeometryCollection([Point(0, 0), box(10, 10, 12, 12), MultiPolygon([box(30, 30, 31, 31)])]), (4, 0)),
+], ids=["point", "multipoint", "polygon", "multipolygon", "mixed"])
+def test_r15_valid_seed_geometry_retains_analytical_results(r15_rates, seeds, probe):
+    coverage = MultiPolygon([box(-50, -50, 50, 50), box(60, -1, 65, 1)])
+    solution = MetricArrivalField(seeds, coverage, 500, r15_rates, (1.0, 0.0))
+    assert solution.sample(*probe) == ModeledArrival(4 / r15_rates.head_m_s)
+    assert solution.sample(55, 0) == "insufficient_data"
+
+
+@pytest.mark.parametrize("heading", [(1, 0, 0), (0, 0), (float("inf"), 0), ("1", 0)])
+def test_r15_heading_must_remain_finite_two_dimensional_and_unit_length(heading):
+    with pytest.raises(InvalidSpreadParameters, match="unit vector"):
+        field(heading=heading)
