@@ -1,5 +1,5 @@
 import { onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
-import { describeError } from '../api/client'
+import { ApiError, describeError } from '../api/client'
 import { api } from '../api/operations'
 import type { Forecast, Incident, Scenario, ScenarioDetail, StartForecast } from '../api/types'
 import { loadForecastData, type ForecastData } from '../map/artifacts'
@@ -38,13 +38,19 @@ export function useOperator() {
   let work: AbortController | undefined
 
   async function fetchScenarios() {
+    if (loadingScenarios.value) return
     loadingScenarios.value = true
     listError.value = ''
     try {
       const result = await api.scenarios(session.signal)
       if (session.signal.aborted) return
+      if (!Array.isArray(result)) throw new ApiError('Could not read the scenario catalog.')
       scenarios.value = result
-      scenarioId.value = result[0]?.scenario_id ?? ''
+      if (!result.some((item) => item.scenario_id === scenarioId.value)) {
+        scenarioId.value = result[0]?.scenario_id ?? ''
+      } else if (!scenario.value && !loadingScenario.value) {
+        await selectScenario()
+      }
     } catch (error) {
       if (!session.signal.aborted) listError.value = describeError(error)
     } finally {
@@ -67,10 +73,13 @@ export function useOperator() {
     busy.value = false
     polling.value = false
     loadingScenario.value = Boolean(scenarioId.value)
-    if (!scenarioId.value) return
+    const id = scenarioId.value
+    if (!id) return
     try {
-      const result = await api.scenario(scenarioId.value, controller.signal)
-      if (!controller.signal.aborted) scenario.value = result
+      const result = await api.scenario(id, controller.signal)
+      if (controller.signal.aborted) return
+      if (result.scenario_id !== id) throw new ApiError('Could not verify the selected scenario.')
+      scenario.value = result
     } catch (error) {
       if (!controller.signal.aborted) scenarioError.value = describeError(error)
     } finally {
@@ -82,7 +91,7 @@ export function useOperator() {
     const current = await api.incident(id, signal)
     if (signal.aborted) return
     if (current.incident_id !== id || current.scenario_id !== scenarioId.value) {
-      throw new Error('Incident does not match the current selection.')
+      throw new ApiError('Could not verify the incident for this scenario.')
     }
     incident.value = current
     if (current.forecast_id === forecast.value?.manifest.forecast_id) return
@@ -113,13 +122,14 @@ export function useOperator() {
   }
 
   function createIncident() {
+    if (!scenario.value || incident.value) return
     return run(async (signal) => {
       const id = scenarioId.value
       const created = await api.createIncident(id, signal)
       if (signal.aborted) return
-      if (created.scenario_id !== id) throw new Error('Created incident does not match the scenario.')
+      if (created.scenario_id !== id) throw new ApiError('Could not verify the incident for this scenario.')
       incident.value = created
-      if (created.forecast_id) await refreshPublished(created.incident_id, signal)
+      await refreshPublished(created.incident_id, signal)
     })
   }
 
@@ -129,11 +139,11 @@ export function useOperator() {
       const result = await api.forecast(acceptedId, signal)
       if (signal.aborted) return
       if (result.forecast_id !== acceptedId || result.incident_id !== id) {
-        throw new Error('Forecast status does not match the current job.')
+        throw new ApiError('Could not verify the forecast for this incident.')
       }
       jobStatus.value = result.status
       if (result.status === 'failed') {
-        throw new Error(`${result.error.message} (${result.error.code})`)
+        throw new ApiError(result.error.message, null, result.error.code)
       }
       if (result.status === 'completed') {
         await refreshPublished(id, signal)

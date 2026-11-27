@@ -1,8 +1,14 @@
 import { flushPromises, mount } from '@vue/test-utils'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createMemoryHistory } from 'vue-router'
+import apiFixtures from '../../../contracts/examples/api.json?raw'
 import App from '../App.vue'
 import { createAppRouter } from './index'
+
+const { cases } = JSON.parse(apiFixtures)
+const scenario = cases.scenario_detail.response
+const incident = { ...cases.incident_created.response, incident_id: 'incident_live_01' }
+const mounted: Array<{ unmount: () => void }> = []
 
 // jsdom has no WebGL, so MapLibre is replaced with a minimal test double.
 vi.mock('maplibre-gl', () => {
@@ -21,15 +27,28 @@ async function renderAt(path: string) {
   router.push(path)
   await router.isReady()
   const wrapper = mount(App, { global: { plugins: [router] } })
+  mounted.push(wrapper)
   await flushPromises()
   return { wrapper, router }
 }
 
+function reply(path: string): Response {
+  if (path === '/api/health') return Response.json({ status: 'ok' })
+  if (path === '/api/scenarios') return Response.json(cases.scenario_list.response)
+  if (path === `/api/scenarios/${scenario.scenario_id}`) return Response.json(scenario)
+  if (path === '/api/incidents') return Response.json(incident, { status: 201 })
+  if (path === `/api/incidents/${incident.incident_id}`) return Response.json(incident)
+  return Response.json({ error: { code: 'incident_not_found', message: 'The requested incident was not found.' } }, { status: 404 })
+}
+
 describe('app routes', () => {
   beforeEach(() => {
-    vi.stubGlobal('fetch', vi.fn(async () => Response.json({ status: 'ok' })))
+    vi.stubGlobal('fetch', vi.fn(async (path: string, _options: RequestInit) => reply(path)))
   })
-  afterEach(() => vi.unstubAllGlobals())
+  afterEach(() => {
+    for (const wrapper of mounted.splice(0)) wrapper.unmount()
+    vi.unstubAllGlobals()
+  })
 
   it('renders the Operator Dashboard at /operator', async () => {
     const { wrapper } = await renderAt('/operator')
@@ -47,5 +66,112 @@ describe('app routes', () => {
   it('redirects the root path to /operator', async () => {
     const { router } = await renderAt('/')
     expect(router.currentRoute.value.path).toBe('/operator')
+  })
+
+  it('takes the returned incident ID to Citizen Interface while the forecast is unpublished', async () => {
+    const { wrapper, router } = await renderAt('/operator')
+    expect(wrapper.text()).toContain('Synthetic scenario')
+    expect(wrapper.text()).toContain('Initial observations')
+    expect(wrapper.text()).toContain(scenario.initial_observations[0].observation_id)
+    expect(wrapper.text()).toContain('Scenario area (WGS84)')
+    expect(wrapper.text()).toContain(scenario.data_sources[0].dataset_reference)
+    expect(wrapper.text()).not.toContain('Mock mode')
+    await wrapper.findAll('button').find((button) => button.text() === 'Create incident')!.trigger('click')
+    await flushPromises()
+    expect(fetch).toHaveBeenCalledWith('/api/incidents', expect.objectContaining({
+      method: 'POST', body: JSON.stringify({ scenario_id: scenario.scenario_id }),
+    }))
+    expect(fetch).toHaveBeenCalledWith(`/api/incidents/${incident.incident_id}`, expect.objectContaining({ method: 'GET' }))
+    expect(wrapper.text()).toContain('Incident created')
+    expect(wrapper.findAll('button').find((button) => button.text() === 'Run forecast')!.attributes()).toHaveProperty('disabled')
+    const href = wrapper.get('a[href^="/citizen"]').attributes('href')!
+    expect(href).toBe(`/citizen?incident_id=${incident.incident_id}`)
+    await router.push(href)
+    await flushPromises()
+    expect(wrapper.text()).toContain(incident.incident_id)
+    expect(wrapper.text()).toContain('No forecast has been published yet.')
+    expect(wrapper.text()).toContain(scenario.demonstration_start_positions[0].name)
+    expect(wrapper.text()).not.toContain('Find driving route')
+    expect(vi.mocked(fetch).mock.calls.map(([path]) => path)).not.toContain('/api/routes')
+    expect(vi.mocked(fetch).mock.calls.map(([path]) => path)).not.toContain(`/api/incidents/${incident.incident_id}/forecasts`)
+  })
+
+  it.each([
+    ['/citizen', 'missing an incident ID'],
+    ['/citizen?incident_id=bad%2Fid', 'invalid incident ID'],
+    ['/citizen?incident_id=first&incident_id=second', 'invalid incident ID'],
+  ])('rejects an incomplete or invalid link at %s without requesting an incident', async (path, message) => {
+    const { wrapper } = await renderAt(path)
+    expect(wrapper.get('[role="alert"]').text()).toContain(message)
+    expect(vi.mocked(fetch).mock.calls.map(([url]) => url)).toEqual(['/api/health'])
+  })
+
+  it('explains a missing incident without opening a synthetic one', async () => {
+    const { wrapper } = await renderAt('/citizen?incident_id=unknown_incident')
+    expect(wrapper.get('[role="alert"]').text()).toContain('Incident not found')
+    expect(wrapper.text()).not.toContain('Mock mode')
+    expect(vi.mocked(fetch).mock.calls.map(([url]) => url)).not.toContain(`/api/scenarios/${scenario.scenario_id}`)
+  })
+
+  it('retries the incident read without repeating a successful creation', async () => {
+    const path = `/api/incidents/${incident.incident_id}`
+    let readFailed = false
+    vi.mocked(fetch).mockImplementation(async (url) => {
+      if (url === path && !readFailed) {
+        readFailed = true
+        return new Response('Upstream error', { status: 502 })
+      }
+      return reply(String(url))
+    })
+    const { wrapper } = await renderAt('/operator')
+    await wrapper.findAll('button').find((button) => button.text() === 'Create incident')!.trigger('click')
+    await flushPromises()
+    expect(wrapper.get('[role="alert"]').text()).toBe('The service could not complete the request. Try again.')
+    expect(wrapper.get('a[href^="/citizen"]').attributes('href')).toContain(incident.incident_id)
+    await wrapper.findAll('button').find((button) => button.text() === 'Refresh incident')!.trigger('click')
+    await flushPromises()
+    expect(wrapper.find('[role="alert"]').exists()).toBe(false)
+    const paths = vi.mocked(fetch).mock.calls.map(([url]) => url)
+    expect(paths.filter((url) => url === '/api/incidents')).toHaveLength(1)
+    expect(paths.filter((url) => url === path)).toHaveLength(2)
+  })
+
+  it('shows the canonical validation message and retains the selected scenario', async () => {
+    vi.mocked(fetch).mockImplementation(async (path) => path === '/api/incidents'
+      ? Response.json({ error: { code: 'invalid_request', message: 'Check the request fields and types.' } }, { status: 422 })
+      : reply(String(path)))
+    const { wrapper } = await renderAt('/operator')
+    await wrapper.findAll('button').find((button) => button.text() === 'Create incident')!.trigger('click')
+    await flushPromises()
+    expect(wrapper.get('[role="alert"]').text()).toBe('Check the request fields and types.')
+    expect(wrapper.get('select').element.value).toBe(scenario.scenario_id)
+    expect(wrapper.find('a[href^="/citizen"]').exists()).toBe(false)
+  })
+
+  it('retries a failed health check and catalog read without falling back to fixtures', async () => {
+    vi.mocked(fetch).mockImplementation(async () => { throw new Error('ERR_CONNECTION_REFUSED') })
+    const { wrapper } = await renderAt('/operator')
+    expect(wrapper.text()).toContain('Backend unavailable')
+    expect(wrapper.get('[role="alert"]').text()).toContain('Backend is unreachable')
+    expect(wrapper.text()).not.toContain('ERR_CONNECTION_REFUSED')
+    expect(wrapper.find('select').exists()).toBe(false)
+    vi.mocked(fetch).mockImplementation(async (path) => reply(String(path)))
+    await wrapper.findAll('button').find((button) => button.text() === 'Retry connection')!.trigger('click')
+    await flushPromises()
+    expect(wrapper.text()).toContain('Backend online')
+    expect(wrapper.text()).toContain('Synthetic scenario')
+  })
+
+  it('renders loading and a refreshable empty catalog', async () => {
+    let complete!: (response: Response) => void
+    const pending = new Promise<Response>((resolve) => { complete = resolve })
+    vi.mocked(fetch).mockImplementation(async (path) => path === '/api/scenarios' ? pending : reply(String(path)))
+    const { wrapper } = await renderAt('/operator')
+    expect(wrapper.text()).toContain('Loading…')
+    expect(wrapper.text()).not.toContain('No scenarios available.')
+    complete(Response.json([]))
+    await flushPromises()
+    expect(wrapper.text()).toContain('No scenarios available.')
+    expect(wrapper.findAll('button').map((button) => button.text())).toContain('Refresh scenarios')
   })
 })

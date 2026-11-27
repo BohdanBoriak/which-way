@@ -1,5 +1,5 @@
 import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch, type Ref } from 'vue'
-import { describeError } from '../api/client'
+import { ApiError, describeError } from '../api/client'
 import { api } from '../api/operations'
 import type { Incident, Point, RouteResult, ScenarioDetail } from '../api/types'
 import { forecastDestinations, loadForecastData, type ForecastData } from '../map/artifacts'
@@ -76,7 +76,7 @@ export function useCitizen(incidentId: Ref<string>) {
         ...(destination.value && { destination_id: destination.value }),
       }, controller.signal)
       if (controller.signal.aborted) return
-      if (result.forecast_id !== current.forecast_id) throw new Error('Route response belongs to a different forecast.')
+      if (result.forecast_id !== current.forecast_id) throw new ApiError('Route response belongs to a different forecast.')
       route.value = result
     } catch (error) {
       if (!controller.signal.aborted) routeError.value = describeError(error)
@@ -92,10 +92,12 @@ export function useCitizen(incidentId: Ref<string>) {
     const { signal } = controller
     loading.value = true
     loadError.value = ''
+    let foundIncident = false
     try {
       const current = await api.incident(id, signal)
       if (signal.aborted) return
-      if (current.incident_id !== id) throw new Error('Incident does not match the link.')
+      if (current.incident_id !== id) throw new ApiError('Could not verify the incident for this link.')
+      foundIncident = true
       incident.value = current
 
       const changed = current.forecast_id !== (forecast.value?.manifest.forecast_id ?? null)
@@ -107,7 +109,7 @@ export function useCitizen(incidentId: Ref<string>) {
       if (scenario.value?.scenario_id !== current.scenario_id) {
         const detail = await api.scenario(current.scenario_id, signal)
         if (signal.aborted) return
-        if (detail.scenario_id !== current.scenario_id) throw new Error('Scenario does not match the incident.')
+        if (detail.scenario_id !== current.scenario_id) throw new ApiError('Could not verify the scenario for this incident.')
         scenario.value = detail
         start.value = detail.demonstration_start_positions[0]?.id ?? ''
       }
@@ -128,7 +130,13 @@ export function useCitizen(incidentId: Ref<string>) {
       }
       if (shouldRecalculate) void calculate()
     } catch (error) {
-      if (!signal.aborted) loadError.value = describeError(error)
+      if (signal.aborted) return
+      if (!foundIncident && error instanceof ApiError && (error.code === 'incident_not_found' || error.status === 404)) {
+        reset()
+        loadError.value = 'Incident not found. Open a current link from the Operator Dashboard.'
+      } else {
+        loadError.value = describeError(error)
+      }
     } finally {
       if (refreshRequest === controller) {
         refreshRequest = undefined
@@ -159,7 +167,7 @@ export function useCitizen(incidentId: Ref<string>) {
   }
 
   function refreshVisible() {
-    if (document.visibilityState === 'visible') void refresh()
+    if (incident.value && document.visibilityState === 'visible') void refresh()
   }
 
   watch(incidentId, () => { reset(); void refresh() }, { immediate: true, flush: 'sync' })

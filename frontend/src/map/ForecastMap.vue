@@ -19,7 +19,7 @@ function ready(instance: MapLibreMap) {
 watch([map, () => props.data, () => props.bounds, () => props.offset, () => props.route], () => {
   const instance = map.value
   if (!instance) return
-  instance.getSource<GeoJSONSource>(forecastSource)?.setData(mapFeatures(props.data, props.offset, props.route))
+  instance.getSource<GeoJSONSource>(forecastSource)?.setData(mapFeatures(props.data, props.offset, props.route, props.bounds))
   const bounds = props.data?.manifest.bounds ?? props.bounds
   if (bounds && bounds !== fittedBounds) {
     fittedBounds = bounds
@@ -29,5 +29,29 @@ watch([map, () => props.data, () => props.bounds, () => props.offset, () => prop
 </script>
 
 <template>
-  <MapView :label="label" :offline="mockMode" @ready="ready" />
+  <div class="forecast-map">
+    <MapView :label="label" :offline="mockMode" @ready="ready" />
+    <p v-if="bounds && map" class="scenario-extent-key">Scenario area</p>
+  </div>
 </template>
+
+<style scoped>
+.scenario-extent-key {
+  position: absolute;
+  top: var(--space-3);
+  left: var(--space-3);
+  margin: 0;
+  padding: var(--space-1) var(--space-2);
+  background: var(--color-surface);
+  font-size: var(--font-size-sm);
+}
+
+.scenario-extent-key::before {
+  content: '';
+  display: inline-block;
+  width: 1.25rem;
+  margin-right: var(--space-2);
+  vertical-align: middle;
+  border-top: 2px dashed var(--color-accent);
+}
+</style>

@@ -15,6 +15,12 @@ const incidentId = computed(() => {
   const id = navigation.query.incident_id
   return typeof id === 'string' && /^[A-Za-z0-9_-]+$/.test(id) ? id : ''
 })
+const linkError = computed(() => {
+  if (incidentId.value) return ''
+  return navigation.query.incident_id === undefined
+    ? 'This link is missing an incident ID. Open the Citizen Interface from the Operator Dashboard.'
+    : 'This link has an invalid incident ID. Open a current link from the Operator Dashboard.'
+})
 const {
   incident, scenario, forecast, offset, origins, start, departure, destination, destinations,
   location, locating, locationError, canLocate, point, route, loading, routing, loadError, routeError,
@@ -26,7 +32,7 @@ const geometry = computed(() => route.value?.status === 'route_found' ? route.va
 <template>
   <header class="app-header">
     <h1>WHICH WAY · Citizen Interface</h1>
-    <ModeStatus />
+    <ModeStatus @retry="refresh" />
   </header>
   <PrototypeNotice />
   <main class="workbench citizen-workbench">
@@ -34,11 +40,26 @@ const geometry = computed(() => route.value?.status === 'route_found' ? route.va
     <div class="workbench-controls">
       <section class="panel">
         <h2>Evacuation route</h2>
-        <p v-if="incident"><code>{{ incident.incident_id }}</code> · {{ scenario?.name }}</p>
-        <StatusMessage :loading="loading && !forecast" :error="loadError"
-          :empty="!incidentId ? 'Open the Citizen Interface from a valid incident link.' : (!forecast ? 'No active forecast is available.' : '')" />
+        <template v-if="incident">
+          <p>Incident <code>{{ incident.incident_id }}</code> · {{ incident.status }}</p>
+          <p v-if="scenario">{{ scenario.name }}<br />
+            <strong v-if="scenario.scenario_type === 'synthetic'" class="demo-label">Synthetic scenario</strong>
+          </p>
+        </template>
+        <StatusMessage :loading="loading && !forecast" :error="linkError || loadError"
+          :empty="incident?.forecast_id === null ? 'No forecast has been published yet.' : ''" />
+        <template v-if="scenario && !forecast">
+          <h3>Demonstration starting positions</h3>
+          <ul v-if="origins.length" class="compact-list">
+            <li v-for="origin in origins" :key="origin.id">
+              {{ origin.name }} · {{ origin.provenance }}<br />
+              <small>Longitude {{ origin.position.coordinates[0] }}°, latitude {{ origin.position.coordinates[1] }}°</small>
+            </li>
+          </ul>
+          <p v-else>No demonstration starting positions available.</p>
+        </template>
         <button v-if="incidentId" type="button" class="secondary" :disabled="loading" @click="refresh">
-          Refresh forecast
+          {{ loadError ? 'Retry incident' : 'Refresh incident' }}
         </button>
         <form v-if="forecast" class="form-stack" @submit.prevent="calculate">
           <label class="field">Starting position

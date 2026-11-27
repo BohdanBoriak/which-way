@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
 import type { ScenarioDetail, StartForecast } from '../api/types'
-import { describeError } from '../api/client'
+import { ApiError, describeError } from '../api/client'
 import { formatUtc, fromUtcInput, utcInput } from '../shared/time'
 
 const props = defineProps<{ scenario: ScenarioDetail; disabled: boolean }>()
@@ -25,25 +25,25 @@ function submit() {
   try {
     const forecast_reference_time = fromUtcInput(reference.value)
     if (!(Number.isInteger(horizon.value) && Number.isInteger(step.value) && step.value > 0
-      && horizon.value > 0 && horizon.value % step.value === 0)) throw new Error('The positive step must divide the horizon.')
+      && horizon.value > 0 && horizon.value % step.value === 0)) throw new ApiError('The positive step must divide the horizon.')
     let initial_observation: StartForecast['initial_observation']
     if (available.value) {
       const { observation_id, source_id, observed_at, received_at } = available.value
       if (Date.parse(forecast_reference_time) < Math.max(Date.parse(observed_at), Date.parse(received_at))) {
-        throw new Error('Reference time must be at or after observation and input availability.')
+        throw new ApiError('Reference time must be at or after observation and input availability.')
       }
       initial_observation = { kind: 'catalog_observation', observation_id, source_id }
     } else if (observationIndex.value === 'synthetic' && props.scenario.scenario_type === 'synthetic') {
       const observed_at = fromUtcInput(ignitionTime.value)
       if (Date.parse(observed_at) > Date.parse(forecast_reference_time)) {
-        throw new Error('The synthetic ignition cannot occur after the reference time.')
+        throw new ApiError('The synthetic ignition cannot occur after the reference time.')
       }
       initial_observation = {
         kind: 'synthetic_ignition', observed_at,
         position: { type: 'Point', coordinates: [longitude.value, latitude.value] },
       }
     } else {
-      throw new Error('Select an available observation.')
+      throw new ApiError('Select an available observation.')
     }
     const request: StartForecast = {
       initial_observation, forecast_reference_time, forecast_horizon_s: horizon.value, forecast_step_s: step.value,

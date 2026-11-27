@@ -20,7 +20,7 @@ Mock mode uses the canonical HTTP and GeoJSON fixtures directly. Its single demo
 
 ## Connect to the backend
 
-`npm run dev` uses the live API. Vite proxies `/api/` and `/data/` to `http://127.0.0.1:8000` by default. Set `WHICH_WAY_API_TARGET` and `WHICH_WAY_DATA_TARGET` before starting Vite when those services use other origins. WW-01 serves health, the scenario catalog, and incident creation and retrieval. Live mode reports endpoint and artifact errors while forecast, routing, and EWSS services are being implemented. The live basemap uses OpenFreeMap and requires network access.
+`npm run dev` uses the live API. Vite proxies `/api/` and `/data/` to `http://127.0.0.1:8000` by default. Set `WHICH_WAY_API_TARGET` and `WHICH_WAY_DATA_TARGET` before starting Vite when those services use other origins. WW-01 serves health, the scenario catalog, and incident creation and retrieval. In Operator Dashboard, select `scenario_demo_01`, create an incident, then open its Citizen Interface link. The citizen view shows the demonstration starting positions and the unpublished forecast state. Use explicit mock mode for the forecast and Galileo demonstrations. The OpenFreeMap basemap requires network access. If it fails to load, the scenario boundary remains visible over a plain background.
 
 ```powershell
 npm run typecheck

@@ -1,6 +1,6 @@
 import type { FeatureCollection } from 'geojson'
 import type { ExpressionSpecification, MapLibreMap } from 'maplibre-gl'
-import type { LineString } from '../api/types'
+import type { Bounds, LineString } from '../api/types'
 import type { ForecastData, ObservationType, RoadProperties, RoadStatus } from './artifacts'
 
 export const roadLegend: Record<RoadStatus, { label: string; color: string }> = {
@@ -23,8 +23,15 @@ export function roadStatus(properties: RoadProperties, offset: number): RoadStat
   return properties.availability_status
 }
 
-export function mapFeatures(data: ForecastData | undefined, offset: number, route?: LineString): FeatureCollection {
+export function mapFeatures(data: ForecastData | undefined, offset: number, route?: LineString, bounds?: Bounds): FeatureCollection {
   const collection: FeatureCollection = { type: 'FeatureCollection', features: [] }
+  if (bounds) {
+    const [west, south, east, north] = bounds
+    collection.features.push({
+      type: 'Feature', properties: { role: 'scenario_extent' },
+      geometry: { type: 'LineString', coordinates: [[west, south], [east, south], [east, north], [west, north], [west, south]] },
+    })
+  }
   for (const layer of data?.layers ?? []) {
     for (const feature of layer.features) {
       if ('offset_s' in feature.properties && feature.properties.offset_s !== offset) continue
@@ -47,6 +54,10 @@ export function addForecastLayers(map: MapLibreMap) {
   map.addLayer({
     id: 'hazard', type: 'fill', source, filter: ['==', ['get', 'role'], 'hazard_forecast'],
     paint: { 'fill-color': '#ef6944', 'fill-opacity': 0.36, 'fill-outline-color': '#a12816' },
+  })
+  map.addLayer({
+    id: 'scenario-extent', type: 'line', source, filter: ['==', ['get', 'role'], 'scenario_extent'],
+    paint: { 'line-color': '#1f5fbf', 'line-width': 2, 'line-dasharray': [4, 3] },
   })
   map.addLayer({
     id: 'observation-area', type: 'fill', source,

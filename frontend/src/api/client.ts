@@ -25,7 +25,14 @@ async function request<T>(path: string, signal?: AbortSignal, body?: object): Pr
   if (!response.ok) {
     const payload = await response.json().catch(() => null) as { error?: Partial<ErrorDetail> } | null
     const detail = payload?.error
-    throw new ApiError(detail?.message || `Request failed with HTTP ${response.status}`, response.status, detail?.code)
+    const code = typeof detail?.code === 'string' && /^[a-z][a-z0-9_]*$/.test(detail.code) ? detail.code : undefined
+    if (code && response.status < 500 && typeof detail?.message === 'string' && detail.message.trim()) {
+      throw new ApiError(detail.message, response.status, code)
+    }
+    const message = response.status === 404 ? 'The requested item was not found.'
+      : response.status === 422 ? 'Check the request details and try again.'
+        : 'The service could not complete the request. Try again.'
+    throw new ApiError(message, response.status, code)
   }
 
   try {
@@ -57,6 +64,5 @@ export function artifactGet(path: string, signal?: AbortSignal) {
 }
 
 export function describeError(error: unknown) {
-  if (error instanceof ApiError && error.code) return `${error.message} (${error.code})`
-  return error instanceof Error ? error.message : 'An unexpected error occurred'
+  return error instanceof ApiError ? error.message : 'Could not complete the request. Try again.'
 }

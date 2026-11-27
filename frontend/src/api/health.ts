@@ -1,7 +1,5 @@
 import { ApiError, apiGet } from './client'
 
-// GET /api/health is the only endpoint confirmed by the backend foundation.
-// Types for other endpoints must come from the agreed OpenAPI contract in contracts/.
 export interface HealthResponse {
   status: 'ok'
 }

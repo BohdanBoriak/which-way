@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { onBeforeUnmount, ref, shallowRef } from 'vue'
-import { describeError } from '../api/client'
+import { ApiError, describeError } from '../api/client'
 import { api } from '../api/operations'
 import type { Bounds, DecodeAlertResult, EncodeAlertResult } from '../api/types'
 import { mockMode } from '../shared/mode'
@@ -35,12 +35,12 @@ async function run(mode: 'encode' | 'decode') {
     if (mode === 'decode') {
       const response = await api.decodeAlert({ ...demonstration, reference_time, encoded_message: payload.value.trim() }, controller.signal)
       if (!controller.signal.aborted) {
-        if (response.demonstration_only !== true || response.specification_version !== '1.2') throw new Error('Invalid demonstration response.')
+        if (response.demonstration_only !== true || response.specification_version !== '1.2') throw new ApiError('Invalid demonstration response.')
         decoded.value = { response, reference: reference_time }
       }
     } else {
-      if (major.value < minor.value) throw new Error('The major axis must be at least as long as the minor axis.')
-      if ([21600, 43200].includes(duration.value)) throw new Error('The selected duration is on an unsupported CAMF band boundary.')
+      if (major.value < minor.value) throw new ApiError('The major axis must be at least as long as the minor axis.')
+      if ([21600, 43200].includes(duration.value)) throw new ApiError('The selected duration is on an unsupported CAMF band boundary.')
       const onset_time = fromUtcInput(onset.value)
       const response = await api.encodeAlert({
         ...demonstration, reference_time,
@@ -53,7 +53,7 @@ async function run(mode: 'encode' | 'decode') {
         },
       }, controller.signal)
       if (!controller.signal.aborted) {
-        if (response.demonstration_only !== true || response.specification_version !== '1.2') throw new Error('Invalid demonstration response.')
+        if (response.demonstration_only !== true || response.specification_version !== '1.2') throw new ApiError('Invalid demonstration response.')
         encoded.value = { response, reference: reference_time }
         payload.value = response.encoded_message
       }

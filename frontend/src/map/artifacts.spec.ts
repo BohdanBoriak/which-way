@@ -30,6 +30,13 @@ function mockForecast(overrides: Record<string, unknown> = {}) {
 afterEach(() => vi.unstubAllGlobals())
 
 describe('published forecast', () => {
+  it('draws the scenario bounds as a closed outline before any forecast is published', () => {
+    expect(mapFeatures(undefined, 0, undefined, [24, 49, 24.04, 49.04]).features).toEqual([{
+      type: 'Feature', properties: { role: 'scenario_extent' },
+      geometry: { type: 'LineString', coordinates: [[24, 49], [24.04, 49], [24.04, 49.04], [24, 49.04], [24, 49]] },
+    }])
+  })
+
   it('loads the four matching layers and changes hazard and Road Clock at the selected frame', async () => {
     mockForecast()
     const data = await loadForecastData(expected)

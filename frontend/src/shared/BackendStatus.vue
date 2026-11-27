@@ -6,6 +6,7 @@ type Status = 'checking' | 'online' | 'offline'
 
 const status = ref<Status>('checking')
 const controller = new AbortController()
+const emit = defineEmits<{ retry: [] }>()
 
 const labels: Record<Status, string> = {
   checking: 'Checking backend…',
@@ -13,24 +14,32 @@ const labels: Record<Status, string> = {
   offline: 'Backend unavailable',
 }
 
-onMounted(async () => {
+async function check() {
+  status.value = 'checking'
   try {
     await getHealth(controller.signal)
-    status.value = 'online'
-  } catch (error) {
-    if (controller.signal.aborted) return
-    console.error('Health check failed', error)
-    status.value = 'offline'
+    if (!controller.signal.aborted) status.value = 'online'
+  } catch {
+    if (!controller.signal.aborted) status.value = 'offline'
   }
-})
+}
 
+function retry() {
+  void check()
+  emit('retry')
+}
+
+onMounted(check)
 onBeforeUnmount(() => controller.abort())
 </script>
 
 <template>
-  <span class="backend-status" :data-status="status" role="status">
-    <span class="backend-status__dot" aria-hidden="true" />
-    {{ labels[status] }}
+  <span class="backend-status" :data-status="status">
+    <span role="status">
+      <span class="backend-status__dot" aria-hidden="true" />
+      {{ labels[status] }}
+    </span>
+    <button v-if="status === 'offline'" type="button" @click="retry">Retry connection</button>
   </span>
 </template>
 
