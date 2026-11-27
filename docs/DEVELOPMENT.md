@@ -26,21 +26,23 @@ Set-Location backend
 
 The endpoint returns HTTP 200 with `{"status":"ok"}`.
 
-## Backend in Docker
+## Two-service Docker Compose stack
 
-Start Docker with Linux containers. From the repository root, validate the Compose configuration, build the backend image, and start the service:
+Start Docker with Linux containers and run the following commands from the repository root.
 
 ```powershell
 docker compose config --quiet
-docker compose build backend
-docker compose up --wait backend
-Invoke-RestMethod http://127.0.0.1:8000/api/health
+docker compose up --build --wait
+Invoke-RestMethod http://127.0.0.1:8080/api/health
+Invoke-RestMethod http://127.0.0.1:8080/api/scenarios
 ```
 
-The backend runs as UID and GID 10001 in the container. The port is published on the host loopback interface. To change the host port, copy `.env.example` to `.env` in the repository root and set `BACKEND_PORT`. Use that port for the health check and Vite proxy.
+Open `http://127.0.0.1:8080/operator` or `http://127.0.0.1:8080/citizen`. Both published ports bind to host loopback. Copy `.env.example` to `.env` to override `FRONTEND_PORT` (default 8080) or `BACKEND_PORT` (default 8000). For backend-only Docker development, use `docker compose up --build --wait backend` and the backend port directly. The backend runs as UID and GID 10001.
 
-Compose mounts `public_artifacts` at `/var/lib/which-way/artifacts` and `private_storage` at `/var/lib/which-way/private`. Use `docker compose logs backend` to view startup logs and `docker compose down` to stop the backend. The named volumes persist when the services stop.
+The backend mounts `public_artifacts` at `/var/lib/which-way/artifacts` and `private_storage` at `/var/lib/which-way/private`. The frontend mounts only `public_artifacts` at `/srv/which-way/artifacts` with `:ro`. Nginx serves allowable files under `/data/forecasts/{forecast_id}/` once the forecast manifest exists. Stage files in `.staging/` outside the served namespace. Public artifact publishing is planned, so an empty volume is expected.
+
+Use `docker compose logs backend frontend` for startup logs and `docker compose down` to stop the stack. Named volumes persist. This configuration supports local use. External deployment requires server-side access checks on operator operations.
 
 ## Frontend integration
 
-Use the [contract handoff](../contracts/README.md#frontend-development) to configure the Vite dev server. For deployment, the frontend team's Nginx service will serve the application and forward `/api/` to `http://backend:8000`, preserving the path. Mount `public_artifacts` at `/srv/which-way/artifacts` with `:ro` and serve published files from that directory under `/data/`. Disable directory listings and exclude staging paths from HTTP serving. The frontend service must have no mount for `private_storage`.
+Use the [contract handoff](../contracts/README.md#frontend-development) to configure the Vite dev server. It proxies `/api/` to the local backend. Set `WHICH_WAY_API_TARGET` when using a different backend port. The Compose Nginx service proxies `/api/` to `http://backend:8000` on the internal network and preserves the request path. See the [frontend handoff](FRONTEND_HANDOFF.md) for live and mock modes.

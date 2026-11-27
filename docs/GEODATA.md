@@ -32,8 +32,8 @@ The verified run prepared 8 active-flame points, 7 accumulated burned-area featu
 
 The historical candidate still needs confirmed UTC availability of the fire product and wind covering the area with documented cutoff eligibility. Archived operational NCEP GFS forecasts are a candidate for wind. The DEM remains optional. Copernicus DEM GLO-30 is a candidate for terrain, subject to release-date and access verification. SRTM 1 Arc-Second Global is a pre-event alternative. [NCEP GFS archive](https://gdex.ucar.edu/datasets/d084001/) · [Copernicus DEM](https://documentation.dataspace.copernicus.eu/APIs/SentinelHub/Data/DEM.html) · [USGS SRTM](https://www.usgs.gov/centers/eros/science/usgs-eros-archive-digital-elevation-shuttle-radar-topography-mission-srtm-1)
 
-## Hazard Engine entry point
+## Shared engine input
 
-`app.scenarios.load_hazard_inputs(scenario_id, storage)` returns validated `HazardInputs` with bounds, metric CRS, forecast reference time, observations, wind, a directed road graph, optional terrain and land-cover files, and source metadata. These Python models are independent of FastAPI and SQLite. The loader raises `FileNotFoundError` when the requested bundle is unavailable.
+`app.scenarios.load_hazard_inputs(scenario_id, storage)` returns validated `HazardInputs` with bounds, metric CRS, forecast reference time, observations, wind, a directed road graph, optional terrain and land-cover files, and source metadata. Detection, Forecast, and Planner can consume their relevant inputs through typed Python interfaces. These models are independent of FastAPI and SQLite. The loader raises `FileNotFoundError` when the requested bundle is unavailable. [Engine responsibilities](ARCHITECTURE.md#backend-responsibilities)
 
 The API loads the catalog at startup. A historical bundle is listed when `prepared/emsr435/scenario.json` exists and passes validation. Every required source needs verified availability by the reference time. Historical observations preserve their own acquisition and availability times and cannot use synthetic values. Keep a thermal anomaly, an active fire observation, and a burned area as separate observation types.

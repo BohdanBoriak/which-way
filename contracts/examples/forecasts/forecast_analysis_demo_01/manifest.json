@@ -1,0 +1,67 @@
+{
+  "schema_version": "1.1",
+  "forecast_id": "forecast_analysis_demo_01",
+  "incident_id": "incident_demo_01",
+  "scenario_id": "scenario_demo_01",
+  "scenario_type": "synthetic",
+  "hazard_type": "wildfire",
+  "created_at": "2026-11-27T12:02:00Z",
+  "forecast_reference_time": "2026-11-27T12:00:00Z",
+  "forecast_horizon_s": 1800,
+  "forecast_step_s": 900,
+  "bounds": [24, 49, 24.04, 49.04],
+  "model": null,
+  "sources": [
+    {
+      "source_id": "source_demo_01",
+      "name": "Synthetic workshop inputs",
+      "provenance": "synthetic",
+      "dataset_reference": "which-way-fixture-01",
+      "observed_at": "2026-11-27T11:45:00Z",
+      "received_at": "2026-11-27T11:50:00Z"
+    }
+  ],
+  "limitations": ["Synthetic UI data. The polygons, modeled deadlines, and network counts are illustrative."],
+  "layers": [
+    {
+      "id": "hazard_forecast",
+      "title": "Synthetic hazard frames",
+      "role": "hazard_forecast",
+      "format": "geojson",
+      "url": "/data/forecasts/forecast_analysis_demo_01/hazard.geojson",
+      "provenance": ["synthetic"],
+      "source_ids": ["source_demo_01"],
+      "temporal": {
+        "kind": "forecast_frames"
+      }
+    },
+    {
+      "id": "evacuation_deadlines",
+      "title": "Synthetic evacuation deadlines",
+      "role": "evacuation_deadlines",
+      "format": "geojson",
+      "url": "/data/forecasts/forecast_analysis_demo_01/evacuation-deadlines.geojson",
+      "provenance": ["synthetic"],
+      "source_ids": ["source_demo_01"],
+      "temporal": {
+        "kind": "latest_departure"
+      }
+    },
+    {
+      "id": "critical_roads",
+      "title": "Synthetic critical roads",
+      "role": "critical_roads",
+      "format": "geojson",
+      "url": "/data/forecasts/forecast_analysis_demo_01/critical-roads.geojson",
+      "provenance": ["synthetic"],
+      "source_ids": ["source_demo_01"],
+      "temporal": {
+        "kind": "analysis_snapshot",
+        "evaluation_time": "2026-11-27T12:05:00Z"
+      }
+    }
+  ],
+  "analytics": {
+    "url": "/data/forecasts/forecast_analysis_demo_01/evacuation-analytics.json"
+  }
+}

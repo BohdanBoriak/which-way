@@ -2,9 +2,11 @@
 
 [OpenAPI 3.1](openapi.yaml) is the canonical MVP REST contract. The WW-01 backend implements `GET /api/health`, `GET /api/scenarios`, `GET /api/scenarios/{scenario_id}`, `POST /api/incidents`, and `GET /api/incidents/{incident_id}`. FastAPI exposes the implemented operations at `/openapi.json`.
 
-- [Forecast manifest schema](schemas/forecast-manifest.schema.json) and [GeoJSON schema](schemas/geojson.schema.json) define the versioned files served under `/data/`.
+- [Manifest 1.0](schemas/forecast-manifest.schema.json) and the [original GeoJSON schema](schemas/geojson.schema.json) define the default artifact format. [Version 1.1 artifact schemas and REST proposals](WW-01.1A_PROPOSAL.md) describe optional deadline and analytics outputs.
 - [HTTP fixtures](examples/api.json) and the [example forecast manifest](examples/forecasts/forecast_demo_01/manifest.json) provide synthetic test data.
 - The [frontend handoff](../docs/FRONTEND_HANDOFF.md) defines request sequences and the rules spanning API responses and files.
+
+From the repository root, run `python contracts/check_contracts.py` in a tooling environment with `openapi-spec-validator==0.9.0` installed. The checker validates OpenAPI, JSON schemas, and HTTP and artifact fixtures, including the standalone [synthetic 1.1 bundle](examples/forecasts/forecast_analysis_demo_01/manifest.json). Backend and frontend runtime dependencies are independent of this check.
 
 ## Conventions
 

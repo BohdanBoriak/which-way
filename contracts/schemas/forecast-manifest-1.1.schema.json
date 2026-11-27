@@ -1,0 +1,98 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "WHICH WAY forecast manifest 1.1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version", "forecast_id", "incident_id", "scenario_id", "scenario_type", "hazard_type",
+    "created_at", "forecast_reference_time", "forecast_horizon_s", "forecast_step_s", "bounds",
+    "model", "sources", "limitations", "layers"
+  ],
+  "properties": {
+    "schema_version": { "const": "1.1" },
+    "forecast_id": { "$ref": "./forecast-manifest.schema.json#/properties/forecast_id" },
+    "incident_id": { "$ref": "./forecast-manifest.schema.json#/properties/incident_id" },
+    "scenario_id": { "$ref": "./forecast-manifest.schema.json#/properties/scenario_id" },
+    "scenario_type": { "$ref": "./forecast-manifest.schema.json#/properties/scenario_type" },
+    "hazard_type": { "$ref": "./forecast-manifest.schema.json#/properties/hazard_type" },
+    "created_at": { "$ref": "./forecast-manifest.schema.json#/properties/created_at" },
+    "forecast_reference_time": { "$ref": "./forecast-manifest.schema.json#/properties/forecast_reference_time" },
+    "forecast_horizon_s": { "$ref": "./forecast-manifest.schema.json#/properties/forecast_horizon_s" },
+    "forecast_step_s": { "$ref": "./forecast-manifest.schema.json#/properties/forecast_step_s" },
+    "bounds": { "$ref": "./forecast-manifest.schema.json#/properties/bounds" },
+    "model": { "$ref": "./forecast-manifest.schema.json#/properties/model" },
+    "sources": { "$ref": "./forecast-manifest.schema.json#/properties/sources" },
+    "limitations": { "$ref": "./forecast-manifest.schema.json#/properties/limitations" },
+    "layers": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 6,
+      "items": {
+        "oneOf": [
+          { "$ref": "./forecast-manifest.schema.json#/$defs/Layer" },
+          { "$ref": "#/$defs/EvacuationLayer" }
+        ]
+      },
+      "contains": { "properties": { "role": { "const": "hazard_forecast" } } }
+    },
+    "analytics": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["url"],
+      "properties": {
+        "url": { "type": "string", "pattern": "^/data/forecasts/[A-Za-z0-9_-]+/evacuation-analytics[.]json$" }
+      }
+    }
+  },
+  "if": { "properties": { "model": { "type": "null" } } },
+  "then": {
+    "properties": {
+      "scenario_type": { "const": "synthetic" },
+      "layers": { "items": { "properties": { "provenance": { "const": ["synthetic"] } } } }
+    }
+  },
+  "$defs": {
+    "EvacuationLayer": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "title", "role", "format", "url", "provenance", "source_ids", "temporal"],
+      "properties": {
+        "id": { "$ref": "./forecast-manifest.schema.json#/$defs/Layer/properties/id" },
+        "title": { "$ref": "./forecast-manifest.schema.json#/$defs/Layer/properties/title" },
+        "role": { "enum": ["evacuation_deadlines", "critical_roads"] },
+        "format": { "const": "geojson" },
+        "url": { "$ref": "./forecast-manifest.schema.json#/$defs/Layer/properties/url" },
+        "provenance": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": { "enum": ["modeled", "synthetic"] }
+        },
+        "source_ids": { "$ref": "./forecast-manifest.schema.json#/$defs/Layer/properties/source_ids" },
+        "temporal": { "type": "object" }
+      },
+      "if": { "properties": { "role": { "const": "evacuation_deadlines" } } },
+      "then": {
+        "properties": {
+          "temporal": {
+            "additionalProperties": false,
+            "required": ["kind"],
+            "properties": { "kind": { "const": "latest_departure" } }
+          }
+        }
+      },
+      "else": {
+        "properties": {
+          "temporal": {
+            "additionalProperties": false,
+            "required": ["kind", "evaluation_time"],
+            "properties": {
+              "kind": { "const": "analysis_snapshot" },
+              "evaluation_time": { "$ref": "./geojson.schema.json#/$defs/UtcTime" }
+            }
+          }
+        }
+      }
+    }
+  }
+}

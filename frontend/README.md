@@ -26,13 +26,13 @@ Rules for parallel work:
 
 - Keep interface-specific code in `src/operator/` or `src/citizen/`.
 - Move a component to `src/shared/` only when both interfaces use it, and coordinate changes to `src/shared/`, `src/map/`, `src/api/`, `src/router/`, and `src/assets/main.css`.
-- Add backend calls only in `src/api/`, with types taken from the agreed OpenAPI contract in `contracts/`. `GET /api/health` is currently the only confirmed endpoint.
+- Add backend calls only in `src/api/`, with types taken from the agreed OpenAPI contract in `contracts/`. The Vue bootstrap uses health. WW-FE-05 connects the live scenario and incident operations. [Frontend handoff](../docs/FRONTEND_HANDOFF.md)
 - Add map layers through the `ready` event of `MapView.vue`, which provides the MapLibre `Map` instance. Do not create a second map wrapper.
 - Label any local demonstration data explicitly. Never fall back silently to fabricated data.
 
 ## Development
 
-Requires Node.js 22 or later. From `frontend/`:
+Use a supported Node.js LTS version matching the lockfile, such as Node.js 24.15 or newer in the Node.js 24 line. From `frontend/`:
 
 ```powershell
 npm ci
@@ -55,6 +55,6 @@ npm run build
 
 ## Container
 
-`Dockerfile` builds the application and serves it with Nginx on port 80. `nginx.conf` provides SPA routing, proxies `/api/` to `http://backend:8000`, and serves the read-only `public_artifacts` volume mounted at `/srv/which-way/artifacts` under `/data/`. Directory listings, hidden paths, and `.tmp`, `.part`, and `.partial` files are not served.
+`Dockerfile` builds the application and serves it with Nginx on port 80. Compose publishes it on `127.0.0.1:8080` by default. `nginx.conf` provides SPA routing, proxies `/api/` to `http://backend:8000`, and serves allowable files from forecast directories with a manifest on the read-only public volume. See [development setup](../docs/DEVELOPMENT.md#two-service-docker-compose-stack).
 
 The basemap is loaded from the keyless public OpenFreeMap service, so the map needs internet access.

@@ -1,25 +1,29 @@
 # Frontend handoff
 
-WW-01 serves health, the scenario catalog, and incident creation and retrieval. Forecasts, routes, alerts, SOS, and `/data/` publishing are planned. WHICH WAY is an experimental decision-support prototype. Display forecast and data limitations wherever they affect a user's decision. [Canonical OpenAPI contract](../contracts/openapi.yaml)
+WHICH WAY is an experimental decision-support prototype. Use the five live operations with `scenario_demo_01` in WW-FE-05. The integrated Vue bootstrap has operator and citizen routes, a shared map and a health check. It provides the starting point for the functional views. [Canonical OpenAPI contract](../contracts/openapi.yaml)
 
 ## Operations
 
-| Scope | Method and path | Result |
+| Availability | Method and path | Result |
 | --- | --- | --- |
-| P0, live | `GET /api/health` | Backend health, HTTP 200 |
-| P0, live | `GET /api/scenarios` | Available scenarios and configured sources |
-| P0, live | `GET /api/scenarios/{scenario_id}` | Initial observations, synthetic starts, and evacuation destinations |
-| P0, live | `POST /api/incidents` | New incident, HTTP 201 |
-| P0, live | `GET /api/incidents/{incident_id}` | Persisted incident state with `forecast_id: null` in WW-01 |
-| P0 | `POST /api/incidents/{incident_id}/forecasts` | Accepted calculation and forecast ID, HTTP 202 |
-| P0 | `GET /api/forecasts/{forecast_id}` | Calculation state and, on completion, the manifest URL |
-| P0 | `POST /api/routes` | Driving route evaluation for a specific forecast |
-| P0 | `POST /api/alerts/encode` | Encoded Galileo EWSS demonstration message |
-| P0 | `POST /api/alerts/decode` | Decoded Galileo EWSS demonstration message |
-| P1 | `POST /api/sos` | Store a synthetic demonstration SOS, HTTP 201 |
-| P1 | `GET /api/sos?incident_id=…` | Private SOS list for an authorized operator |
+| LIVE | `GET /api/health` | Backend health, HTTP 200 |
+| LIVE | `GET /api/scenarios` | Available scenarios and configured sources |
+| LIVE | `GET /api/scenarios/{scenario_id}` | Initial observations, synthetic starts, and evacuation destinations |
+| LIVE | `POST /api/incidents` | New incident, HTTP 201 |
+| LIVE | `GET /api/incidents/{incident_id}` | Persisted incident state with `forecast_id: null` in WW-01 |
+| CONTRACT READY | `POST /api/incidents/{incident_id}/forecasts` | Accepted calculation and forecast ID, HTTP 202 |
+| CONTRACT READY | `GET /api/forecasts/{forecast_id}` | Calculation state and, on completion, the manifest URL |
+| CONTRACT READY | `POST /api/routes` | Driving route evaluation for a specific forecast |
+| CONTRACT READY · DEMO ONLY | `POST /api/alerts/encode` | Encoded Galileo EWSS demonstration message |
+| CONTRACT READY · DEMO ONLY | `POST /api/alerts/decode` | Decoded Galileo EWSS demonstration message |
+| CONTRACT READY · DEMO ONLY (optional) | `POST /api/sos` | Store a synthetic demonstration SOS, HTTP 201 |
+| CONTRACT READY · DEMO ONLY (optional) | `GET /api/sos?incident_id=…` | Private SOS list for an authorized operator |
+
+**PLANNED** capabilities include forecast publishing, the new evacuation layers and analytics, Action Engine, and Calm Mode. The version 1.1 artifact fixtures support UI design. The proposed REST additions are pending agreement. **DEMO ONLY** identifies simulated integrations, including the local alert handoff. Label synthetic evidence separately. [Contract extensions and proposals](../contracts/WW-01.1A_PROPOSAL.md)
 
 ## Operator Dashboard
+
+Keep the map primary. Use the side panel for incident and forecast selection, provenance, coverage, and road access. Compare adaptive, static, and fastest routes in the same decision context. Treat evacuation deadline cells as planning evidence and label their temporal coverage.
 
 1. Load scenarios, then the selected scenario detail. Label historical, current, and synthetic scenarios. Show the configured sources, which may be empty, and label demonstration destinations.
 2. Create an incident with `scenario_id`. Use the returned `incident_id` for forecast creation and for the Citizen Interface demo link or configuration.
@@ -28,7 +32,30 @@ WW-01 serves health, the scenario catalog, and incident creation and retrieval. 
 5. On completion, fetch `manifest_url`, verify the forecast ID, and load the advertised layers. Refresh the incident state for the active forecast ID. An incident starts as `created` with a null `forecast_id` and becomes `active` on its first successful publication. Pending and failed replacements leave the previous completed forecast active. A failed job exposes `error.code` and `error.message`.
 6. The P0 alert form creates and previews a local demonstration message. Display `demonstration_only` on encode and decode views. Keep the trace of the selected CAMF issue and reference time with the encoded payload.
 
-## Citizen Interface
+## Action-first Citizen Interface
+
+For WW-DESIGN-02, design the next-action card before the map. Use one primary action per state, short instructions, and progressive disclosure for supporting details. A browser link opens the experience without installation or registration. Provide semantics, keyboard navigation, visible focus, readable contrast, concise accessible announcements, and text-only guidance independent of MapLibre. Keep authority information and access to emergency help available throughout. Calm Mode reduces the amount of information presented at once and keeps the instruction, state, source, and help visible.
+
+The TypeScript Action Engine is a local deterministic state transition module. It derives the next view from the current event, connection, version, freshness, and structured backend outcome. Use approved declarative copy for emergency instructions and keep LLM-generated text out of the guidance flow. Mathematical evaluation belongs to the Planner Engine. Keep UI states separate from REST enums.
+
+| UI state | Primary presentation |
+| --- | --- |
+| `alert_received` | Show the source and open the incident guidance. Label simulated alerts explicitly. |
+| `location_required` | Ask for location when needed and offer a manual option if permission or positioning is unavailable. |
+| `forecast_unavailable` | Show the missing forecast state and direct the person to authority information and retry as appropriate. |
+| `route_available` | Present the current driving action and destination with model and freshness context. |
+| `evacuating` | Keep the current text instruction visible. A map provides optional context. |
+| `route_invalidated` | Remove the older route recommendation and offer the current guidance or a refresh. |
+| `no_route` | Show that the available evidence rules out a model-supported driving route. Keep official help visible. |
+| `insufficient_data` | Explain that coverage or inputs cannot resolve the outcome and surface official guidance. |
+| `assistance_required` | Surface emergency help and its source. Identify any SOS simulation explicitly. |
+| `arrived` | Acknowledge arrival when confirmed. Preserve access to authority guidance. |
+| `connection_lost` | Make the connection loss explicit and offer to reconnect. Mark previously loaded text as last known. |
+| `data_stale` | Mark the forecast stale, withhold its live route recommendation, and offer updated guidance. |
+
+Version mismatch, lost connection, and stale data take priority over route-available or evacuating presentation. Keep help available in all states. Choose one primary action even when several signals are present. Reserve driving actions for driving responses. For unsupported modes, keep authority information and help available. Present model deadlines to operators as analytical context. Citizen copy should direct people to current authority guidance without suggesting that they wait until a modeled deadline or promising a safe route.
+
+### Request flow
 
 1. Receive the `incident_id` from the demo link or configuration. Fetch the incident and, if needed for destination selection, its scenario detail. Handle a null `forecast_id` with a forecast-unavailable state.
 2. Fetch the active forecast and its manifest. Maintain one displayed forecast ID across all public layers. Show observation freshness alongside the forecast reference time and creation time.
@@ -40,7 +67,7 @@ Driving is the single P0 travel mode because Road Clock evaluates a road graph. 
 
 ## Manifest and map layers
 
-Each forecast publishes `/data/forecasts/{forecast_id}/manifest.json` and the GeoJSON files referenced by it. The [manifest schema](../contracts/schemas/forecast-manifest.schema.json) defines version `1.0`, entity IDs, geographic bounds, timing, model and source metadata, limitations, and available layers. A synthetic fixture can set `model: null`. A computed forecast identifies the actual model and version.
+The planned publisher will expose `/data/forecasts/{forecast_id}/manifest.json` and the files it references. Manifest `1.0` defines IDs, geographic bounds, timing, model and source metadata, limitations, and available layers. A synthetic fixture can set `model: null`. A computed forecast identifies the actual model and version. Version `1.1` adds optional evacuation deadline and critical-road GeoJSON layers and an optional ordinary JSON analytics file. Dispatch by `schema_version` and keep 1.0 fixtures working. [Artifact formats and compatibility](../contracts/WW-01.1A_PROPOSAL.md)
 
 Each layer declares a unique ID, title, role, format, URL, provenance values, and source IDs. Timed layers also declare `temporal.kind`. Version 1.0 exposes at most one layer per role and requires a hazard forecast layer. Other roles are available when published. Explain missing layers with manifest limitations. Use semantic roles for MapLibre styling. GeoJSON is the P0 browser format.
 
@@ -80,7 +107,7 @@ P1 SOS accepts synthetic test coordinates and stores them in private backend sto
 
 The API targets CAMF Issue 1.2 for a forest-fire demonstration with an ellipse and a supported evacuation instruction. The API uses the CAMF ellipse orientation from east toward north. Send onset on a UTC minute boundary and a reference timestamp for resolving the CAMF week. Pass the same reference to decode. Encode accepts an expected duration in seconds. Decode returns a duration band because CAMF encodes ranges. Treat the Base64 field as opaque.
 
-The backend implementation must select and verify a test profile for provider, region, severity, instruction mapping, quantization, and byte packing against the official specification. Positive encoding and round-trip vectors remain open until that verification. Encode and decode run locally for demonstration. [Official CAMF Issue 1.2](https://www.gsc-europa.eu/sites/default/files/sites/all/files/EWSS-CAMF_in_force.pdf)
+The backend implementation must select and verify a test profile for provider, region, severity, instruction mapping, quantization, and byte packing against the official specification. Positive encoding and round-trip vectors remain open until that verification. Encode and decode run locally for demonstration. The separate demo link or QR code opens the Citizen Interface with the incident context. Keep the simulation label visible from warning preview through arrival. [Official CAMF Issue 1.2](https://www.gsc-europa.eu/sites/default/files/sites/all/files/EWSS-CAMF_in_force.pdf)
 
 ## Local integration
 

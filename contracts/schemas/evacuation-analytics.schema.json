@@ -1,0 +1,21 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "WHICH WAY evacuation resilience snapshot",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "forecast_id", "evaluation_time", "provenance", "source_ids",
+    "eligible_node_count", "route_found_count", "no_route_count", "insufficient_data_count", "resilience_index"
+  ],
+  "properties": {
+    "forecast_id": { "$ref": "./geojson.schema.json#/$defs/EntityId" },
+    "evaluation_time": { "$ref": "./geojson.schema.json#/$defs/UtcTime" },
+    "provenance": { "enum": ["modeled", "synthetic"] },
+    "source_ids": { "$ref": "./forecast-manifest.schema.json#/$defs/Layer/properties/source_ids" },
+    "eligible_node_count": { "type": "integer", "minimum": 1 },
+    "route_found_count": { "type": "integer", "minimum": 0 },
+    "no_route_count": { "type": "integer", "minimum": 0 },
+    "insufficient_data_count": { "type": "integer", "minimum": 0 },
+    "resilience_index": { "type": "number", "minimum": 0, "maximum": 1 }
+  }
+}
