@@ -7,7 +7,11 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Literal
 
+from pydantic import TypeAdapter
+
+from app.engines.contracts import RoadClockEdge, RoadClockMetadata
 from app.forecasts.models import ForecastSnapshot, StartForecast
+from app.geodata.models import RoadNetwork
 
 
 JobStatus = Literal["pending", "running", "completed", "failed"]
@@ -44,6 +48,20 @@ class ForecastJob:
     manifest_url: str | None
     receipt_json: str | None
     integrity_failed_at: str | None
+
+
+@dataclass(frozen=True)
+class StoredRoadClock:
+    forecast_id: str
+    graph: RoadNetwork
+    edges: tuple[RoadClockEdge, ...]
+    metadata: RoadClockMetadata
+    reference_time: datetime
+    horizon_s: int
+
+
+_CLOCK_EDGES = TypeAdapter(tuple[RoadClockEdge, ...])
+_CLOCK_METADATA = TypeAdapter(RoadClockMetadata)
 
 
 class ForecastRepository:
@@ -85,6 +103,10 @@ class ForecastRepository:
                 CREATE TABLE IF NOT EXISTS forecast_science (
                     forecast_id TEXT PRIMARY KEY NOT NULL REFERENCES forecasts(forecast_id),
                     metadata_json TEXT NOT NULL
+                );
+                CREATE TABLE IF NOT EXISTS forecast_road_clock (
+                    forecast_id TEXT PRIMARY KEY NOT NULL REFERENCES forecasts(forecast_id),
+                    result_json TEXT NOT NULL
                 );
                 """
             )
@@ -160,6 +182,42 @@ class ForecastRepository:
             )
             if result.rowcount != 1:
                 raise InvalidTransition("Cannot record publication before validation.")
+
+    def record_road_clock(self, forecast_id: str, result_json: str) -> None:
+        with self._connect() as connection:
+            result = connection.execute(
+                """
+                INSERT INTO forecast_road_clock (forecast_id, result_json)
+                SELECT forecast_id, ? FROM forecasts
+                WHERE forecast_id = ? AND status = 'running' AND stage = 'planner'
+                """,
+                (result_json, forecast_id),
+            )
+            if result.rowcount != 1:
+                raise InvalidTransition("Can only record Road Clock at the planner stage.")
+
+    def load_road_clock(self, forecast_id: str) -> StoredRoadClock | None:
+        with self._connect() as connection:
+            row = connection.execute(
+                """
+                SELECT clock.result_json, job.snapshot_json, job.request_json
+                FROM forecast_road_clock AS clock JOIN forecasts AS job USING (forecast_id)
+                WHERE job.forecast_id = ? AND job.status = 'completed' AND job.integrity_failed_at IS NULL
+                """,
+                (forecast_id,),
+            ).fetchone()
+        if row is None:
+            return None
+        graph = ForecastSnapshot.model_validate_json(row["snapshot_json"]).inputs.road_network
+        request = StartForecast.model_validate_json(row["request_json"])
+        data = json.loads(row["result_json"])
+        edges = _CLOCK_EDGES.validate_python(data["edges"])
+        if tuple(edge.edge_id for edge in edges) != tuple(edge.edge_id for edge in graph.edges):
+            raise InvalidTransition("Stored Road Clock does not match the directed snapshot graph.")
+        return StoredRoadClock(
+            forecast_id, graph, edges, _CLOCK_METADATA.validate_python(data["metadata"]),
+            request.forecast_reference_time, request.forecast_horizon_s,
+        )
 
     def complete(self, forecast_id: str, manifest_url: str) -> None:
         with self._connect() as connection:

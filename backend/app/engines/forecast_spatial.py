@@ -57,25 +57,26 @@ class MetricDomain:
         self.forward = Transformer.from_crs("EPSG:4326", projection, always_xy=True)
         self.inverse = Transformer.from_crs(projection, "EPSG:4326", always_xy=True)
         corners = ((west, south), (east, south), (east, north), (west, north), (west, south))
-        self.coverage = MetricPolygon(self._project_ring(corners))
+        self.coverage = MetricPolygon(self.project_path(corners))
         xmin, ymin, xmax, ymax = self.coverage.bounds
         if max(xmax - xmin, ymax - ymin) > MAX_REGION_SIDE_M:
             raise ForecastResourceLimit("The projected regional footprint exceeds the supported side length.")
         if not self.coverage.is_valid or self.coverage.is_empty:
             raise InvalidForecastProjection("Projected coverage is invalid.")
 
-    def _project_ring(self, ring: tuple[Position, ...]) -> tuple[Position, ...]:
-        x, y = self.forward.transform(*zip(*ring), errcheck=True)
+    def project_path(self, coordinates: tuple[Position, ...]) -> tuple[Position, ...]:
+        """Project a geographic path, densifying its segments using the shared forecast rule."""
+        x, y = self.forward.transform(*zip(*coordinates), errcheck=True)
         pieces = tuple(max(1, ceil(hypot(x1 - x0, y1 - y0) / PROJECTION_SPACING_M))
                        for x0, y0, x1, y1 in zip(x, y, x[1:], y[1:]))
         if sum(pieces) >= MAX_SEED_VERTICES:
             raise ForecastResourceLimit("Projection densification would exceed the vertex budget.")
         geographic = [
             (lon0 + (lon1 - lon0) * j / count, lat0 + (lat1 - lat0) * j / count)
-            for ((lon0, lat0), (lon1, lat1)), count in zip(zip(ring, ring[1:]), pieces)
+            for ((lon0, lat0), (lon1, lat1)), count in zip(zip(coordinates, coordinates[1:]), pieces)
             for j in range(count)
         ]
-        geographic.append(ring[-1])
+        geographic.append(coordinates[-1])
         return tuple(zip(*self.forward.transform(*zip(*geographic), errcheck=True)))
 
     def project(self, geometry: ObservationGeometry) -> BaseGeometry:
@@ -84,7 +85,7 @@ class MetricDomain:
         polys = (geometry.coordinates,) if isinstance(geometry, Polygon) else geometry.coordinates
         projected = []
         for shell, *holes in polys:
-            projected.append(MetricPolygon(self._project_ring(shell), [self._project_ring(hole) for hole in holes]))
+            projected.append(MetricPolygon(self.project_path(shell), [self.project_path(hole) for hole in holes]))
         return projected[0] if isinstance(geometry, Polygon) else MetricMultiPolygon(projected)
 
     def geographic_mask(self, x: NDArray[np.float64], y: NDArray[np.float64]) -> NDArray[np.bool_]:

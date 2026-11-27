@@ -106,6 +106,10 @@ class MetricArrivalField:
         return self._a / (min(self._a, self._b) * self.rates.back_m_s)
 
     @property
+    def geographic_mask(self) -> Callable[[NDArray[np.float64], NDArray[np.float64]], NDArray[np.bool_]] | None:
+        return self._geographic_mask
+
+    @property
     def work_per_sample(self) -> int:
         return len(self._vertices) + len(self._segments)
 

@@ -252,6 +252,13 @@ class ForecastOrchestrator:
                 or (inputs.scenario_type == "synthetic" and item.verification_status == "demonstration")
             )
             plan_result = plan(modeled, inputs.road_network, destinations, config)
+            if plan_result.road_clock_metadata is not None:
+                if tuple(edge.edge_id for edge in plan_result.road_clock) != tuple(edge.edge_id for edge in inputs.road_network.edges):
+                    raise ValueError("Road Clock must match the directed snapshot graph.")
+                self.repository.record_road_clock(forecast_id, json.dumps({
+                    "edges": tuple(asdict(edge) for edge in plan_result.road_clock),
+                    "metadata": asdict(plan_result.road_clock_metadata),
+                }, default=_scientific_json, allow_nan=False, sort_keys=True))
 
             stage = "validation"
             self.repository.advance(forecast_id, stage)
