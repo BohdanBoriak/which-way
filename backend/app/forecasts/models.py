@@ -143,6 +143,11 @@ class ForecastSnapshot(BaseModel):
             raise ValueError("A file referenced by the input snapshot has changed.")
 
 
+def experiment_observations(observations: list[Observation] | tuple[Observation, ...], initial: Observation) -> tuple[Observation, ...]:
+    """Keep only the selected synthetic ignition in the experiment."""
+    return tuple(item for item in observations if item.observation_type != "synthetic_ignition" or item == initial)
+
+
 def _raster_hashes(inputs: HazardInputs) -> dict[str, str]:
     hashes = {}
     for role, layer in (("terrain", inputs.terrain), ("land_cover", inputs.land_cover)):
@@ -200,7 +205,7 @@ def make_snapshot(scenario: ScenarioDefinition, request: StartForecast, forecast
 
     inputs = HazardInputs.model_validate({
         **original.model_dump(), "forecast_reference_time": cutoff,
-        "observations": [item.model_dump() for item in observations],
+        "observations": [item.model_dump() for item in experiment_observations(observations, initial)],
         "sources": [source.model_dump() for source in sources], "wind": wind.model_dump(),
     })
     return ForecastSnapshot(

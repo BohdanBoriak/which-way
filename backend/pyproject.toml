@@ -7,7 +7,7 @@ name = "which-way-backend"
 version = "0.1.0"
 description = "Backend for the WHICH WAY wildfire decision-support prototype"
 requires-python = ">=3.12,<3.13"
-dependencies = ["fastapi", "jsonschema", "pydantic", "referencing", "rfc3339-validator", "uvicorn"]
+dependencies = ["fastapi", "jsonschema", "pydantic", "referencing", "rfc3339-validator", "shapely", "uvicorn"]
 
 [project.optional-dependencies]
 test = ["httpx2", "pytest", "pyyaml"]

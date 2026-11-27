@@ -14,7 +14,26 @@ class ForecastConfig:
 
 
 @dataclass(frozen=True)
+class ObservationTiming:
+    observation_id: str
+    source_id: str
+    observed_at: datetime
+    received_at: datetime
+    observation_age_s: float
+    availability_latency_s: float
+    availability_lag_s: float
+
+
+@dataclass(frozen=True)
+class SourceCoverage:
+    source_id: str
+    bounds: Bounds
+
+
+@dataclass(frozen=True)
 class DetectionResult:
+    """Initialization evidence at acquisition, with scenario bounds and separate source coverage."""
+
     initial_hazard: tuple[ObservationGeometry, ...]
     spread_seeds: tuple[ObservationGeometry, ...]
     burned_observations: tuple[Observation, ...]
@@ -22,6 +41,10 @@ class DetectionResult:
     source_ids: tuple[str, ...]
     provenance: Literal["observed", "synthetic"]
     limitations: tuple[str, ...] = ()
+    seed_observation_ids: tuple[str, ...] = ()
+    observation_timings: tuple[ObservationTiming, ...] = ()
+    thermal_anomalies: tuple[Observation, ...] = ()
+    source_coverages: tuple[SourceCoverage, ...] = ()
 
 
 @dataclass(frozen=True)

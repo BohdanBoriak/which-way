@@ -3,7 +3,7 @@ from datetime import datetime, timedelta
 from typing import Any
 
 from app.engines.contracts import DetectionResult, ForecastConfig, ForecastResult, PlannerResult
-from app.forecasts.models import ForecastSnapshot
+from app.forecasts.models import ForecastSnapshot, experiment_observations
 
 
 @dataclass(frozen=True)
@@ -63,7 +63,8 @@ def build_artifacts(
             layer["temporal"] = {"kind": temporal}
         layers.append(layer)
 
-    observations = inputs.observations
+    # A previously stored snapshot may still contain the inactive catalog ignition.
+    observations = experiment_observations(inputs.observations, snapshot.initial)
     add_layer(
         "observations", "Fire observations",
         [_feature(item.geometry.model_dump(mode="json"), item.model_dump(mode="json", exclude={"geometry"}))
