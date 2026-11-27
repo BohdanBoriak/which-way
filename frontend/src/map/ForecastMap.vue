@@ -1,41 +1,81 @@
 <script setup lang="ts">
-import { shallowRef, watch } from 'vue'
-import type { GeoJSONSource, MapLibreMap } from 'maplibre-gl'
+import { computed, ref, shallowRef, watch } from 'vue'
+import { LngLatBounds, type GeoJSONSource, type MapLibreMap } from 'maplibre-gl'
 import type { Bounds, LineString } from '../api/types'
 import { mockMode } from '../shared/mode'
 import MapView from './MapView.vue'
 import type { ForecastData } from './artifacts'
-import { addForecastLayers, forecastSource, mapFeatures } from './layers'
+import { addForecastLayers, forecastSource, initialRouteBearing, mapFeatures } from './layers'
 
-const props = defineProps<{ data?: ForecastData; bounds?: Bounds; offset: number; route?: LineString; label: string }>()
+const props = defineProps<{ data?: ForecastData; bounds?: Bounds; offset: number; route?: LineString; label: string; navigation?: boolean }>()
 const map = shallowRef<MapLibreMap>()
-let fittedBounds: Bounds | undefined
+const routeUp = ref(true)
+const bearing = computed(() => props.navigation ? initialRouteBearing(props.route) : undefined)
+const hasHazard = computed(() => props.data?.layers.some((layer) => layer.role === 'hazard_forecast'
+  && layer.features.some((feature) => feature.properties.offset_s === props.offset)))
 
 function ready(instance: MapLibreMap) {
-  addForecastLayers(instance)
+  addForecastLayers(instance, props.navigation)
   map.value = instance
 }
 
-watch([map, () => props.data, () => props.bounds, () => props.offset, () => props.route], () => {
-  const instance = map.value
+watch([map, () => props.data, () => props.bounds, () => props.offset, () => props.route, bearing], () => {
+  map.value?.getSource<GeoJSONSource>(forecastSource)?.setData(
+    mapFeatures(props.data, props.offset, props.route, props.bounds, bearing.value),
+  )
+})
+
+const forecastBounds = computed(() => props.data?.manifest.bounds ?? props.bounds)
+watch([map, forecastBounds, () => props.route, routeUp], ([instance, bounds, route, follow], previous) => {
   if (!instance) return
-  instance.getSource<GeoJSONSource>(forecastSource)?.setData(mapFeatures(props.data, props.offset, props.route, props.bounds))
-  const bounds = props.data?.manifest.bounds ?? props.bounds
-  if (bounds && bounds !== fittedBounds) {
-    fittedBounds = bounds
+  if (props.navigation && route?.coordinates.length) {
+    const routeBounds = new LngLatBounds()
+    for (const position of route.coordinates) routeBounds.extend(position)
+    instance.fitBounds(routeBounds, {
+      bearing: follow ? bearing.value ?? 0 : 0,
+      padding: 58, maxZoom: 15, duration: previous[3] === follow ? 0 : 300,
+    })
+  } else if (bounds) {
     instance.fitBounds(bounds, { padding: 32, maxZoom: 14, duration: 0 })
   }
 })
 </script>
 
 <template>
-  <div class="forecast-map">
-    <MapView :label="label" :offline="mockMode" @ready="ready" />
-    <p v-if="bounds && map" class="scenario-extent-key">Scenario area</p>
+  <div class="forecast-map" :class="{ 'forecast-map--navigation': navigation }">
+    <MapView :label="label" :offline="mockMode" :dark="navigation" @ready="ready" />
+    <template v-if="navigation && map">
+      <button v-if="bearing !== undefined" type="button" class="route-orientation" :aria-pressed="routeUp" @click="routeUp = !routeUp">
+        Route up <span v-if="!routeUp" aria-hidden="true">· North up</span>
+      </button>
+      <ul class="route-map-key" aria-label="Map layers">
+        <li><i class="route-swatch" aria-hidden="true" /> Driving route</li>
+        <li v-if="hasHazard"><i class="hazard-swatch" aria-hidden="true" /> Forecast hazard</li>
+      </ul>
+    </template>
+    <p v-else-if="bounds && map" class="scenario-extent-key">Scenario area</p>
   </div>
 </template>
 
 <style scoped>
+.forecast-map--navigation { position: relative; }
+.route-orientation, .route-map-key {
+  position: absolute;
+  margin: 0;
+  background: #142027;
+  color: #eef4f5;
+  border: 1px solid #40525a;
+  border-radius: .65rem;
+  font-size: .875rem;
+}
+.route-orientation { top: .65rem; left: .65rem; min-height: 44px; padding: .45rem .75rem; cursor: pointer; }
+.route-orientation[aria-pressed='true'] { border-color: #62f5cb; }
+.route-map-key { bottom: .65rem; left: .65rem; display: grid; gap: .3rem; list-style: none; padding: .45rem .75rem; }
+.route-map-key li { display: flex; align-items: center; gap: .5rem; }
+.route-map-key i { display: inline-block; width: 1.15rem; height: .45rem; border-radius: .15rem; }
+.route-swatch { background: #62f5cb; }
+.hazard-swatch { background: repeating-linear-gradient(135deg, #ff5148 0 2px, #3d2424 2px 5px); }
+
 .scenario-extent-key {
   position: absolute;
   top: var(--space-3);

@@ -23,7 +23,19 @@ export function roadStatus(properties: RoadProperties, offset: number): RoadStat
   return properties.availability_status
 }
 
-export function mapFeatures(data: ForecastData | undefined, offset: number, route?: LineString, bounds?: Bounds): FeatureCollection {
+export function initialRouteBearing(route?: LineString) {
+  const start = route?.coordinates[0]
+  const next = start && route?.coordinates.find(([longitude, latitude]) => longitude !== start[0] || latitude !== start[1])
+  if (!start || !next) return undefined
+  const radians = Math.PI / 180
+  const latitude = start[1] * radians
+  const nextLatitude = next[1] * radians
+  const delta = (next[0] - start[0]) * radians
+  return Math.atan2(Math.sin(delta) * Math.cos(nextLatitude),
+    Math.cos(latitude) * Math.sin(nextLatitude) - Math.sin(latitude) * Math.cos(nextLatitude) * Math.cos(delta)) / radians
+}
+
+export function mapFeatures(data: ForecastData | undefined, offset: number, route?: LineString, bounds?: Bounds, bearing?: number): FeatureCollection {
   const collection: FeatureCollection = { type: 'FeatureCollection', features: [] }
   if (bounds) {
     const [west, south, east, north] = bounds
@@ -41,20 +53,65 @@ export function mapFeatures(data: ForecastData | undefined, offset: number, rout
       collection.features.push({ ...feature, properties })
     }
   }
-  if (route) collection.features.push({ type: 'Feature', geometry: route, properties: { role: 'route' } })
+  if (route) {
+    collection.features.push({ type: 'Feature', geometry: route, properties: { role: 'route' } })
+    const origin = route.coordinates[0]
+    if (origin && bearing !== undefined) {
+      collection.features.push({ type: 'Feature', geometry: { type: 'Point', coordinates: origin }, properties: { role: 'route_origin', bearing } })
+    }
+  }
   return collection
 }
 
 export const forecastSource = 'which-way-forecast'
 
-export function addForecastLayers(map: MapLibreMap) {
+function addNavigationImages(map: MapLibreMap) {
+  const canvas = document.createElement('canvas')
+  canvas.width = canvas.height = 16
+  const brush = canvas.getContext('2d')
+  if (!brush) return
+  brush.strokeStyle = '#ff5148'
+  brush.lineWidth = 2
+  for (const x of [-16, 0, 16]) {
+    brush.beginPath()
+    brush.moveTo(x, 16)
+    brush.lineTo(x + 16, 0)
+    brush.stroke()
+  }
+  map.addImage('navigation-hatch', brush.getImageData(0, 0, 16, 16))
+
+  canvas.width = canvas.height = 64
+  brush.beginPath()
+  brush.moveTo(32, 5)
+  brush.lineTo(54, 54)
+  brush.lineTo(32, 44)
+  brush.lineTo(10, 54)
+  brush.closePath()
+  brush.fillStyle = '#287bff'
+  brush.fill()
+  brush.strokeStyle = '#eef5ff'
+  brush.lineWidth = 4
+  brush.lineJoin = 'round'
+  brush.stroke()
+  map.addImage('navigation-heading', brush.getImageData(0, 0, 64, 64), { pixelRatio: 2 })
+  return true
+}
+
+export function addForecastLayers(map: MapLibreMap, navigation = false) {
   const source = forecastSource
   map.addSource(source, { type: 'geojson', data: mapFeatures(undefined, 0) })
   const featureColor: ExpressionSpecification = ['get', 'color']
   map.addLayer({
     id: 'hazard', type: 'fill', source, filter: ['==', ['get', 'role'], 'hazard_forecast'],
-    paint: { 'fill-color': '#ef6944', 'fill-opacity': 0.36, 'fill-outline-color': '#a12816' },
+    paint: { 'fill-color': navigation ? '#7e1e19' : '#ef6944', 'fill-opacity': 0.36, 'fill-outline-color': navigation ? '#ff5148' : '#a12816' },
   })
+  const navigationImages = navigation && addNavigationImages(map)
+  if (navigationImages) {
+    map.addLayer({
+      id: 'navigation-hazard-hatch', type: 'fill', source, filter: ['==', ['get', 'role'], 'hazard_forecast'],
+      paint: { 'fill-pattern': 'navigation-hatch', 'fill-opacity': .65 },
+    })
+  }
   map.addLayer({
     id: 'scenario-extent', type: 'line', source, filter: ['==', ['get', 'role'], 'scenario_extent'],
     paint: { 'line-color': '#1f5fbf', 'line-width': 2, 'line-dasharray': [4, 3] },
@@ -70,11 +127,12 @@ export function addForecastLayers(map: MapLibreMap) {
   })
   map.addLayer({
     id: 'route-outline', type: 'line', source, filter: ['==', ['get', 'role'], 'route'],
-    paint: { 'line-color': '#fff', 'line-width': 9 },
+    paint: { 'line-color': navigation ? '#092b27' : '#fff', 'line-width': navigation ? 10 : 9 },
   })
   map.addLayer({
     id: 'route', type: 'line', source, filter: ['==', ['get', 'role'], 'route'],
-    paint: { 'line-color': '#1468cb', 'line-width': 5 },
+    layout: { 'line-join': 'round', 'line-cap': 'round' },
+    paint: { 'line-color': navigation ? '#62f5cb' : '#1468cb', 'line-width': navigation ? 6 : 5 },
   })
   map.addLayer({
     id: 'observation-point', type: 'circle', source,
@@ -83,6 +141,15 @@ export function addForecastLayers(map: MapLibreMap) {
   })
   map.addLayer({
     id: 'destinations', type: 'circle', source, filter: ['==', ['get', 'role'], 'evacuation_points'],
-    paint: { 'circle-color': '#087c8d', 'circle-radius': 7, 'circle-stroke-color': '#fff', 'circle-stroke-width': 2 },
+    paint: { 'circle-color': navigation ? '#62f5cb' : '#087c8d', 'circle-radius': 7, 'circle-stroke-color': '#fff', 'circle-stroke-width': 2 },
   })
+  if (navigationImages) {
+    map.addLayer({
+      id: 'navigation-origin', type: 'symbol', source, filter: ['==', ['get', 'role'], 'route_origin'],
+      layout: {
+        'icon-image': 'navigation-heading', 'icon-rotate': ['number', ['get', 'bearing']],
+        'icon-rotation-alignment': 'map', 'icon-allow-overlap': true, 'icon-ignore-placement': true,
+      },
+    })
+  }
 }

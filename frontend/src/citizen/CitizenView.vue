@@ -41,6 +41,7 @@ const routeFound = computed(() => {
   if (state.value !== 'route_available' && state.value !== 'evacuating') return undefined
   return route.value?.status === 'route_found' ? route.value : undefined
 })
+const showRouteMap = computed(() => Boolean(mapOpen.value && routeFound.value))
 const needsRouteInputs = computed(() =>
   Boolean(forecast.value) && ['location_required', 'route_invalidated', 'no_route', 'insufficient_data'].includes(state.value),
 )
@@ -48,6 +49,9 @@ const copy = computed(() => {
   if (state.value === 'assistance_required') return guidance.assistance_required
   if (linkError.value) return { title: 'Open an incident link', description: '' }
   if (action.value.officialInstruction) return { title: 'Follow the official instruction', description: action.value.officialInstruction }
+  if (state.value === 'route_available' && routeFound.value) {
+    return { ...guidance.route_available, title: `Route to ${routeFound.value.destination.name}` }
+  }
   if (state.value === 'forecast_unavailable') {
     if (loading.value) return { title: 'Checking incident details', description: '' }
     if (loadError.value) return { title: 'Could not load incident details', description: '' }
@@ -61,10 +65,8 @@ function openHelp() {
   dispatch({ type: 'assistance_changed', needed: true })
 }
 
-watch(state, () => {
-  if (!routeFound.value) mapOpen.value = false
-  title.value?.focus({ preventScroll: true })
-}, { flush: 'post' })
+watch(() => routeFound.value?.geometry, (geometry) => { mapOpen.value = Boolean(geometry) })
+watch(state, () => title.value?.focus({ preventScroll: true }), { flush: 'post' })
 </script>
 
 <template>
@@ -73,12 +75,13 @@ watch(state, () => {
       <div><strong>WHICH WAY</strong><small>Human-Centered Evacuation Intelligence</small></div>
       <button type="button" @click="openHelp">Emergency help</button>
     </header>
-    <main class="calm-main">
+    <main class="calm-main" :class="{ 'calm-main--navigation': showRouteMap }">
       <div class="calm-meta">
         <ModeStatus @retry="refresh" />
         <span v-if="scenario?.scenario_type === 'synthetic'" class="demo-label">Synthetic scenario</span>
       </div>
-      <section class="calm-card" :data-action-state="state" aria-labelledby="citizen-title">
+      <section class="calm-card calm-action-card" :data-action-state="state" aria-labelledby="citizen-title">
+        <p v-if="routeFound && forecast" class="calm-hazard-label">Wildfire forecast</p>
         <h1 id="citizen-title" ref="title" tabindex="-1">{{ copy.title }}</h1>
         <p v-if="copy.description">{{ copy.description }}</p>
 
@@ -111,7 +114,7 @@ watch(state, () => {
               @click="dispatch({ type: 'evacuation_started' })">Show route guidance</button>
             <button v-else class="calm-primary" type="button"
               @click="dispatch({ type: 'arrival_confirmed' })">Confirm arrival</button>
-            <button type="button" :aria-expanded="mapOpen" aria-controls="citizen-map" @click="mapOpen = !mapOpen">
+            <button type="button" class="calm-text-button" :aria-expanded="mapOpen" aria-controls="citizen-map" @click="mapOpen = !mapOpen">
               {{ mapOpen ? 'Hide map' : 'Show map' }}
             </button>
           </template>
@@ -166,9 +169,12 @@ watch(state, () => {
         </template>
       </section>
 
-      <section v-if="mapOpen && routeFound" id="citizen-map" class="calm-card" aria-label="Optional route map">
-        <ForecastMap class="calm-map" label="Evacuation map" :data="forecast" :bounds="scenario?.bounds" :offset="offset" :route="routeFound.geometry" />
-        <ForecastDetails v-if="forecast" v-model="offset" :data="forecast" />
+      <section v-if="showRouteMap && routeFound" id="citizen-map" class="calm-map-panel" aria-label="Optional route map">
+        <ForecastMap class="calm-map" label="Evacuation map" :data="forecast" :bounds="scenario?.bounds" :offset="offset" :route="routeFound.geometry" navigation />
+        <details v-if="forecast" class="calm-card calm-details calm-map-details">
+          <summary>Forecast layers and times</summary>
+          <ForecastDetails v-model="offset" :data="forecast" />
+        </details>
       </section>
 
       <details v-if="incident" class="calm-card calm-details">

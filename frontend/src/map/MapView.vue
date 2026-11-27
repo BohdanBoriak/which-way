@@ -17,6 +17,7 @@ const props = withDefaults(
     zoom?: number
     label?: string
     offline?: boolean
+    dark?: boolean
   }>(),
   {
     styleUrl: DEFAULT_STYLE_URL,
@@ -32,24 +33,26 @@ const container = ref<HTMLDivElement | null>(null)
 const map = shallowRef<MapLibreMap | null>(null)
 const error = ref<string | null>(null)
 const basemapNotice = ref(false)
-const backgroundStyle: StyleSpecification = {
-  version: 8,
-  sources: {},
-  layers: [{ id: 'background', type: 'background', paint: { 'background-color': '#e8edf0' } }],
-}
-
 onMounted(() => {
   if (!container.value) return
+  const backgroundStyle: StyleSpecification = {
+    version: 8,
+    sources: {},
+    layers: [{ id: 'background', type: 'background', paint: { 'background-color': props.dark ? '#101b20' : '#e8edf0' } }],
+  }
   try {
     let mapLoaded = false
     let backgroundOnly = props.offline
     const instance = new MapLibreMap({
       container: container.value,
-      style: backgroundOnly ? backgroundStyle : props.styleUrl,
+      style: backgroundOnly ? backgroundStyle : props.dark ? 'https://tiles.openfreemap.org/styles/dark' : props.styleUrl,
       center: props.center,
       zoom: props.zoom,
+      dragRotate: !props.dark,
+      pitchWithRotate: !props.dark,
     })
-    instance.addControl(new NavigationControl(), 'top-right')
+    if (props.dark) instance.touchZoomRotate.disableRotation()
+    instance.addControl(new NavigationControl({ showCompass: !props.dark }), 'top-right')
     instance.on('load', () => {
       mapLoaded = true
       error.value = null
@@ -81,7 +84,7 @@ defineExpose({ map })
 </script>
 
 <template>
-  <div class="map-view">
+  <div class="map-view" :class="{ 'map-view--dark': dark }">
     <div ref="container" class="map-view__canvas" role="region" :aria-label="label" />
     <p v-if="error" class="map-view__error" role="alert">{{ error }}</p>
     <p v-else-if="basemapNotice" class="map-view__notice" role="status">Basemap unavailable</p>
@@ -100,6 +103,22 @@ defineExpose({ map })
   position: absolute;
   inset: 0;
 }
+
+.map-view--dark {
+  background: #101b20;
+}
+
+.map-view--dark :deep(.maplibregl-ctrl-group) {
+  background: #142027;
+  border: 1px solid #40525a;
+  border-radius: .65rem;
+}
+
+.map-view--dark :deep(.maplibregl-ctrl-icon) { filter: invert(1); }
+.map-view--dark :deep(.maplibregl-ctrl-group button + button) { border-color: #40525a; }
+.map-view--dark :deep(.maplibregl-ctrl-group button:hover) { background: #293a42; }
+.map-view--dark .map-view__notice,
+.map-view--dark .map-view__error { background: #101b20; color: #eef4f5; }
 
 .map-view__error {
   position: absolute;
