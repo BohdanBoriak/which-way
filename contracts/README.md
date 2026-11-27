@@ -1,15 +1,18 @@
-# Public API handoff
+# Public API and artifacts
 
-The next iteration will establish the agreed OpenAPI specification here as the canonical public API contract. The only application endpoint in this foundation is `GET /api/health`, which returns HTTP 200 and `{"status":"ok"}`. FastAPI exposes its generated schema at `/openapi.json`.
+[OpenAPI 3.1](openapi.yaml) is the canonical MVP REST contract. Only `GET /api/health` is live in WW-00.2. It returns HTTP 200 and `{"status":"ok"}`. FastAPI exposes the live schema at `/openapi.json`.
 
-## Conventions for the next contract
+- [Forecast manifest schema](schemas/forecast-manifest.schema.json) and [GeoJSON schema](schemas/geojson.schema.json) define the versioned files served under `/data/`.
+- [HTTP fixtures](examples/api.json) and the [example forecast manifest](examples/forecasts/forecast_demo_01/manifest.json) provide synthetic test data.
+- The [frontend handoff](../docs/FRONTEND_HANDOFF.md) defines request sequences and the rules spanning API responses and files.
 
-- Exchange JSON payloads as `application/json`. Use WGS84 longitude, latitude order for GeoJSON positions.
-- Represent absolute timestamps in UTC using ISO 8601 with a `Z` suffix. Use metric units and document each quantity's unit in the contract.
-- Use a unique `forecast_id` for each forecast version. Give published artifacts immutable URLs associated with that version.
-- Return public artifact URLs under `/data/`. Frontend code should load them over HTTP and use the manifest to identify the forecast and its data sources.
-- Define explicit outcomes for errors, unavailable or insufficient data, and no route. The next contract will specify their status codes and payload shapes.
+## Conventions
+
+- Use `application/json` for REST and the manifest, and `application/geo+json` for standalone map layers. Positions are two-dimensional WGS84 `[longitude, latitude]`. Bounds are `[west, south, east, north]` and cover a region that does not cross the antimeridian. Publish closed polygon rings with RFC 7946 winding. [GeoJSON RFC 7946](https://www.rfc-editor.org/rfc/rfc7946)
+- Send absolute timestamps as RFC 3339 UTC values with a `Z` suffix. Use meters for distance, seconds for elapsed time, meters per second for speed, and degrees for direction. `wind_from_deg` describes where the wind comes from, clockwise from north.
+- Treat IDs as opaque. A calculation gets a new `forecast_id`. Keep that ID across status, manifest, layers, and route results. Use root-relative same-origin URLs.
+- API errors return `{"error":{"code":"…","message":"…"}}` with an appropriate HTTP status. Route evaluation returns HTTP 200 for `route_found`, `no_route`, or `insufficient_data`. A failed forecast job is a status response with its own `error`.
 
 ## Frontend development
 
-Configure Vite's development server to proxy `/api/` to `http://127.0.0.1:8000`, preserving the path and using the configured backend port if it differs. Use relative API URLs in the browser. When HTTP artifact serving is available, proxy `/data/` to the service that serves the public artifacts, preserving the path. See the [deployment plan](../docs/DEVELOPMENT.md#frontend-integration).
+Proxy `/api/` to `http://127.0.0.1:8000` for live operations, preserving paths. Use a development mock for planned operations and serve mock artifacts under the same-origin `/data/` path. Keep mock mode explicit. See the [integration instructions](../docs/FRONTEND_HANDOFF.md#local-integration).

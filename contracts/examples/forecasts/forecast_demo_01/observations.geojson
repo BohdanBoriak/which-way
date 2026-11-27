@@ -1,0 +1,22 @@
+{
+  "type": "FeatureCollection",
+  "forecast_id": "forecast_demo_01",
+  "role": "observations",
+  "features": [
+    {
+      "type": "Feature",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [24.018, 49.026]
+      },
+      "properties": {
+        "observation_id": "observation_demo_01",
+        "source_id": "source_demo_01",
+        "observed_at": "2026-11-27T11:45:00Z",
+        "received_at": "2026-11-27T11:50:00Z",
+        "observation_type": "synthetic_ignition",
+        "provenance": "synthetic"
+      }
+    }
+  ]
+}

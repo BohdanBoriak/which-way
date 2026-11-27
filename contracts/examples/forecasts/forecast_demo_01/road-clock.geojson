@@ -1,0 +1,80 @@
+{
+  "type": "FeatureCollection",
+  "forecast_id": "forecast_demo_01",
+  "role": "road_clock",
+  "features": [
+    {
+      "type": "Feature",
+      "geometry": {
+        "type": "LineString",
+        "coordinates": [
+          [24.017, 49.025],
+          [24.019, 49.027]
+        ]
+      },
+      "properties": {
+        "edge_id": "edge_demo_affected",
+        "forecast_id": "forecast_demo_01",
+        "hazard_arrival_time": "2026-11-27T11:58:00Z",
+        "seconds_to_hazard": 0,
+        "availability_status": "already_affected",
+        "provenance": "synthetic"
+      }
+    },
+    {
+      "type": "Feature",
+      "geometry": {
+        "type": "LineString",
+        "coordinates": [
+          [24.006, 49.01],
+          [24.012, 49.011],
+          [24.021, 49.016]
+        ]
+      },
+      "properties": {
+        "edge_id": "edge_demo_predicted",
+        "forecast_id": "forecast_demo_01",
+        "hazard_arrival_time": "2026-11-27T12:12:00Z",
+        "seconds_to_hazard": 720,
+        "availability_status": "predicted_affected",
+        "provenance": "synthetic"
+      }
+    },
+    {
+      "type": "Feature",
+      "geometry": {
+        "type": "LineString",
+        "coordinates": [
+          [24.006, 49.01],
+          [24.008, 49.005]
+        ]
+      },
+      "properties": {
+        "edge_id": "edge_demo_unchanged",
+        "forecast_id": "forecast_demo_01",
+        "hazard_arrival_time": null,
+        "seconds_to_hazard": null,
+        "availability_status": "not_affected_within_horizon",
+        "provenance": "synthetic"
+      }
+    },
+    {
+      "type": "Feature",
+      "geometry": {
+        "type": "LineString",
+        "coordinates": [
+          [24.031, 49.028],
+          [24.034, 49.029]
+        ]
+      },
+      "properties": {
+        "edge_id": "edge_demo_unknown",
+        "forecast_id": "forecast_demo_01",
+        "hazard_arrival_time": null,
+        "seconds_to_hazard": null,
+        "availability_status": "unknown",
+        "provenance": "synthetic"
+      }
+    }
+  ]
+}

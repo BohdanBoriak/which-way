@@ -1,0 +1,417 @@
+{
+  "fixture_kind": "synthetic_test_data",
+  "cases": {
+    "health": {
+      "operation_id": "getHealth",
+      "status": 200,
+      "response": {
+        "status": "ok"
+      }
+    },
+    "scenario_list": {
+      "operation_id": "listScenarios",
+      "status": 200,
+      "response": [
+        {
+          "scenario_id": "scenario_demo_01",
+          "name": "Synthetic forest-fire exercise",
+          "description": "Fictional exercise for API and map development.",
+          "hazard_type": "wildfire",
+          "scenario_type": "synthetic",
+          "bounds": [24, 49, 24.04, 49.04],
+          "reference_time": "2026-11-27T12:00:00Z",
+          "data_sources": [
+            {
+              "source_id": "source_demo_01",
+              "name": "Synthetic workshop inputs",
+              "provenance": "synthetic",
+              "dataset_reference": "which-way-fixture-01"
+            }
+          ]
+        }
+      ]
+    },
+    "scenario_detail": {
+      "operation_id": "getScenario",
+      "parameters": {
+        "scenario_id": "scenario_demo_01"
+      },
+      "status": 200,
+      "response": {
+        "scenario_id": "scenario_demo_01",
+        "name": "Synthetic forest-fire exercise",
+        "description": "Fictional exercise for API and map development.",
+        "hazard_type": "wildfire",
+        "scenario_type": "synthetic",
+        "bounds": [24, 49, 24.04, 49.04],
+        "reference_time": "2026-11-27T12:00:00Z",
+        "data_sources": [
+          {
+            "source_id": "source_demo_01",
+            "name": "Synthetic workshop inputs",
+            "provenance": "synthetic",
+            "dataset_reference": "which-way-fixture-01"
+          }
+        ],
+        "initial_observations": [
+          {
+            "observation_id": "observation_demo_01",
+            "source_id": "source_demo_01",
+            "observed_at": "2026-11-27T11:45:00Z",
+            "received_at": "2026-11-27T11:50:00Z"
+          }
+        ],
+        "demonstration_start_positions": [
+          {
+            "id": "start_demo_01",
+            "name": "Synthetic departure point",
+            "position": {
+              "type": "Point",
+              "coordinates": [24.006, 49.01]
+            },
+            "provenance": "synthetic"
+          }
+        ],
+        "evacuation_points": [
+          {
+            "destination_id": "destination_demo_01",
+            "name": "Synthetic meeting point",
+            "source": "source_demo_01",
+            "provenance": "synthetic",
+            "verification_status": "demonstration",
+            "position": {
+              "type": "Point",
+              "coordinates": [24.021, 49.016]
+            }
+          }
+        ]
+      }
+    },
+    "incident_created": {
+      "operation_id": "createIncident",
+      "request": {
+        "scenario_id": "scenario_demo_01"
+      },
+      "status": 201,
+      "response": {
+        "incident_id": "incident_demo_01",
+        "scenario_id": "scenario_demo_01",
+        "status": "created",
+        "created_at": "2026-11-27T12:01:00Z",
+        "forecast_id": null
+      }
+    },
+    "incident_active": {
+      "operation_id": "getIncident",
+      "parameters": {
+        "incident_id": "incident_demo_01"
+      },
+      "status": 200,
+      "response": {
+        "incident_id": "incident_demo_01",
+        "scenario_id": "scenario_demo_01",
+        "status": "active",
+        "created_at": "2026-11-27T12:01:00Z",
+        "forecast_id": "forecast_demo_01"
+      }
+    },
+    "forecast_accepted": {
+      "operation_id": "startForecast",
+      "parameters": {
+        "incident_id": "incident_demo_01"
+      },
+      "request": {
+        "initial_observation": {
+          "kind": "catalog_observation",
+          "source_id": "source_demo_01",
+          "observation_id": "observation_demo_01"
+        },
+        "forecast_reference_time": "2026-11-27T12:00:00Z",
+        "forecast_horizon_s": 1800,
+        "forecast_step_s": 900
+      },
+      "status": 202,
+      "response": {
+        "forecast_id": "forecast_demo_01",
+        "status": "pending"
+      }
+    },
+    "forecast_pending": {
+      "operation_id": "getForecast",
+      "parameters": {
+        "forecast_id": "forecast_demo_01"
+      },
+      "status": 200,
+      "response": {
+        "forecast_id": "forecast_demo_01",
+        "incident_id": "incident_demo_01",
+        "created_at": "2026-11-27T12:02:00Z",
+        "status": "pending"
+      }
+    },
+    "forecast_running": {
+      "operation_id": "getForecast",
+      "parameters": {
+        "forecast_id": "forecast_demo_01"
+      },
+      "status": 200,
+      "response": {
+        "forecast_id": "forecast_demo_01",
+        "incident_id": "incident_demo_01",
+        "created_at": "2026-11-27T12:02:00Z",
+        "status": "running"
+      }
+    },
+    "forecast_completed": {
+      "operation_id": "getForecast",
+      "parameters": {
+        "forecast_id": "forecast_demo_01"
+      },
+      "status": 200,
+      "response": {
+        "forecast_id": "forecast_demo_01",
+        "incident_id": "incident_demo_01",
+        "created_at": "2026-11-27T12:02:00Z",
+        "status": "completed",
+        "manifest_url": "/data/forecasts/forecast_demo_01/manifest.json"
+      }
+    },
+    "forecast_replacement_accepted": {
+      "operation_id": "startForecast",
+      "parameters": {
+        "incident_id": "incident_demo_01"
+      },
+      "request": {
+        "initial_observation": {
+          "kind": "synthetic_ignition",
+          "position": {
+            "type": "Point",
+            "coordinates": [24.018, 49.026]
+          },
+          "observed_at": "2026-11-27T11:55:00Z"
+        },
+        "forecast_reference_time": "2026-11-27T12:00:00Z",
+        "forecast_horizon_s": 1800,
+        "forecast_step_s": 900,
+        "demo_weather_override": {
+          "demonstration_only": true,
+          "wind_speed_m_s": 3,
+          "wind_from_deg": 270
+        }
+      },
+      "status": 202,
+      "response": {
+        "forecast_id": "forecast_demo_failed",
+        "status": "pending"
+      }
+    },
+    "forecast_failed": {
+      "operation_id": "getForecast",
+      "parameters": {
+        "forecast_id": "forecast_demo_failed"
+      },
+      "status": 200,
+      "response": {
+        "forecast_id": "forecast_demo_failed",
+        "incident_id": "incident_demo_01",
+        "created_at": "2026-11-27T12:12:00Z",
+        "status": "failed",
+        "error": {
+          "code": "input_unavailable",
+          "message": "The synthetic replacement could not load its road inputs."
+        }
+      }
+    },
+    "route_found": {
+      "operation_id": "calculateRoute",
+      "request": {
+        "incident_id": "incident_demo_01",
+        "forecast_id": "forecast_demo_01",
+        "origin": {
+          "type": "Point",
+          "coordinates": [24.006, 49.01]
+        },
+        "departure_time": "2026-11-27T12:05:00Z",
+        "travel_mode": "driving",
+        "destination_id": "destination_demo_01"
+      },
+      "status": 200,
+      "response": {
+        "forecast_id": "forecast_demo_01",
+        "status": "route_found",
+        "geometry": {
+          "type": "LineString",
+          "coordinates": [
+            [24.006, 49.01],
+            [24.012, 49.011],
+            [24.021, 49.016]
+          ]
+        },
+        "destination": {
+          "destination_id": "destination_demo_01",
+          "name": "Synthetic meeting point",
+          "source": "source_demo_01",
+          "provenance": "synthetic",
+          "verification_status": "demonstration",
+          "position": {
+            "type": "Point",
+            "coordinates": [24.021, 49.016]
+          }
+        },
+        "distance_m": 1400,
+        "duration_s": 300,
+        "estimated_arrival_time": "2026-11-27T12:10:00Z",
+        "minimum_time_margin_s": 120,
+        "warnings": ["Synthetic test route for UI development."]
+      }
+    },
+    "no_route": {
+      "operation_id": "calculateRoute",
+      "request": {
+        "incident_id": "incident_demo_01",
+        "forecast_id": "forecast_demo_01",
+        "origin": {
+          "type": "Point",
+          "coordinates": [24.006, 49.01]
+        },
+        "departure_time": "2026-11-27T12:15:00Z",
+        "travel_mode": "driving",
+        "destination_id": "destination_demo_01"
+      },
+      "status": 200,
+      "response": {
+        "forecast_id": "forecast_demo_01",
+        "status": "no_route",
+        "reason": "The configured destination is unreachable at this departure time.",
+        "warnings": ["Synthetic test route for UI development."]
+      }
+    },
+    "insufficient_data": {
+      "operation_id": "calculateRoute",
+      "request": {
+        "incident_id": "incident_demo_01",
+        "forecast_id": "forecast_demo_01",
+        "origin": {
+          "type": "Point",
+          "coordinates": [24.006, 49.01]
+        },
+        "departure_time": "2026-11-27T12:35:00Z",
+        "travel_mode": "driving",
+        "destination_id": "destination_demo_01"
+      },
+      "status": 200,
+      "response": {
+        "forecast_id": "forecast_demo_01",
+        "status": "insufficient_data",
+        "reason": "Departure is outside the published forecast horizon.",
+        "warnings": ["Synthetic test route for UI development."]
+      }
+    },
+    "ewss_encode_request": {
+      "operation_id": "encodeAlert",
+      "request": {
+        "specification_version": "1.2",
+        "demonstration_only": true,
+        "reference_time": "2026-11-27T12:00:00Z",
+        "alert": {
+          "hazard_type": "wildfire",
+          "area": {
+            "center": {
+              "type": "Point",
+              "coordinates": [24.018, 49.026]
+            },
+            "semi_major_axis_m": 1000,
+            "semi_minor_axis_m": 750,
+            "azimuth_deg": 0
+          },
+          "onset_time": "2026-11-27T12:15:00Z",
+          "duration_s": 1800,
+          "recommended_action": "evacuate"
+        }
+      }
+    },
+    "ewss_decode_invalid": {
+      "operation_id": "decodeAlert",
+      "request": {
+        "specification_version": "1.2",
+        "demonstration_only": true,
+        "reference_time": "2026-11-27T12:00:00Z",
+        "encoded_message": "AA=="
+      },
+      "status": 422,
+      "response": {
+        "error": {
+          "code": "invalid_camf",
+          "message": "The demonstration message is not a supported CAMF payload."
+        }
+      }
+    },
+    "sos_created": {
+      "operation_id": "createSos",
+      "request": {
+        "incident_id": "incident_demo_01",
+        "position": {
+          "type": "Point",
+          "coordinates": [24.006, 49.01]
+        },
+        "demonstration_only": true
+      },
+      "status": 201,
+      "response": {
+        "sos_id": "sos_demo_01",
+        "incident_id": "incident_demo_01",
+        "position": {
+          "type": "Point",
+          "coordinates": [24.006, 49.01]
+        },
+        "demonstration_only": true,
+        "created_at": "2026-11-27T12:06:00Z"
+      }
+    },
+    "sos_list": {
+      "operation_id": "listSos",
+      "parameters": {
+        "incident_id": "incident_demo_01"
+      },
+      "status": 200,
+      "response": [
+        {
+          "sos_id": "sos_demo_01",
+          "incident_id": "incident_demo_01",
+          "position": {
+            "type": "Point",
+            "coordinates": [24.006, 49.01]
+          },
+          "demonstration_only": true,
+          "created_at": "2026-11-27T12:06:00Z"
+        }
+      ]
+    },
+    "sos_unauthorized": {
+      "operation_id": "listSos",
+      "parameters": {
+        "incident_id": "incident_demo_01"
+      },
+      "status": 401,
+      "response": {
+        "error": {
+          "code": "operator_authentication_required",
+          "message": "An operator credential is required."
+        }
+      }
+    },
+    "not_found": {
+      "operation_id": "getForecast",
+      "parameters": {
+        "forecast_id": "forecast_demo_missing"
+      },
+      "status": 404,
+      "response": {
+        "error": {
+          "code": "forecast_not_found",
+          "message": "The requested forecast was not found."
+        }
+      }
+    }
+  }
+}
