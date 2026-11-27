@@ -16,7 +16,7 @@ from jsonschema import Draft202012Validator, FormatChecker
 from referencing import Registry
 from referencing.jsonschema import DRAFT202012
 
-from app.forecasts.artifacts import Artifact, Publication
+from app.forecasts.artifacts import Artifact, Publication, twice_signed_ring_area
 from app.geodata.models import Bounds, contains
 
 
@@ -98,11 +98,7 @@ def _check_geometry(geometry: dict, bounds: Bounds) -> None:
         polygons = (coordinates,) if kind == "Polygon" else coordinates
         for polygon in polygons:
             for index, ring in enumerate(polygon):
-                x0, y0 = ring[0]
-                area = sum(
-                    (x1 - x0) * (y2 - y0) - (x2 - x0) * (y1 - y0)
-                    for (x1, y1), (x2, y2) in zip(ring, ring[1:])
-                )
+                area = twice_signed_ring_area(ring)
                 if ring[0] != ring[-1] or (area <= 0 if index == 0 else area >= 0):
                     raise ArtifactValidationError("Polygon rings must be closed and follow GeoJSON winding order.")
         positions = (position for polygon in polygons for ring in polygon for position in ring)

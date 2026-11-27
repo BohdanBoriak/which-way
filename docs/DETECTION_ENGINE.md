@@ -31,20 +31,20 @@ All elapsed values are in seconds with fractional precision:
 - Acquisition-to-availability latency is `Rᵢ − Aᵢ`.
 - Availability-to-reference lag is `T − Rᵢ`.
 
-P0 has no universal age threshold. In historical experiments an eligible acquisition can serve as an initial hypothesis at T. Fire development between acquisition and T remains unresolved, and the coordinates alone provide no contemporaneous operational front.
+P0 has no universal age threshold. In historical experiments an eligible acquisition can serve as an initial hypothesis at T. **WW-R11** tracks the unresolved development between acquisition and T. Future Forecast validation should carry the observation ages with the initialization and document how this uncertainty is evaluated. The coordinates alone provide no contemporaneous operational front.
 
 ## Spatial eligibility, coverage, and uncertainty
 
 Observations are WGS84 `(longitude, latitude)` pairs. Shared geodata models enforce finite geographic coordinates, valid axis ranges, and closed polygon rings with distinct vertices. The engine verifies every vertex against both the scenario box and the declared source box, with inclusive boundaries. The boxes are interpreted as local, axis-aligned rectangles. Coordinates that are accidentally swapped yet remain inside both boxes require upstream validation to detect them.
 
-Shapely 2.1.2 and its NumPy dependency are pinned in the backend constraints. Shapely uses GEOS to validate planar polygon topology, covering self-intersections, invalid holes, and invalid MultiPolygon component overlap. This predicate uses the geometry as supplied. The engine preserves its coordinates and ring order and performs no geographic distance, area, clipping, or buffering operation. Metric raster and topology-to-grid decisions belong to the Forecast Engine. [Shapely validity predicate](https://shapely.readthedocs.io/en/2.1.2/reference/shapely.is_valid.html)
+Shapely 2.1.2 and its NumPy dependency are pinned in the backend constraints. Shapely uses GEOS to validate planar polygon topology, covering self-intersections, invalid holes, and invalid MultiPolygon component overlap. This predicate uses the geometry as supplied. The engine preserves its coordinates and ring order and performs no geographic distance, area, clipping, or buffering operation. The public GeoJSON serializer checks closure and topology, then normalizes winding on a serialized copy. Exterior rings are counterclockwise and holes are clockwise. The source and Detection result retain their original coordinates, and invalid topology fails validation. Metric raster and topology-to-grid decisions belong to the Forecast Engine. [Shapely validity predicate](https://shapely.readthedocs.io/en/2.1.2/reference/shapely.is_valid.html)
 
 `DetectionResult.bounds` describes the computational scenario. `source_coverages` carries each observation source's declared box separately. The returned seed geometries mark the evidence used. The boxes provide neither a completeness mask nor evidence of fire absence inside them. The result carries each observation source's limitations prefixed with its source ID, plus the applicable P0 uncertainty statements. The existing publisher includes those statements in Manifest 1.0's limitations list. This partially addresses WW-R06. Meteorological source limitations and model coverage remain separate handoff work.
 
 ## Seed selection
 
 1. Verify UTC, exact snapshot membership of the selected observation, unique IDs, source existence, compatible provenance, availability, and spatial validity. An invalid snapshot fails closed.
-2. In current or historical scenarios with eligible selected `active_fire` observation j, use the set of eligible `active_fire` observations i for which `source(i) = source(j)` and `Aᵢ = Aⱼ`. The timestamp matches exactly. Different products or acquisitions stay separate.
+2. In current or historical scenarios with eligible selected `active_fire` observation j, use the set of eligible `active_fire` observations i for which `source(i) = source(j)` and `Aᵢ = Aⱼ`. The timestamp matches exactly. Different products or acquisitions stay separate. **WW-R12** tracks incident association for products that capture several separate fires in the same acquisition. Those scenarios need an explicit association between each seed and its incident.
 3. In a synthetic scenario use the selected `synthetic_ignition` alone. New snapshots exclude other catalog ignitions and preserve sources still used by weather and roads. Publication applies the same rule to previously stored snapshots. The catalog retains its original observations. This addresses WW-R08.
 4. A selected burned polygon or unconfirmed hotspot fails with `insufficient_spread_seeds`. P0 has no corroboration or substitution rule for such a selection.
 5. Return the original seed geometries ordered by observation ID. Return burned observations and thermal anomalies separately in the same deterministic ID order.
@@ -55,7 +55,7 @@ For P0, `initial_hazard` and `spread_seeds` refer to the same geometries. The fo
 
 `detect(HazardInputs, Observation, datetime) -> DetectionResult` conforms to the existing protocol. It accepts typed models and leaves input objects intact. The result preserves the original fields and adds ordered seed observation IDs, typed observation timings, unconfirmed thermal observations, and typed source coverage. `source_ids` identifies the seed source. Timings and source coverage describe the validated observations supplied to Detection, including observations from other acquisitions.
 
-`DetectionError` subclasses carry stable internal codes for insufficient seeds, invalid initial selection, unverified availability, inconsistent coverage, invalid geometry, incompatible provenance, invalid reference time, and invalid inputs. The orchestrator continues to use the existing public error envelope. The standard application composition registers Detection, and jobs still return `engine_unavailable` while Forecast and Planner remain unavailable.
+`DetectionError` subclasses carry stable codes for insufficient seeds, invalid initial selection, unverified availability, inconsistent coverage, invalid geometry, incompatible provenance, invalid reference time, and invalid inputs. The orchestrator persists the code with the corresponding fixed public message in the existing `error.code` and `error.message` fields. The standard application composition registers Detection, and jobs still return `engine_unavailable` while Forecast and Planner remain unavailable.
 
 ## Computational complexity
 
@@ -69,8 +69,9 @@ Cases D01–D24 use analytically specified, offline expectations. They compare e
 | --- | --- |
 | Interpretation, validation, and reproducibility | 36 direct test cases passed. |
 | Snapshot and Pipeline integration | 4 cases passed. |
-| Full backend on Linux | 137 passed, including all 97 existing cases and the symbolic-link test. |
-| Full backend on Windows | 136 passed. The symbolic-link case was skipped because the host lacked the required privilege. |
+| Publication and error propagation (WW-02.1-R1) | 5 regressions passed, covering winding, invalid topology, and safe error persistence. |
+| Full backend on Linux | 142 passed, including all 137 WW-02.1 cases and the 5 R1 regressions. |
+| Full backend on Windows (WW-02.1 baseline) | 136 passed. The symbolic-link case was skipped because the host lacked the required privilege. |
 | Contracts, packaging and deployment | Canonical contract checks, generated OpenAPI validation, wheel build, dependency checks and Compose configuration passed. Both containers started. Nginx served all seven live API operations and denied access to staging and private files. |
 
 ### EMSR435 historical candidate

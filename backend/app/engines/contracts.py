@@ -6,6 +6,13 @@ from app.geodata.models import Bounds, HazardInputs, MultiPolygon, Observation, 
 from app.scenarios import Destination
 
 
+class DetectionError(ValueError):
+    """Expected detection failure with a fixed code and a message safe for publication."""
+
+    code = "detection_failed"
+    public_message = "Detection could not complete."
+
+
 @dataclass(frozen=True)
 class ForecastConfig:
     reference_time: datetime

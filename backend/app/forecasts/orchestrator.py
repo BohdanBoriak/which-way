@@ -3,7 +3,7 @@ import sqlite3
 from threading import Event, Lock, Thread
 from uuid import uuid4
 
-from app.engines.contracts import Engines, ForecastConfig
+from app.engines.contracts import DetectionError, Engines, ForecastConfig
 from app.forecasts.artifacts import Publication, build_artifacts
 from app.forecasts.models import (
     ErrorDetail, ForecastAccepted, ForecastCompleted, ForecastFailed, ForecastInProgress, ForecastSnapshot,
@@ -215,7 +215,11 @@ class ForecastOrchestrator:
             config = ForecastConfig(request.forecast_reference_time, request.forecast_horizon_s, request.forecast_step_s)
             publication = Publication(forecast_id, job.incident_id, job.scenario_id, job.created_at, config)
             stage = "detection"
-            detection = detect(inputs, snapshot.initial, config.reference_time)
+            try:
+                detection = detect(inputs, snapshot.initial, config.reference_time)
+            except DetectionError as error:
+                logger.info("Forecast %s could not complete detection: %s", forecast_id, error.code)
+                return error.code, error.public_message
             if any(
                 item.observation_type != "burned_area" or item not in inputs.observations
                 for item in detection.burned_observations

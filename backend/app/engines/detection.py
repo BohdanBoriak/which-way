@@ -6,44 +6,48 @@ from pydantic import TypeAdapter, ValidationError
 from shapely.errors import GEOSException
 from shapely.geometry import shape
 
-from app.engines.contracts import DetectionResult, ObservationTiming, SourceCoverage
+from app.engines.contracts import DetectionError, DetectionResult, ObservationTiming, SourceCoverage
 from app.geodata.models import Bounds, HazardInputs, MultiPolygon, Observation, Point, Polygon, SourceMetadata, contains
-
-
-class DetectionError(ValueError):
-    code: str
 
 
 class InsufficientSpreadSeeds(DetectionError):
     code = "insufficient_spread_seeds"
+    public_message = "The selected observation supplies no confirmed evidence for spread initialization."
 
 
 class InvalidInitialObservation(DetectionError):
     code = "invalid_initial_observation"
+    public_message = "The selected observation cannot initialize this forecast."
 
 
 class ObservationAvailabilityError(DetectionError):
     code = "observation_availability_unverified"
+    public_message = "Observation or source availability at the forecast cutoff could not be verified."
 
 
 class ObservationCoverageError(DetectionError):
     code = "observation_outside_coverage"
+    public_message = "An observation lies outside valid scenario or source coverage."
 
 
 class InvalidObservationGeometry(DetectionError):
     code = "invalid_observation_geometry"
+    public_message = "An observation has invalid geometry."
 
 
 class ObservationProvenanceError(DetectionError):
     code = "invalid_observation_provenance"
+    public_message = "Observation provenance is incompatible with its type, source, or scenario."
 
 
 class InvalidDetectionTime(DetectionError):
     code = "invalid_detection_time"
+    public_message = "Detection requires the UTC forecast reference time from the input snapshot."
 
 
 class InvalidDetectionInputs(DetectionError):
     code = "invalid_detection_inputs"
+    public_message = "Detection received invalid scenario or observation metadata."
 
 
 _BOUNDS = TypeAdapter(Bounds)

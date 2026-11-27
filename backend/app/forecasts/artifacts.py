@@ -1,9 +1,13 @@
+from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Any
 
+from shapely.geometry import shape
+
 from app.engines.contracts import DetectionResult, ForecastConfig, ForecastResult, PlannerResult
 from app.forecasts.models import ForecastSnapshot, experiment_observations
+from app.geodata.models import ObservationGeometry, Point
 
 
 @dataclass(frozen=True)
@@ -31,6 +35,33 @@ def utc(value: datetime) -> str:
 
 def _feature(geometry: dict, properties: dict) -> dict:
     return {"type": "Feature", "geometry": geometry, "properties": properties}
+
+
+def twice_signed_ring_area(ring: Sequence[Sequence[float]]) -> float:
+    """Return the signed coordinate-plane sum for winding, with no area unit conversion."""
+    x0, y0 = ring[0]
+    return sum(
+        (x1 - x0) * (y2 - y0) - (x2 - x0) * (y1 - y0)
+        for (x1, y1), (x2, y2) in zip(ring, ring[1:])
+    )
+
+
+def _public_geometry(geometry: ObservationGeometry) -> dict:
+    data = geometry.model_dump(mode="json")
+    if isinstance(geometry, Point):
+        return data
+    polygons = (data["coordinates"],) if geometry.type == "Polygon" else data["coordinates"]
+    # Check closure before constructing GEOS geometry, as its constructor can close a ring.
+    if any(len(ring) < 4 or ring[0] != ring[-1] for polygon in polygons for ring in polygon):
+        raise ValueError("Polygon rings must already be closed before publication.")
+    if not shape(data).is_valid:
+        raise ValueError("Invalid polygon topology in public GeoJSON.")
+    for polygon in polygons:
+        for index, ring in enumerate(polygon):
+            winding = twice_signed_ring_area(ring)
+            if (index == 0 and winding < 0) or (index > 0 and winding > 0):
+                ring.reverse()
+    return data
 
 
 def build_artifacts(
@@ -67,7 +98,7 @@ def build_artifacts(
     observations = experiment_observations(inputs.observations, snapshot.initial)
     add_layer(
         "observations", "Fire observations",
-        [_feature(item.geometry.model_dump(mode="json"), item.model_dump(mode="json", exclude={"geometry"}))
+        [_feature(_public_geometry(item.geometry), item.model_dump(mode="json", exclude={"geometry"}))
          for item in observations],
         {item.source_id for item in observations}, {item.provenance for item in observations}, "observation_time",
     )
@@ -75,7 +106,7 @@ def build_artifacts(
     forecast_sources.update(layer.source_id for layer in (inputs.terrain, inputs.land_cover) if layer is not None)
     add_layer(
         "hazard_forecast", "Modeled hazard",
-        [_feature(frame.geometry.model_dump(mode="json"), {
+        [_feature(_public_geometry(frame.geometry), {
             "forecast_id": publication.forecast_id, "offset_s": frame.offset_s,
             "valid_at": utc(forecast.reference_time + timedelta(seconds=frame.offset_s)),
             "result_type": "model_output", "provenance": forecast.provenance,
