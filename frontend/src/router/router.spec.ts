@@ -59,8 +59,9 @@ describe('app routes', () => {
 
   it('renders the Citizen Interface at /citizen', async () => {
     const { wrapper } = await renderAt('/citizen')
-    expect(wrapper.find('[aria-label="Evacuation map"]').exists()).toBe(true)
-    expect(wrapper.text()).toContain('Not a certified evacuation system')
+    expect(wrapper.find('[aria-label="Evacuation map"]').exists()).toBe(false)
+    expect(wrapper.text()).toContain('Experimental decision-support prototype')
+    expect(wrapper.text()).toContain('Emergency help')
   })
 
   it('redirects the root path to /operator', async () => {
@@ -91,9 +92,23 @@ describe('app routes', () => {
     expect(wrapper.text()).toContain(incident.incident_id)
     expect(wrapper.text()).toContain('No forecast has been published yet.')
     expect(wrapper.text()).toContain(scenario.demonstration_start_positions[0].name)
+    expect(wrapper.get('[data-action-state]').attributes('data-action-state')).toBe('forecast_unavailable')
     expect(wrapper.text()).not.toContain('Find driving route')
     expect(vi.mocked(fetch).mock.calls.map(([path]) => path)).not.toContain('/api/routes')
     expect(vi.mocked(fetch).mock.calls.map(([path]) => path)).not.toContain(`/api/incidents/${incident.incident_id}/forecasts`)
+  })
+
+  it('keeps emergency help available when the incident link is missing', async () => {
+    const { wrapper } = await renderAt('/citizen')
+    await wrapper.findAll('button').find((button) => button.text() === 'Emergency help')!.trigger('click')
+    expect(wrapper.get('[data-action-state]').attributes('data-action-state')).toBe('assistance_required')
+    expect(wrapper.get('a[href="tel:112"]').text()).toContain('Call 112 in Ukraine')
+  })
+
+  it('does not expose the simulated alert route in live mode', async () => {
+    const { router } = await renderAt('/demo/alert?incident_id=incident_demo_01')
+    expect(router.currentRoute.value.path).toBe('/operator')
+    expect(router.hasRoute('demo-alert')).toBe(false)
   })
 
   it.each([

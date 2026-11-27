@@ -17,6 +17,12 @@ export function createAppRouter(history: RouterHistory = createWebHistory()) {
         component: () => import('../citizen/CitizenView.vue'),
         meta: { title: 'Citizen' },
       },
+      ...(import.meta.env.MODE === 'mock' ? [{
+        path: '/demo/alert',
+        name: 'demo-alert',
+        component: () => import('../citizen/AlertSimulation.vue'),
+        meta: { title: 'Simulated emergency alert' },
+      }] : []),
       { path: '/:pathMatch(.*)*', redirect: '/operator' },
     ],
   })

@@ -8,6 +8,7 @@ import StatusMessage from '../shared/StatusMessage.vue'
 import { mockMode } from '../shared/mode'
 import AlertForm from './AlertForm.vue'
 import ForecastForm from './ForecastForm.vue'
+import PlannedAnalysis from './PlannedAnalysis.vue'
 import ScenarioDetails from './ScenarioDetails.vue'
 import { useOperator } from './useOperator'
 
@@ -56,6 +57,7 @@ watch(() => incident.value?.incident_id, (id) => {
         <p v-if="incident.forecast_id === null" role="status">No forecast has been published yet.</p>
         <nav class="actions" aria-label="Incident actions">
           <RouterLink :to="{ name: 'citizen', query: { incident_id: incident.incident_id } }" target="_blank" rel="noopener">Open Citizen Interface</RouterLink>
+          <RouterLink v-if="mockMode" :to="{ name: 'demo-alert', query: { incident_id: incident.incident_id } }">Preview simulated alert</RouterLink>
           <button type="button" class="secondary" :disabled="busy" @click="refresh">Refresh incident</button>
         </nav>
         <StatusMessage v-if="!mockMode" :loading="busy" :error="actionError" />
@@ -82,6 +84,7 @@ watch(() => incident.value?.incident_id, (id) => {
           :empty="!forecast ? 'No published forecast is displayed.' : ''" />
       </section>
       <ForecastDetails v-if="forecast" v-model="offset" :data="forecast" />
+      <PlannedAnalysis v-if="incident" />
       <AlertForm v-if="mockMode && scenario" :key="forecast?.manifest.forecast_id ?? scenario.scenario_id"
         :bounds="forecast?.manifest.bounds ?? scenario.bounds"
         :reference-time="forecast?.manifest.forecast_reference_time ?? scenario.reference_time" />

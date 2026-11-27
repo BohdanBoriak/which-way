@@ -27,6 +27,7 @@ export function useCitizen(incidentId: Ref<string>, demoAlert = ref(false)) {
   let refreshRequest: AbortController | undefined
   let routeRequest: AbortController | undefined
   let windowTimer = 0
+  let expiryTimer: number | undefined
   let locationAttempt = 0
   let submitted = false
 
@@ -79,15 +80,29 @@ export function useCitizen(incidentId: Ref<string>, demoAlert = ref(false)) {
     departure.value = ''
   }
 
-  function checkForecastWindow() {
+  function forecastWindowEnd() {
     const manifest = forecast.value?.manifest
     // Historical and synthetic playback use the scenario clock. Source freshness has a separate policy.
-    const expired = manifest?.scenario_type === 'current'
-      && Date.now() >= Date.parse(manifest.forecast_reference_time) + manifest.forecast_horizon_s * 1000
-    if (expired && !action.value.stale) {
+    return manifest?.scenario_type === 'current'
+      ? Date.parse(manifest.forecast_reference_time) + manifest.forecast_horizon_s * 1000 : undefined
+  }
+
+  function checkForecastWindow() {
+    const end = forecastWindowEnd()
+    if (end !== undefined && Date.now() >= end && !action.value.stale) {
       cancelRoute()
       dispatch({ type: 'freshness_changed', stale: true })
     }
+  }
+
+  function scheduleExpiry() {
+    window.clearTimeout(expiryTimer)
+    expiryTimer = undefined
+    const end = forecastWindowEnd()
+    if (end === undefined) return
+    const remaining = end - Date.now()
+    if (remaining <= 0) checkForecastWindow()
+    else expiryTimer = window.setTimeout(scheduleExpiry, Math.min(remaining, 2_147_483_647))
   }
 
   async function calculate() {
@@ -180,9 +195,10 @@ export function useCitizen(incidentId: Ref<string>, demoAlert = ref(false)) {
     } catch (error) {
       if (signal.aborted) return
       if (!foundIncident && error instanceof ApiError && (error.code === 'incident_not_found' || error.status === 404)) {
-        const alertOpen = action.value.demoAlert
+        const { demoAlert: alertOpen, needsAssistance } = action.value
         reset()
         if (alertOpen) dispatch({ type: 'demo_alert_opened' })
+        if (needsAssistance) dispatch({ type: 'assistance_changed', needed: true })
         loadError.value = 'Incident not found. Open a current link from the Operator Dashboard.'
       } else {
         if (isConnectionError(error)) markDisconnected()
@@ -254,6 +270,7 @@ export function useCitizen(incidentId: Ref<string>, demoAlert = ref(false)) {
     cancelRoute()
     dispatch({ type: 'route_request_changed' })
   }, { flush: 'sync' })
+  watch(forecast, scheduleExpiry, { flush: 'sync' })
   onMounted(() => {
     window.addEventListener('online', refresh)
     window.addEventListener('offline', offline)
@@ -263,6 +280,7 @@ export function useCitizen(incidentId: Ref<string>, demoAlert = ref(false)) {
   })
   onBeforeUnmount(() => {
     window.clearInterval(windowTimer)
+    window.clearTimeout(expiryTimer)
     window.removeEventListener('online', refresh)
     window.removeEventListener('offline', offline)
     window.removeEventListener('focus', refreshVisible)

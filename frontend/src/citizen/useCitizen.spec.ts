@@ -28,10 +28,10 @@ afterEach(() => {
   vi.resetAllMocks()
 })
 
-async function activeCitizen() {
+async function activeCitizen(published = manifest) {
   citizenApi.incident.mockResolvedValue(cases.incident_active.response as Incident)
   citizenApi.scenario.mockResolvedValue(cases.scenario_detail.response as ScenarioDetail)
-  citizenApi.artifacts.mockResolvedValue({ manifest, layers: [] })
+  citizenApi.artifacts.mockResolvedValue({ manifest: published, layers: [] })
   let state!: ReturnType<typeof useCitizen>
   mounted.push(mount(defineComponent({
     setup() {
@@ -83,5 +83,27 @@ describe('citizen routing', () => {
     await state.calculate()
     expect(state.route.value).toBeUndefined()
     expect(state.routeError.value).toContain('different forecast')
+  })
+
+  it('withdraws live guidance on loss of connection and rejects the late route request', async () => {
+    const state = await activeCitizen()
+    citizenApi.route.mockResolvedValueOnce(found)
+    await state.calculate()
+    expect(state.state.value).toBe('route_available')
+    const pending = deferred<RouteResult>()
+    citizenApi.route.mockReturnValueOnce(pending.promise)
+    void state.calculate()
+    window.dispatchEvent(new Event('offline'))
+    pending.resolve(found)
+    await flushPromises()
+    expect(state.state.value).toBe('connection_lost')
+    expect(state.route.value).toBeUndefined()
+  })
+
+  it('blocks routing when the current forecast window has already ended', async () => {
+    const state = await activeCitizen({ ...manifest, scenario_type: 'current', forecast_reference_time: '2000-01-01T00:00:00Z' })
+    expect(state.state.value).toBe('data_stale')
+    await state.calculate()
+    expect(citizenApi.route).not.toHaveBeenCalled()
   })
 })
