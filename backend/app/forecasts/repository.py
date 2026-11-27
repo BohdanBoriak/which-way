@@ -82,6 +82,10 @@ class ForecastRepository:
                 );
                 CREATE UNIQUE INDEX IF NOT EXISTS forecasts_one_open_incident
                 ON forecasts(incident_id) WHERE status IN ('pending', 'running');
+                CREATE TABLE IF NOT EXISTS forecast_science (
+                    forecast_id TEXT PRIMARY KEY NOT NULL REFERENCES forecasts(forecast_id),
+                    metadata_json TEXT NOT NULL
+                );
                 """
             )
 
@@ -129,6 +133,19 @@ class ForecastRepository:
             )
             if result.rowcount != 1:
                 raise InvalidTransition(f"Cannot advance forecast to {stage}.")
+
+    def record_science(self, forecast_id: str, metadata_json: str) -> None:
+        with self._connect() as connection:
+            result = connection.execute(
+                """
+                INSERT INTO forecast_science (forecast_id, metadata_json)
+                SELECT forecast_id, ? FROM forecasts
+                WHERE forecast_id = ? AND status = 'running' AND stage = 'forecast'
+                """,
+                (metadata_json, forecast_id),
+            )
+            if result.rowcount != 1:
+                raise InvalidTransition("Can only record scientific metadata during forecast computation.")
 
     def record_publication(self, forecast_id: str, receipt: dict[str, str]) -> None:
         if not receipt:

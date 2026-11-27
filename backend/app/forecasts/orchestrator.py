@@ -1,10 +1,13 @@
+import json
 import logging
 import sqlite3
+from dataclasses import asdict
+from datetime import datetime
 from threading import Event, Lock, Thread
 from uuid import uuid4
 
-from app.engines.contracts import DetectionError, Engines, ForecastConfig
-from app.forecasts.artifacts import Publication, build_artifacts
+from app.engines.contracts import DetectionError, Engines, ForecastConfig, ForecastError
+from app.forecasts.artifacts import Publication, build_artifacts, utc
 from app.forecasts.models import (
     ErrorDetail, ForecastAccepted, ForecastCompleted, ForecastFailed, ForecastInProgress, ForecastSnapshot,
     ForecastStatus, StartForecast, make_snapshot,
@@ -229,6 +232,17 @@ class ForecastOrchestrator:
             stage = "forecast"
             self.repository.advance(forecast_id, stage)
             modeled = forecast(detection, inputs, config)
+            if modeled.metadata is not None:
+                self.repository.record_science(forecast_id, json.dumps({
+                    "model_name": modeled.model_name,
+                    "model_version": modeled.model_version,
+                    "reference_time": utc(modeled.reference_time),
+                    "horizon_s": modeled.horizon_s,
+                    "metric_crs": modeled.metric_crs,
+                    "scenario_bounds": modeled.bounds,
+                    "limitations": tuple(dict.fromkeys((*detection.limitations, *modeled.limitations))),
+                    "metadata": asdict(modeled.metadata),
+                }, default=_scientific_json, allow_nan=False, sort_keys=True))
 
             stage = "planner"
             self.repository.advance(forecast_id, stage)
@@ -248,7 +262,16 @@ class ForecastOrchestrator:
                 self.publisher.publish(forecast_id, staged)
         except (sqlite3.Error, InvalidTransition):
             raise
+        except ForecastError as error:
+            logger.info("Forecast %s could not complete %s: %s", forecast_id, stage, error.code)
+            return error.code, error.public_message
         except Exception:
             logger.exception("Forecast %s failed during %s", forecast_id, stage)
             return STAGE_ERRORS[stage]
         return None
+
+
+def _scientific_json(value: object) -> str:
+    if isinstance(value, datetime):
+        return utc(value)
+    raise TypeError(f"Unsupported scientific metadata value: {type(value).__name__}")

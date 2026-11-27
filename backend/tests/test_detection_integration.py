@@ -8,6 +8,7 @@ from fastapi.testclient import TestClient
 from app import main
 from app.engines.contracts import Engines
 from app.engines.detection import detect
+from app.engines.forecast import forecast
 from app.forecasts import orchestrator
 from app.forecasts.models import StartForecast, make_snapshot
 from app.forecasts.repository import ForecastRepository
@@ -102,7 +103,7 @@ def test_d24_runtime_registers_real_detection_and_requires_other_engines(tmp_pat
     monkeypatch.setattr(main, "ForecastOrchestrator", capture_composition)
     public = tmp_path / "public"
     with TestClient(main.create_app(tmp_path / "private", artifacts=public)) as client:
-        assert installed == [Engines(detection=detect)]
+        assert installed == [Engines(detection=detect, forecast=forecast)]
         incident_id = incident(client)
         response = client.post(f"/api/incidents/{incident_id}/forecasts", json=synthetic_request())
         assert response.status_code == 202
