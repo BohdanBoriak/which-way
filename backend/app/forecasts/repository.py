@@ -174,42 +174,54 @@ class ForecastRepository:
             if result.rowcount != 1:
                 raise InvalidTransition("Only a pending or running forecast can fail.")
 
-    def recovery_jobs(self) -> list[ForecastJob]:
+    def recovery_jobs(self, *, include_completed: bool) -> list[ForecastJob]:
         with self._connect() as connection:
             rows = connection.execute(
                 """
                 SELECT * FROM forecasts
-                WHERE status = 'running' OR (status = 'completed' AND integrity_failed_at IS NULL)
+                WHERE status = 'running' OR (? AND status = 'completed' AND integrity_failed_at IS NULL)
                 ORDER BY rowid
-                """
+                """,
+                (include_completed,),
             ).fetchall()
             return [ForecastJob(**dict(row)) for row in rows]
 
-    def record_integrity_failure(self, forecast_id: str) -> None:
+    def fallback_candidates(self, forecast_id: str) -> list[tuple[str, str]]:
         with self._connect() as connection:
-            row = connection.execute(
+            rows = connection.execute(
                 """
-                UPDATE forecasts SET integrity_failed_at = ?
-                WHERE forecast_id = ? AND status = 'completed' AND integrity_failed_at IS NULL
-                RETURNING incident_id
+                SELECT prior.forecast_id, prior.receipt_json
+                FROM forecasts AS damaged
+                JOIN incidents AS incident ON incident.forecast_id = damaged.forecast_id
+                JOIN forecasts AS prior ON prior.incident_id = incident.incident_id AND prior.rowid < damaged.rowid
+                WHERE damaged.forecast_id = ? AND prior.status = 'completed' AND prior.integrity_failed_at IS NULL
+                ORDER BY prior.rowid DESC
                 """,
-                (utc_now(), forecast_id),
-            ).fetchone()
-            if row is None:
-                return
-            incident_id = row["incident_id"]
-            previous = connection.execute(
-                """
-                SELECT forecast_id FROM forecasts
-                WHERE incident_id = ? AND status = 'completed' AND integrity_failed_at IS NULL
-                ORDER BY rowid DESC LIMIT 1
-                """,
-                (incident_id,),
-            ).fetchone()
+                (forecast_id,),
+            ).fetchall()
+            return [(row["forecast_id"], row["receipt_json"]) for row in rows]
+
+    def record_integrity_failure(
+        self, forecast_id: str, damaged_predecessors: list[str], verified_fallback: str | None,
+    ) -> list[str]:
+        with self._connect() as connection:
+            marked = []
+            detected_at = utc_now()
+            for damaged_id in (forecast_id, *damaged_predecessors):
+                result = connection.execute(
+                    """
+                    UPDATE forecasts SET integrity_failed_at = ?
+                    WHERE forecast_id = ? AND status = 'completed' AND integrity_failed_at IS NULL
+                    """,
+                    (detected_at, damaged_id),
+                )
+                if result.rowcount:
+                    marked.append(damaged_id)
+            # A publication may have activated a newer forecast while the candidates were being hashed.
             connection.execute(
-                "UPDATE incidents SET forecast_id = ?, status = ? WHERE incident_id = ? AND forecast_id = ?",
-                (
-                    previous["forecast_id"] if previous else None,
-                    "active" if previous else "created", incident_id, forecast_id,
-                ),
+                """
+                UPDATE incidents SET forecast_id = ?, status = ? WHERE forecast_id = ?
+                """,
+                (verified_fallback, "active" if verified_fallback else "created", forecast_id),
             )
+            return marked

@@ -12,7 +12,7 @@ from pydantic import BaseModel, ValidationError
 from app.config import private_storage, public_artifacts_storage
 from app.engines.contracts import Engines
 from app.forecasts.models import ErrorDetail, ForecastAccepted, ForecastStatus, StartForecast
-from app.forecasts.orchestrator import ForecastOrchestrator
+from app.forecasts.orchestrator import ForecastOrchestrator, WorkerUnavailable
 from app.forecasts.publisher import ForecastPublisher
 from app.forecasts.repository import ForecastRepository, JobConflict
 from app.geodata.models import EntityId
@@ -114,7 +114,11 @@ def create_app(
 
     @app.post(
         "/api/incidents/{incident_id}/forecasts", operation_id="startForecast", tags=["Forecasts"],
-        status_code=202, responses={**client_errors, 409: {"model": ErrorResponse}},
+        status_code=202,
+        responses={
+            **client_errors, 409: {"model": ErrorResponse},
+            "default": {"model": ErrorResponse, "description": "Forecast start failed."},
+        },
     )
     def start_forecast(incident_id: EntityId, command: StartForecast, response: Response) -> ForecastAccepted:
         incident = store.get(incident_id)
@@ -125,6 +129,8 @@ def create_app(
             raise ApiError(404, "scenario_not_found", "The incident's scenario is unavailable.")
         try:
             accepted = orchestrator.enqueue(incident_id, scenario, command)
+        except WorkerUnavailable as error:
+            raise ApiError(503, "forecast_worker_unavailable", str(error)) from error
         except JobConflict as error:
             raise ApiError(409, "forecast_in_progress", str(error)) from error
         except (ValidationError, OSError) as error:

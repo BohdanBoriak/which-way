@@ -41,7 +41,9 @@ def check_openapi(canonical_openapi):
             assert operation["operationId"] == operation_id
             status = str(response.status_code)
             owner = f"#/paths/{_pointer_part(path)}/{method}"
-            response_pointer = operation["responses"][status].get("$ref", f"{owner}/responses/{status}")
+            responses = operation["responses"]
+            response_key = status if status in responses else "default"
+            response_pointer = responses[response_key].get("$ref", f"{owner}/responses/{response_key}")
             registry = registry.with_resource(base, DRAFT202012.create_resource(spec))
             media = "/content/application~1json/schema"
             Draft202012Validator(
