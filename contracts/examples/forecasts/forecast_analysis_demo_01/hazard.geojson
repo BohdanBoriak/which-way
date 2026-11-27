@@ -1,0 +1,73 @@
+{
+  "type": "FeatureCollection",
+  "forecast_id": "forecast_analysis_demo_01",
+  "role": "hazard_forecast",
+  "features": [
+    {
+      "type": "Feature",
+      "geometry": {
+        "type": "Polygon",
+        "coordinates": [
+          [
+            [24.018, 49.018],
+            [24.024, 49.018],
+            [24.024, 49.024],
+            [24.018, 49.024],
+            [24.018, 49.018]
+          ]
+        ]
+      },
+      "properties": {
+        "forecast_id": "forecast_analysis_demo_01",
+        "valid_at": "2026-11-27T12:00:00Z",
+        "offset_s": 0,
+        "result_type": "model_output",
+        "provenance": "synthetic"
+      }
+    },
+    {
+      "type": "Feature",
+      "geometry": {
+        "type": "Polygon",
+        "coordinates": [
+          [
+            [24.016, 49.016],
+            [24.026, 49.016],
+            [24.026, 49.026],
+            [24.016, 49.026],
+            [24.016, 49.016]
+          ]
+        ]
+      },
+      "properties": {
+        "forecast_id": "forecast_analysis_demo_01",
+        "valid_at": "2026-11-27T12:15:00Z",
+        "offset_s": 900,
+        "result_type": "model_output",
+        "provenance": "synthetic"
+      }
+    },
+    {
+      "type": "Feature",
+      "geometry": {
+        "type": "Polygon",
+        "coordinates": [
+          [
+            [24.014, 49.014],
+            [24.028, 49.014],
+            [24.028, 49.028],
+            [24.014, 49.028],
+            [24.014, 49.014]
+          ]
+        ]
+      },
+      "properties": {
+        "forecast_id": "forecast_analysis_demo_01",
+        "valid_at": "2026-11-27T12:30:00Z",
+        "offset_s": 1800,
+        "result_type": "model_output",
+        "provenance": "synthetic"
+      }
+    }
+  ]
+}

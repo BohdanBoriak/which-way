@@ -6,6 +6,15 @@ services:
     volumes:
       - public_artifacts:/var/lib/which-way/artifacts
       - private_storage:/var/lib/which-way/private
+  frontend:
+    build: ./frontend
+    depends_on:
+      backend:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:${FRONTEND_PORT:-8080}:80"
+    volumes:
+      - public_artifacts:/srv/which-way/artifacts:ro
 
 volumes:
   public_artifacts:

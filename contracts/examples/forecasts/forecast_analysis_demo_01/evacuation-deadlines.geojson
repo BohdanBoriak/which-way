@@ -1,0 +1,49 @@
+{
+  "type": "FeatureCollection",
+  "forecast_id": "forecast_analysis_demo_01",
+  "role": "evacuation_deadlines",
+  "features": [
+    {
+      "type": "Feature",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [24.006, 49.01]
+      },
+      "properties": {
+        "forecast_id": "forecast_analysis_demo_01",
+        "node_id": "demo_node_1",
+        "status": "deadline_known",
+        "latest_departure_time": "2026-11-27T12:10:00Z",
+        "provenance": "synthetic"
+      }
+    },
+    {
+      "type": "Feature",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [24.012, 49.011]
+      },
+      "properties": {
+        "forecast_id": "forecast_analysis_demo_01",
+        "node_id": "demo_node_2",
+        "status": "no_route",
+        "latest_departure_time": null,
+        "provenance": "synthetic"
+      }
+    },
+    {
+      "type": "Feature",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [24.021, 49.016]
+      },
+      "properties": {
+        "forecast_id": "forecast_analysis_demo_01",
+        "node_id": "demo_node_3",
+        "status": "insufficient_data",
+        "latest_departure_time": null,
+        "provenance": "synthetic"
+      }
+    }
+  ]
+}

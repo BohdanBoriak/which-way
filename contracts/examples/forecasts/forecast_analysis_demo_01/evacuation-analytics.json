@@ -1,0 +1,11 @@
+{
+  "forecast_id": "forecast_analysis_demo_01",
+  "evaluation_time": "2026-11-27T12:05:00Z",
+  "provenance": "synthetic",
+  "source_ids": ["source_demo_01"],
+  "eligible_node_count": 3,
+  "route_found_count": 1,
+  "no_route_count": 1,
+  "insufficient_data_count": 1,
+  "resilience_index": 0.3333333333333333
+}
