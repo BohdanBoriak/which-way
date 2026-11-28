@@ -1,0 +1,13 @@
+# Jury demonstration script
+
+Use the approved integrated build and complete the [release checklist](RELEASE_CHECKLIST.md). All model inputs in this demo are synthetic. Keep the experimental label visible. [Pitch evidence](PITCH_EVIDENCE.md)
+
+1. Open the approved HTTPS URL and authenticate at `/operator`. Confirm Manifest 1.1 preview and a 60 s routing margin. Create an incident for **scenario_demo_01** and record its incident ID.
+2. Select `observation_demo_01` from `source_demo_01`. Use forecast reference `2026-11-27T12:00:00Z`, a 3600 s horizon and 900 s frame step. Wait for completion and record the forecast ID. Use this model time regardless of the browser's system clock.
+3. Show the five Manifest 1.1 layers. Identify observations, changing hazard frames, Road Clock, destinations and the Evacuation Deadline Map. Explain that deadlines are model boundaries for operators. Citizens should follow the applicable official guidance.
+4. Select origin `[24.006, 49.01]` (longitude, latitude), destination `destination_demo_01`, driving mode and departure `2026-11-27T12:00:00Z`. Show the 1,315 m route in 132 public seconds. Compare Fastest, Static and Adaptive for the same inputs. In this run the three strategies coincide at reference time.
+5. Show the model deadline `12:35:10Z` at this origin. Repeat at that second and at `12:35:11Z`. Expect `route_found`, then `no_route`. The Fastest comparison reports `hazard_deadline` on `demo_edge_2_3` with about 59.01 s raw margin against the 60 s configured margin. Show `insufficient_data` at `13:00:01Z` because the forecast horizon has elapsed. Reset the model departure to the reference time.
+6. Encode and decode the synthetic wildfire evacuation advisory at `2026-11-27T12:15:00Z` for 1800 s. Set center `[24.018, 49.026]`, semi-major axis 1000 m, semi-minor axis 750 m and azimuth 0°. Show the demonstration label, quantized area and duration. The encoding and decoding occur locally. [EWSS worked example](GALILEO_EWSS.md)
+7. Open `/citizen?incident_id=<incident-id>` on an external phone browser without cached operator credentials. The link is separate from the CAMF payload. Show the linked incident, next action and Calm Mode. Check the unavailable states display clear guidance without a route line.
+
+Rehearse the complete flow on the integrated build. While PR #8 is pending, the backend-only process is `python -m deploy.release_smoke` for the default release, and the [WW-07 API sequence](INTEGRATION.md#reproduce-the-integration) for preview evidence. Keep the Operator and Citizen workflow checks blocked until tested with the integrated build.
