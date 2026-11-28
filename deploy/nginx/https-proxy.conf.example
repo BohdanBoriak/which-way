@@ -1,0 +1,25 @@
+# Install in the host Nginx http context. Replace the domain, certificate paths
+# and upstream port with the approved host settings. No TLS keys belong in Git.
+server {
+    listen 80;
+    server_name demo.example.invalid;
+    return 308 https://demo.example.invalid$request_uri;
+}
+
+server {
+    listen 443 ssl;
+    server_name demo.example.invalid;
+    ssl_certificate /etc/ssl/which-way/fullchain.pem;
+    ssl_certificate_key /etc/ssl/which-way/privkey.pem;
+    ssl_protocols TLSv1.2 TLSv1.3;
+    client_max_body_size 64k;
+
+    location / {
+        proxy_pass http://127.0.0.1:8080;
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
+        proxy_set_header X-Forwarded-Proto https;
+        proxy_set_header X-Forwarded-For $remote_addr;
+        proxy_set_header Authorization $http_authorization;
+    }
+}
