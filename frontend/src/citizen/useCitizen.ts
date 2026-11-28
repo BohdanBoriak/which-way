@@ -1,21 +1,36 @@
 import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch, type Ref } from 'vue'
 import { ApiError, describeError, isConnectionError } from '../api/client'
 import { api } from '../api/operations'
+import { validPosition } from '../api/routeResult'
 import type { Incident, Point, ScenarioDetail } from '../api/types'
-import { forecastDestinations, loadForecastData, type ForecastData } from '../map/artifacts'
+import { confirmPublishedForecast, forecastDestinations, loadForecastData, type ForecastData } from '../map/artifacts'
 import { mockMode } from '../shared/mode'
 import { atOffset, fromUtcInput, utcInput } from '../shared/time'
 import { actionState, initialAction, transition, type ActionEvent } from './action/engine'
+import { frameForDeparture } from './routeFrame'
+
+function readCurrentPosition(): Promise<Point> {
+  return new Promise((resolve, reject) => navigator.geolocation.getCurrentPosition(
+    ({ coords }) => {
+      const coordinates = [coords.longitude, coords.latitude]
+      if (validPosition(coordinates)) resolve({ type: 'Point', coordinates })
+      else reject(new ApiError('Your current location could not be verified.'))
+    },
+    ({ code }) => reject(new ApiError(code === 1 ? 'Location permission was declined.' : 'Your current location could not be obtained.')),
+    { maximumAge: 0, timeout: 10000 },
+  ))
+}
 
 export function useCitizen(incidentId: Ref<string>, demoAlert = ref(false)) {
   const incident = ref<Incident>()
   const scenario = ref<ScenarioDetail>()
   const forecast = shallowRef<ForecastData>()
   const offset = ref(0)
+  const routeDeparture = ref('')
+  const verifiedAt = ref('')
   const start = ref('')
   const departure = ref('')
   const destination = ref('')
-  const location = ref<Point>()
   const manualPosition = ref<Point>()
   const locating = ref(false)
   const locationError = ref('')
@@ -28,15 +43,14 @@ export function useCitizen(incidentId: Ref<string>, demoAlert = ref(false)) {
   let routeRequest: AbortController | undefined
   let windowTimer = 0
   let expiryTimer: number | undefined
-  let locationAttempt = 0
   let submitted = false
 
   const state = computed(() => actionState(action.value))
   const route = computed(() => action.value.route ?? undefined)
   const destinations = computed(() => forecastDestinations(forecast.value))
   const origins = computed(() => scenario.value?.demonstration_start_positions ?? [])
+  const currentScenario = computed(() => scenario.value?.scenario_type === 'current')
   const point = computed(() => {
-    if (start.value === 'location') return location.value
     if (start.value === 'manual') return manualPosition.value
     return origins.value.find(({ id }) => id === start.value)?.position
   })
@@ -49,12 +63,20 @@ export function useCitizen(incidentId: Ref<string>, demoAlert = ref(false)) {
 
   function cancelRoute() {
     routeRequest?.abort()
+    routeDeparture.value = ''
     routeError.value = ''
     routing.value = false
+    locating.value = false
+  }
+
+  function revokeVerification() {
+    cancelRoute()
+    verifiedAt.value = ''
+    dispatch({ type: 'verification_failed' })
   }
 
   function markDisconnected() {
-    cancelRoute()
+    revokeVerification()
     dispatch({ type: 'connection_changed', connected: false })
   }
 
@@ -64,8 +86,6 @@ export function useCitizen(incidentId: Ref<string>, demoAlert = ref(false)) {
     submitted = false
     cancelRoute()
     action.value = initialAction
-    locationAttempt++
-    location.value = undefined
     manualPosition.value = undefined
     locationError.value = ''
     locating.value = false
@@ -73,6 +93,7 @@ export function useCitizen(incidentId: Ref<string>, demoAlert = ref(false)) {
     scenario.value = undefined
     forecast.value = undefined
     offset.value = 0
+    verifiedAt.value = ''
     loading.value = false
     loadError.value = ''
     start.value = ''
@@ -108,31 +129,51 @@ export function useCitizen(incidentId: Ref<string>, demoAlert = ref(false)) {
   async function calculate() {
     checkForecastWindow()
     const current = forecast.value?.manifest
-    const origin = point.value
-    if (!current || !origin || !departure.value || loading.value || !action.value.connected
+    if (!current || routing.value || loading.value || !action.value.forecastReady || !action.value.connected
       || action.value.stale || action.value.officialInstruction || action.value.progress === 'arrived') return
+    const live = currentScenario.value
+    if (live ? !canLocate : !point.value || !departure.value) return
     cancelRoute()
     dispatch({ type: 'route_request_changed' })
     submitted = true
     const controller = routeRequest = new AbortController()
     routing.value = true
     try {
+      locating.value = live
+      const origin = live ? await readCurrentPosition() : point.value
+      if (!origin || controller.signal.aborted) return
+      locating.value = false
+      checkForecastWindow()
+      if (controller.signal.aborted) return
+      const departureTime = live ? new Date().toISOString() : fromUtcInput(departure.value)
       const result = await api.route({
         incident_id: current.incident_id, forecast_id: current.forecast_id,
-        origin, departure_time: fromUtcInput(departure.value), travel_mode: 'driving',
+        origin, departure_time: departureTime, travel_mode: 'driving',
         ...(destination.value && { destination_id: destination.value }),
       }, controller.signal)
       checkForecastWindow()
       if (controller.signal.aborted) return
       if (result.forecast_id !== current.forecast_id) throw new ApiError('Route response belongs to a different forecast.')
+      if (result.status === 'route_found') {
+        const frame = frameForDeparture(current, departureTime)
+        if (frame === undefined || frameForDeparture(current, result.estimated_arrival_time) === undefined) {
+          throw new ApiError('The route falls outside the published forecast window.')
+        }
+        offset.value = frame
+        routeDeparture.value = departureTime
+      }
       dispatch({ type: 'route_resolved', route: result })
     } catch (error) {
       if (!controller.signal.aborted) {
         if (isConnectionError(error)) markDisconnected()
-        routeError.value = describeError(error)
+        routeError.value = error instanceof ApiError && error.status === 404 && !error.code
+          ? 'Driving routing is not available from this backend yet.' : describeError(error)
       }
     } finally {
-      if (routeRequest === controller) routing.value = false
+      if (routeRequest === controller) {
+        routing.value = false
+        locating.value = false
+      }
     }
   }
 
@@ -147,20 +188,37 @@ export function useCitizen(incidentId: Ref<string>, demoAlert = ref(false)) {
     const controller = refreshRequest = new AbortController()
     const { signal } = controller
     const reconnecting = !action.value.connected
+    const verificationWasLost = !action.value.forecastReady
     loading.value = true
     loadError.value = ''
+    const timeout = window.setTimeout(() => {
+      if (signal.aborted) return
+      revokeVerification()
+      loadError.value = 'The incident and forecast could not be confirmed in time.'
+      controller.abort()
+      if (refreshRequest === controller) {
+        refreshRequest = undefined
+        loading.value = false
+      }
+    }, 8000)
     let foundIncident = false
     let recalculate = false
     try {
       const current = await api.incident(id, signal)
       if (signal.aborted) return
-      if (current.incident_id !== id) throw new ApiError('Could not verify the incident for this link.')
+      if (current?.incident_id !== id || !/^[A-Za-z0-9_-]+$/.test(current.scenario_id ?? '')
+        || (incident.value && incident.value.scenario_id !== current.scenario_id)
+        || (current.status === 'created' ? current.forecast_id !== null
+          : current.status !== 'active' || typeof current.forecast_id !== 'string' || !/^[A-Za-z0-9_-]+$/.test(current.forecast_id))) {
+        throw new ApiError('Could not verify the incident for this link.')
+      }
       foundIncident = true
       incident.value = current
       if (current.forecast_id !== action.value.forecastId) {
         cancelRoute()
         forecast.value = undefined
         offset.value = 0
+        verifiedAt.value = ''
         dispatch({ type: 'forecast_changed', forecastId: current.forecast_id })
       }
 
@@ -172,26 +230,32 @@ export function useCitizen(incidentId: Ref<string>, demoAlert = ref(false)) {
         scenario.value = detail
         start.value = detail.demonstration_start_positions[0]?.id ?? ''
       }
-      if (current.forecast_id && !forecast.value) {
-        const data = await loadForecastData({ ...current, forecast_id: current.forecast_id }, signal)
+      if (current.forecast_id) {
+        const identity = { ...current, forecast_id: current.forecast_id }
+        if (forecast.value) {
+          await confirmPublishedForecast(identity, signal)
+        } else {
+          const data = await loadForecastData(identity, signal)
+          if (signal.aborted) return
+          if (data.manifest.scenario_type !== scenario.value?.scenario_type) throw new ApiError('Could not verify the forecast scenario type.')
+          recalculate = submitted
+          const manifest = data.manifest
+          forecast.value = data
+          if (!departure.value && !currentScenario.value) {
+            departure.value = utcInput(atOffset(manifest.forecast_reference_time, Math.min(300, manifest.forecast_horizon_s)))
+          }
+          if (destination.value && !destinations.value.some((item) => item.destination_id === destination.value)) {
+            destination.value = ''
+            recalculate = false
+          }
+        }
         if (signal.aborted) return
-        recalculate = submitted
-        const manifest = data.manifest
-        forecast.value = data
-        if (!departure.value) {
-          const time = manifest.scenario_type === 'current' ? new Date().toISOString()
-            : atOffset(manifest.forecast_reference_time, Math.min(300, manifest.forecast_horizon_s))
-          departure.value = utcInput(time)
-        }
-        if (destination.value && !destinations.value.some((item) => item.destination_id === destination.value)) {
-          destination.value = ''
-          recalculate = false
-        }
         dispatch({ type: 'forecast_confirmed', forecastId: current.forecast_id })
+        verifiedAt.value = new Date().toISOString()
       }
       checkForecastWindow()
       dispatch({ type: 'connection_changed', connected: true })
-      recalculate ||= reconnecting && submitted
+      recalculate ||= (reconnecting || verificationWasLost) && submitted
     } catch (error) {
       if (signal.aborted) return
       if (!foundIncident && error instanceof ApiError && (error.code === 'incident_not_found' || error.status === 404)) {
@@ -202,48 +266,27 @@ export function useCitizen(incidentId: Ref<string>, demoAlert = ref(false)) {
         loadError.value = 'Incident not found. Open a current link from the Operator Dashboard.'
       } else {
         if (isConnectionError(error)) markDisconnected()
+        else revokeVerification()
         loadError.value = describeError(error)
       }
     } finally {
+      window.clearTimeout(timeout)
       if (refreshRequest === controller) {
         refreshRequest = undefined
         loading.value = false
       }
     }
-    if (!signal.aborted && !loadError.value && recalculate) void calculate()
+    if (!signal.aborted && !loadError.value && recalculate && !currentScenario.value) void calculate()
   }
 
   function confirmManual(longitude: number, latitude: number) {
-    locationAttempt++
-    locating.value = false
-    if (!Number.isFinite(longitude) || !Number.isFinite(latitude) || Math.abs(longitude) > 180 || Math.abs(latitude) > 90) {
+    if (!validPosition([longitude, latitude])) {
       locationError.value = 'Enter valid longitude and latitude values.'
       return
     }
     locationError.value = ''
     manualPosition.value = { type: 'Point', coordinates: [longitude, latitude] }
     start.value = 'manual'
-  }
-
-  function locate() {
-    if (!canLocate || locating.value) return
-    locationError.value = ''
-    locating.value = true
-    const attempt = ++locationAttempt
-    navigator.geolocation.getCurrentPosition(
-      ({ coords }) => {
-        if (attempt !== locationAttempt) return
-        locating.value = false
-        location.value = { type: 'Point', coordinates: [coords.longitude, coords.latitude] }
-        start.value = 'location'
-      },
-      ({ code }) => {
-        if (attempt !== locationAttempt) return
-        locating.value = false
-        locationError.value = code === 1 ? 'Location permission was declined.' : 'Your location could not be obtained.'
-      },
-      { timeout: 10000 },
-    )
   }
 
   function offline() {
@@ -289,8 +332,8 @@ export function useCitizen(incidentId: Ref<string>, demoAlert = ref(false)) {
   })
 
   return {
-    incident, scenario, forecast, offset, origins, start, departure, destination, destinations,
-    location, manualPosition, locating, locationError, canLocate, point, route, loading, routing,
-    loadError, routeError, state, action, dispatch, refresh, calculate, locate, confirmManual,
+    incident, scenario, forecast, offset, routeDeparture, verifiedAt, origins, start, departure, destination, destinations,
+    currentScenario, manualPosition, locating, locationError, canLocate, point, route, loading, routing,
+    loadError, routeError, state, action, dispatch, refresh, calculate, confirmManual,
   }
 }

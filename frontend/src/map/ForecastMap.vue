@@ -7,7 +7,7 @@ import MapView from './MapView.vue'
 import type { ForecastData } from './artifacts'
 import { addForecastLayers, forecastSource, initialRouteBearing, mapFeatures } from './layers'
 
-const props = defineProps<{ data?: ForecastData; bounds?: Bounds; offset: number; route?: LineString; label: string; navigation?: boolean }>()
+const props = defineProps<{ data?: ForecastData; bounds?: Bounds; offset: number; roadOffset?: number; route?: LineString; label: string; navigation?: boolean }>()
 const map = shallowRef<MapLibreMap>()
 const routeUp = ref(true)
 const bearing = computed(() => props.navigation ? initialRouteBearing(props.route) : undefined)
@@ -19,9 +19,9 @@ function ready(instance: MapLibreMap) {
   map.value = instance
 }
 
-watch([map, () => props.data, () => props.bounds, () => props.offset, () => props.route, bearing], () => {
+watch([map, () => props.data, () => props.bounds, () => props.offset, () => props.roadOffset, () => props.route, bearing], () => {
   map.value?.getSource<GeoJSONSource>(forecastSource)?.setData(
-    mapFeatures(props.data, props.offset, props.route, props.bounds, bearing.value),
+    mapFeatures(props.data, props.offset, props.route, props.bounds, bearing.value, props.roadOffset),
   )
 })
 

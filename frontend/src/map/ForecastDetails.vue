@@ -4,7 +4,7 @@ import { formatUtc, atOffset } from '../shared/time'
 import { forecastDestinations, type ForecastData } from './artifacts'
 import { observationLegend, roadLegend } from './layers'
 
-const props = defineProps<{ data: ForecastData }>()
+const props = defineProps<{ data: ForecastData; lockFrame?: boolean }>()
 const offset = defineModel<number>({ required: true })
 const manifest = computed(() => props.data.manifest)
 const hazard = computed(() => props.data.layers.find((layer) => layer.role === 'hazard_forecast'))
@@ -32,7 +32,8 @@ const roleNames = {
         <dt>Model</dt><dd>{{ manifest.model.name }} {{ manifest.model.version }}</dd>
       </template>
     </dl>
-    <label class="field">
+    <p v-if="lockFrame">Displayed forecast frame at or before departure · {{ formatUtc(atOffset(manifest.forecast_reference_time, offset)) }}</p>
+    <label v-else class="field">
       Forecast time · {{ formatUtc(atOffset(manifest.forecast_reference_time, offset)) }}
       <input v-model.number="offset" type="range" min="0" :max="manifest.forecast_horizon_s" :step="manifest.forecast_step_s" />
     </label>

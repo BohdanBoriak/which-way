@@ -60,15 +60,9 @@ watch(() => incident.value?.incident_id, (id) => {
           <RouterLink v-if="mockMode" :to="{ name: 'demo-alert', query: { incident_id: incident.incident_id } }">Preview simulated alert</RouterLink>
           <button type="button" class="secondary" :disabled="busy" @click="refresh">Refresh incident</button>
         </nav>
-        <StatusMessage v-if="!mockMode" :loading="busy" :error="actionError" />
       </section>
 
-      <section v-if="incident && !mockMode" class="panel">
-        <h2>Forecast</h2>
-        <p>Forecast calculation is not available from this backend yet.</p>
-        <button type="button" disabled>Run forecast</button>
-      </section>
-      <section v-if="mockMode && incident && scenario" class="panel">
+      <section v-if="incident && scenario" class="panel">
         <h2>Forecast</h2>
         <ForecastForm :key="scenario.scenario_id" :scenario="scenario"
           :disabled="busy || jobStatus === 'pending' || jobStatus === 'running'" @start="startForecast" />

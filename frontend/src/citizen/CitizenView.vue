@@ -28,10 +28,13 @@ const linkError = computed(() => {
     : 'This link has an invalid incident ID. Open a current link from the Operator Dashboard.'
 })
 const {
-  incident, scenario, forecast, offset, origins, start, departure, destination, destinations,
-  location, manualPosition, locating, locationError, canLocate, point, route, loading, routing,
-  loadError, routeError, state, action, dispatch, refresh, calculate, locate, confirmManual,
+  incident, scenario, forecast, offset, routeDeparture, verifiedAt, origins, start, departure, destination, destinations,
+  currentScenario, manualPosition, locating, locationError, canLocate, point, route, loading, routing,
+  loadError, routeError, state, action, dispatch, refresh, calculate, confirmManual,
 } = useCitizen(incidentId, demoAlert)
+const localTime = (value: string) => new Date(value).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })
+const routeRoadOffset = computed(() => forecast.value && routeDeparture.value
+  ? (Date.parse(routeDeparture.value) - Date.parse(forecast.value.manifest.forecast_reference_time)) / 1000 : undefined)
 const title = useTemplateRef('title')
 const longitude = ref<number | ''>('')
 const latitude = ref<number | ''>('')
@@ -43,8 +46,10 @@ const routeFound = computed(() => {
 })
 const showRouteMap = computed(() => Boolean(mapOpen.value && routeFound.value))
 const needsRouteInputs = computed(() =>
-  Boolean(forecast.value) && ['location_required', 'route_invalidated', 'no_route', 'insufficient_data'].includes(state.value),
+  action.value.forecastReady && Boolean(forecast.value)
+  && ['location_required', 'route_invalidated', 'no_route', 'insufficient_data'].includes(state.value),
 )
+const canRequestRoute = computed(() => currentScenario.value ? canLocate : Boolean(point.value && departure.value))
 const copy = computed(() => {
   if (state.value === 'assistance_required') return guidance.assistance_required
   if (linkError.value) return { title: 'Open an incident link', description: '' }
@@ -56,6 +61,9 @@ const copy = computed(() => {
     if (loading.value) return { title: 'Checking incident details', description: '' }
     if (loadError.value) return { title: 'Could not load incident details', description: '' }
     if (incident.value?.forecast_id) return { title: 'Forecast data is unavailable', description: 'Refresh to check the published data.' }
+  }
+  if (state.value === 'location_required' && currentScenario.value) {
+    return { title: 'Confirm your current location', description: 'We use a fresh location to check an experimental driving route.' }
   }
   return guidance[state.value]
 })
@@ -105,8 +113,21 @@ watch(state, () => title.value?.focus({ preventScroll: true }), { flush: 'post' 
             <dl class="metadata calm-route">
               <dt>Destination</dt><dd>{{ routeFound.destination.name }} · {{ routeFound.destination.verification_status.replaceAll('_', ' ') }}</dd>
               <dt>Estimated duration</dt><dd>{{ Math.floor(routeFound.duration_s / 60) }} min {{ routeFound.duration_s % 60 }} s</dd>
-              <dt>Estimated arrival</dt><dd>{{ formatUtc(routeFound.estimated_arrival_time) }}</dd>
+              <dt>Estimated arrival</dt><dd>{{ localTime(routeFound.estimated_arrival_time) }} local time</dd>
             </dl>
+            <p v-if="forecast && verifiedAt"><small>Experimental model · {{ forecast.manifest.scenario_type }} scenario ·
+              forecast created {{ new Date(forecast.manifest.created_at).toLocaleString() }} · last checked {{ localTime(verifiedAt) }}</small></p>
+            <details v-if="routeDeparture" class="calm-details">
+              <summary>Route data and timestamps</summary>
+              <p>Departure used for this calculation · {{ formatUtc(routeDeparture) }}</p>
+              <p>Estimated arrival · {{ formatUtc(routeFound.estimated_arrival_time) }}</p>
+              <p v-if="forecast">Forecast version <code>{{ forecast.manifest.forecast_id }}</code> · confirmed {{ formatUtc(verifiedAt) }}</p>
+              <ul v-if="forecast" class="compact-list">
+                <li v-for="source in forecast.manifest.sources" :key="source.source_id">
+                  {{ source.name }} · {{ source.provenance }} · observed {{ formatUtc(source.observed_at) }}
+                </li>
+              </ul>
+            </details>
             <ul v-if="routeFound.warnings.length" class="compact-list">
               <li v-for="warning in routeFound.warnings" :key="warning">{{ warning }}</li>
             </ul>
@@ -124,12 +145,13 @@ watch(state, () => title.value?.focus({ preventScroll: true }), { flush: 'post' 
             <ul v-if="route && route.status !== 'route_found' && route.warnings.length" class="compact-list">
               <li v-for="warning in route.warnings" :key="warning">{{ warning }}</li>
             </ul>
-            <form class="calm-fields" @submit.prevent="calculate">
+            <details v-if="!currentScenario" class="calm-details">
+              <summary>Demo and advanced route options</summary>
+              <div class="calm-fields">
               <label class="field">Starting position
                 <select v-model="start" required>
                   <option value="" disabled>Select a starting position</option>
                   <option v-for="origin in origins" :key="origin.id" :value="origin.id">{{ origin.name }} · synthetic</option>
-                  <option v-if="location" value="location">My location</option>
                   <option v-if="manualPosition" value="manual">Manually entered coordinates</option>
                 </select>
               </label>
@@ -145,14 +167,7 @@ watch(state, () => title.value?.focus({ preventScroll: true }), { flush: 'post' 
                   </option>
                 </select>
               </label>
-              <button class="calm-primary" type="submit" :disabled="routing || loading || !point">Find driving route</button>
-            </form>
-            <details class="calm-details">
-              <summary>Other ways to enter a starting point</summary>
-              <button v-if="canLocate" type="button" :disabled="locating" @click="locate">
-                {{ locating ? 'Finding location…' : 'Use my location' }}
-              </button>
-              <p v-if="canLocate"><small>The browser asks for permission. Your location is sent when you request a route.</small></p>
+              </div>
               <form class="calm-fields" @submit.prevent="confirmManual(Number(longitude), Number(latitude))">
                 <label class="field">Longitude <input v-model.number="longitude" type="number" min="-180" max="180" step="any" required /></label>
                 <label class="field">Latitude <input v-model.number="latitude" type="number" min="-90" max="90" step="any" required /></label>
@@ -160,7 +175,13 @@ watch(state, () => title.value?.focus({ preventScroll: true }), { flush: 'post' 
               </form>
               <StatusMessage :error="locationError" />
             </details>
-            <p><small>Only driving routes are available. Check official instructions for other travel modes.</small></p>
+            <p v-if="currentScenario"><small>{{ canLocate
+              ? 'Your browser requests location permission. Each route check uses a new position.'
+              : 'Location is unavailable here. Open this page in a secure browser to request a route.' }}</small></p>
+            <button class="calm-primary" type="button" :disabled="routing || loading || !canRequestRoute" @click="calculate">
+              {{ locating ? 'Confirming location…' : currentScenario ? 'Use my location and check route' : 'Find driving route' }}
+            </button>
+            <p><small>Driving only. Follow official instructions from emergency services.</small></p>
           </template>
           <StatusMessage :loading="routing" :error="routeError" />
 
@@ -170,10 +191,11 @@ watch(state, () => title.value?.focus({ preventScroll: true }), { flush: 'post' 
       </section>
 
       <section v-if="showRouteMap && routeFound" id="citizen-map" class="calm-map-panel" aria-label="Optional route map">
-        <ForecastMap class="calm-map" label="Evacuation map" :data="forecast" :bounds="scenario?.bounds" :offset="offset" :route="routeFound.geometry" navigation />
+        <ForecastMap class="calm-map" label="Evacuation map" :data="forecast" :bounds="scenario?.bounds"
+          :offset="offset" :road-offset="routeRoadOffset" :route="routeFound.geometry" navigation />
         <details v-if="forecast" class="calm-card calm-details calm-map-details">
           <summary>Forecast layers and times</summary>
-          <ForecastDetails v-model="offset" :data="forecast" />
+          <ForecastDetails v-model="offset" :data="forecast" lock-frame />
         </details>
       </section>
 

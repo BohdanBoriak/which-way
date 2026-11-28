@@ -21,6 +21,7 @@ export type ActionContext = Readonly<{
 export type ActionEvent =
   | { type: 'forecast_changed'; forecastId: string | null }
   | { type: 'forecast_confirmed'; forecastId: string }
+  | { type: 'verification_failed' }
   | { type: 'route_resolved'; route: RouteResult }
   | { type: 'route_request_changed' }
   | { type: 'connection_changed'; connected: boolean }
@@ -68,6 +69,8 @@ export function transition(context: ActionContext, event: ActionEvent): ActionCo
         : { ...discardRoute(context), forecastId: event.forecastId, forecastReady: false, stale: false }
     case 'forecast_confirmed':
       return event.forecastId === context.forecastId ? { ...context, forecastReady: true } : context
+    case 'verification_failed':
+      return { ...discardRoute(context), forecastReady: false }
     case 'route_request_changed': {
       const next = discardRoute(context)
       return { ...next, progress: 'idle' }

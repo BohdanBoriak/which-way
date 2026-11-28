@@ -59,19 +59,25 @@ function invalid(message: string): never {
   throw new ApiError(`Forecast unavailable: ${message}`)
 }
 
-export async function loadForecastData(
-  expected: { forecast_id: string; incident_id: string; scenario_id: string },
+type ForecastIdentity = { forecast_id: string; incident_id: string; scenario_id: string }
+
+export async function confirmPublishedForecast(
+  expected: ForecastIdentity,
   signal?: AbortSignal,
-): Promise<ForecastData> {
+) {
   const forecast = await api.forecast(expected.forecast_id, signal)
   const directory = `/data/forecasts/${expected.forecast_id}/`
-  if (forecast.forecast_id !== expected.forecast_id || forecast.incident_id !== expected.incident_id) {
+  if (forecast?.forecast_id !== expected.forecast_id || forecast.incident_id !== expected.incident_id) {
     invalid('forecast status does not match the incident and forecast')
   }
   if (forecast.status !== 'completed') invalid('the forecast is not published')
   if (forecast.manifest_url !== `${directory}manifest.json`) invalid('manifest URL does not match the forecast')
+  return { directory, manifestUrl: forecast.manifest_url }
+}
 
-  const manifest = await artifactGet(forecast.manifest_url, signal)
+export async function loadForecastData(expected: ForecastIdentity, signal?: AbortSignal): Promise<ForecastData> {
+  const { directory, manifestUrl } = await confirmPublishedForecast(expected, signal)
+  const manifest = await artifactGet(manifestUrl, signal)
   if (!validateManifest(manifest)) invalid('invalid manifest')
   if (manifest.forecast_id !== expected.forecast_id || manifest.incident_id !== expected.incident_id
     || manifest.scenario_id !== expected.scenario_id) invalid('manifest identifiers do not match')

@@ -35,7 +35,8 @@ export function initialRouteBearing(route?: LineString) {
     Math.cos(latitude) * Math.sin(nextLatitude) - Math.sin(latitude) * Math.cos(nextLatitude) * Math.cos(delta)) / radians
 }
 
-export function mapFeatures(data: ForecastData | undefined, offset: number, route?: LineString, bounds?: Bounds, bearing?: number): FeatureCollection {
+export function mapFeatures(data: ForecastData | undefined, offset: number, route?: LineString, bounds?: Bounds,
+  bearing?: number, roadOffset = offset): FeatureCollection {
   const collection: FeatureCollection = { type: 'FeatureCollection', features: [] }
   if (bounds) {
     const [west, south, east, north] = bounds
@@ -48,7 +49,7 @@ export function mapFeatures(data: ForecastData | undefined, offset: number, rout
     for (const feature of layer.features) {
       if ('offset_s' in feature.properties && feature.properties.offset_s !== offset) continue
       const properties = { ...feature.properties, role: layer.role, color: '' }
-      if ('availability_status' in feature.properties) properties.color = roadLegend[roadStatus(feature.properties, offset)].color
+      if ('availability_status' in feature.properties) properties.color = roadLegend[roadStatus(feature.properties, roadOffset)].color
       if ('observation_type' in feature.properties) properties.color = observationLegend[feature.properties.observation_type].color
       collection.features.push({ ...feature, properties })
     }

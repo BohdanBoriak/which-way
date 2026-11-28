@@ -1,6 +1,7 @@
 import { flushPromises, mount } from '@vue/test-utils'
 import { defineComponent, ref } from 'vue'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { ApiError } from '../api/client'
 import apiFixtures from '../../../contracts/examples/api.json?raw'
 import manifestFixture from '../../../contracts/examples/forecasts/forecast_demo_01/manifest.json?raw'
 import type { Incident, RouteResult, ScenarioDetail } from '../api/types'
@@ -11,10 +12,12 @@ const { cases } = JSON.parse(apiFixtures)
 const manifest = JSON.parse(manifestFixture) as ForecastData['manifest']
 const found = cases.route_found.response as RouteResult
 const citizenApi = vi.hoisted(() => ({
-  incident: vi.fn(), scenario: vi.fn(), route: vi.fn(), artifacts: vi.fn(),
+  incident: vi.fn(), scenario: vi.fn(), route: vi.fn(), artifacts: vi.fn(), confirmForecast: vi.fn(),
 }))
 vi.mock('../api/operations', () => ({ api: citizenApi }))
-vi.mock('../map/artifacts', () => ({ forecastDestinations: () => [], loadForecastData: citizenApi.artifacts }))
+vi.mock('../map/artifacts', () => ({
+  forecastDestinations: () => [], loadForecastData: citizenApi.artifacts, confirmPublishedForecast: citizenApi.confirmForecast,
+}))
 
 function deferred<T>() {
   let resolve!: (value: T) => void
@@ -26,11 +29,13 @@ const mounted: Array<{ unmount: () => void }> = []
 afterEach(() => {
   for (const wrapper of mounted.splice(0)) wrapper.unmount()
   vi.resetAllMocks()
+  vi.unstubAllGlobals()
+  vi.useRealTimers()
 })
 
 async function activeCitizen(published = manifest) {
   citizenApi.incident.mockResolvedValue(cases.incident_active.response as Incident)
-  citizenApi.scenario.mockResolvedValue(cases.scenario_detail.response as ScenarioDetail)
+  citizenApi.scenario.mockResolvedValue({ ...cases.scenario_detail.response, scenario_type: published.scenario_type } as ScenarioDetail)
   citizenApi.artifacts.mockResolvedValue({ manifest: published, layers: [] })
   let state!: ReturnType<typeof useCitizen>
   mounted.push(mount(defineComponent({
@@ -105,5 +110,50 @@ describe('citizen routing', () => {
     expect(state.state.value).toBe('data_stale')
     await state.calculate()
     expect(citizenApi.route).not.toHaveBeenCalled()
+  })
+
+  it.each(['incident', 'forecast'] as const)('withdraws guidance when %s revalidation fails', async (read) => {
+    const state = await activeCitizen()
+    citizenApi.route.mockResolvedValueOnce(found)
+    await state.calculate()
+    expect(state.route.value?.status).toBe('route_found')
+    const request = read === 'incident' ? citizenApi.incident : citizenApi.confirmForecast
+    request.mockRejectedValueOnce(new ApiError('Cannot confirm the published result', 422))
+    await state.refresh()
+    expect(state.state.value).toBe('route_invalidated')
+    expect(state.action.value.forecastReady).toBe(false)
+    expect(state.route.value).toBeUndefined()
+    expect(state.routeDeparture.value).toBe('')
+    await state.calculate()
+    expect(citizenApi.route).toHaveBeenCalledTimes(1)
+  })
+
+  it('locks the map to the frame at or before the requested departure', async () => {
+    const state = await activeCitizen()
+    state.departure.value = '2026-11-27T12:16:15'
+    citizenApi.route.mockResolvedValueOnce({ ...found, estimated_arrival_time: '2026-11-27T12:21:15Z' })
+    await state.calculate()
+    expect(state.routeDeparture.value).toBe('2026-11-27T12:16:15Z')
+    expect(state.offset.value).toBe(900)
+  })
+
+  it('requests a new position and time for every current-scenario route check', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(new Date('2026-11-27T12:05:00Z'))
+    let longitude = 24.01
+    const getCurrentPosition = vi.fn((success) => success({ coords: { longitude, latitude: 49.01 } }))
+    vi.stubGlobal('isSecureContext', true)
+    vi.stubGlobal('navigator', { onLine: true, geolocation: { getCurrentPosition } })
+    const state = await activeCitizen({ ...manifest, scenario_type: 'current' })
+    citizenApi.route.mockResolvedValue(cases.no_route.response)
+    await state.calculate()
+    longitude = 24.03
+    vi.setSystemTime(new Date('2026-11-27T12:06:00Z'))
+    await state.calculate()
+    expect(getCurrentPosition).toHaveBeenCalledTimes(2)
+    expect(getCurrentPosition).toHaveBeenLastCalledWith(expect.any(Function), expect.any(Function), expect.objectContaining({ maximumAge: 0 }))
+    expect(citizenApi.route.mock.calls.map(([body]) => [body.departure_time, body.origin.coordinates])).toEqual([
+      ['2026-11-27T12:05:00.000Z', [24.01, 49.01]], ['2026-11-27T12:06:00.000Z', [24.03, 49.01]],
+    ])
   })
 })

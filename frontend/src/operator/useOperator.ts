@@ -138,7 +138,8 @@ export function useOperator() {
     while (!signal.aborted) {
       const result = await api.forecast(acceptedId, signal)
       if (signal.aborted) return
-      if (result.forecast_id !== acceptedId || result.incident_id !== id) {
+      if (result?.forecast_id !== acceptedId || result.incident_id !== id
+        || !['pending', 'running', 'failed', 'completed'].includes(result.status)) {
         throw new ApiError('Could not verify the forecast for this incident.')
       }
       jobStatus.value = result.status
@@ -147,6 +148,9 @@ export function useOperator() {
       }
       if (result.status === 'completed') {
         await refreshPublished(id, signal)
+        if (!signal.aborted && incident.value?.forecast_id !== acceptedId) {
+          throw new ApiError('The published forecast has not been confirmed for this incident. Resume checking.')
+        }
         return
       }
       await waitForPoll(signal)
@@ -159,6 +163,9 @@ export function useOperator() {
     return run(async (signal) => {
       const accepted = await api.startForecast(id, body, signal)
       if (signal.aborted) return
+      if (accepted?.status !== 'pending' || typeof accepted.forecast_id !== 'string' || !/^[A-Za-z0-9_-]+$/.test(accepted.forecast_id)) {
+        throw new ApiError('The request was sent, but the forecast job could not be confirmed. Refresh the incident before trying again.')
+      }
       jobId.value = accepted.forecast_id
       jobStatus.value = accepted.status
       await poll(id, accepted.forecast_id, signal)

@@ -59,6 +59,9 @@ describe('published forecast', () => {
       collection.features.find(({ properties }) => properties?.edge_id === 'edge_demo_predicted')?.properties?.color
     expect(roadColor(initial)).toBe(roadLegend.predicted_affected.color)
     expect(roadColor(later)).toBe(roadLegend.already_affected.color)
+    const betweenFrames = mapFeatures(data, 0, undefined, undefined, undefined, 720)
+    expect(roadColor(betweenFrames)).toBe(roadLegend.already_affected.color)
+    expect(betweenFrames.features.find(({ properties }) => properties?.role === 'hazard_forecast')?.properties?.offset_s).toBe(0)
   })
 
   it('rejects manifest URLs targeting another forecast before fetching them', async () => {

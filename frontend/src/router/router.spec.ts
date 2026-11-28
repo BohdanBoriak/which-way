@@ -84,7 +84,7 @@ describe('app routes', () => {
     }))
     expect(fetch).toHaveBeenCalledWith(`/api/incidents/${incident.incident_id}`, expect.objectContaining({ method: 'GET' }))
     expect(wrapper.text()).toContain('Incident created')
-    expect(wrapper.findAll('button').find((button) => button.text() === 'Run forecast')!.attributes()).toHaveProperty('disabled')
+    expect(wrapper.findAll('button').find((button) => button.text() === 'Run forecast')!.attributes()).not.toHaveProperty('disabled')
     const href = wrapper.get('a[href^="/citizen"]').attributes('href')!
     expect(href).toBe(`/citizen?incident_id=${incident.incident_id}`)
     await router.push(href)
@@ -149,6 +149,34 @@ describe('app routes', () => {
     const paths = vi.mocked(fetch).mock.calls.map(([url]) => url)
     expect(paths.filter((url) => url === '/api/incidents')).toHaveLength(1)
     expect(paths.filter((url) => url === path)).toHaveLength(2)
+  })
+
+  it('starts a forecast in live mode and resumes polling the accepted job after an error', async () => {
+    const jobId = 'forecast_live_01'
+    const startPath = `/api/incidents/${incident.incident_id}/forecasts`
+    const statusPath = `/api/forecasts/${jobId}`
+    let polls = 0
+    vi.mocked(fetch).mockImplementation(async (url) => {
+      if (url === startPath) return Response.json({ forecast_id: jobId, status: 'pending' }, { status: 202 })
+      if (url === statusPath) {
+        if (++polls === 1) return new Response(null, { status: 503 })
+        return Response.json({ forecast_id: jobId, incident_id: incident.incident_id, status: 'failed',
+          error: { code: 'engine_unavailable', message: 'The mathematical forecast engines are not available yet.' } })
+      }
+      return reply(String(url))
+    })
+    const { wrapper } = await renderAt('/operator')
+    await wrapper.findAll('button').find((button) => button.text() === 'Create incident')!.trigger('click')
+    await flushPromises()
+    await wrapper.get('form').trigger('submit')
+    await flushPromises()
+    expect(wrapper.text()).toContain(jobId)
+    await wrapper.findAll('button').find((button) => button.text() === 'Resume checking')!.trigger('click')
+    await flushPromises()
+    expect(wrapper.get('[role="alert"]').text()).toContain('engines are not available')
+    const calls = vi.mocked(fetch).mock.calls.map(([url]) => url)
+    expect(calls.filter((url) => url === startPath)).toHaveLength(1)
+    expect(calls.filter((url) => url === statusPath)).toHaveLength(2)
   })
 
   it('shows the canonical validation message and retains the selected scenario', async () => {
