@@ -9,6 +9,7 @@ from app import main
 from app.engines.contracts import Engines
 from app.engines.detection import detect
 from app.engines.forecast import forecast
+from app.engines.road_clock import plan
 from app.forecasts import orchestrator
 from app.forecasts.models import StartForecast, make_snapshot
 from app.forecasts.repository import ForecastRepository
@@ -86,31 +87,30 @@ def test_d23_real_detection_publishes_only_the_selected_experiment_ignition(tmp_
     assert observations[0]["geometry"] == {"type": "Point", "coordinates": [24.02, 49.03]}
 
 
-def test_d24_runtime_registers_real_detection_and_requires_other_engines(tmp_path, monkeypatch):
+def test_d24_runtime_registers_real_engines_and_synthetic_demo_completes(tmp_path, monkeypatch):
     finished = Event()
     installed = []
-    original_fail = ForecastRepository.fail
+    original_complete = ForecastRepository.complete
 
-    def fail(self, forecast_id, code, message):
-        original_fail(self, forecast_id, code, message)
+    def complete(self, forecast_id, manifest_url):
+        original_complete(self, forecast_id, manifest_url)
         finished.set()
 
     def capture_composition(repository, publisher, engines):
         installed.append(engines)
         return orchestrator.ForecastOrchestrator(repository, publisher, engines)
 
-    monkeypatch.setattr(ForecastRepository, "fail", fail)
+    monkeypatch.setattr(ForecastRepository, "complete", complete)
     monkeypatch.setattr(main, "ForecastOrchestrator", capture_composition)
     public = tmp_path / "public"
     with TestClient(main.create_app(tmp_path / "private", artifacts=public)) as client:
-        assert installed == [Engines(detection=detect, forecast=forecast)]
+        assert installed == [Engines(detect, forecast, plan)]
         incident_id = incident(client)
         response = client.post(f"/api/incidents/{incident_id}/forecasts", json=synthetic_request())
         assert response.status_code == 202
         assert finished.wait(5)
         forecast_id = response.json()["forecast_id"]
         state = client.get(f"/api/forecasts/{forecast_id}").json()
-        assert state["status"] == "failed"
-        assert state["error"]["code"] == "engine_unavailable"
-        assert client.get(f"/api/incidents/{incident_id}").json()["forecast_id"] is None
-    assert not public.exists()
+        assert state["status"] == "completed"
+        assert client.get(f"/api/incidents/{incident_id}").json()["forecast_id"] == forecast_id
+    assert (public / "forecasts" / forecast_id / "road_clock.geojson").is_file()

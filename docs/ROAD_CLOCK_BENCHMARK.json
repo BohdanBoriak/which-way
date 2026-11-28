@@ -1,0 +1,51 @@
+{
+  "environment": {
+    "system": "Windows",
+    "architecture": "AMD64",
+    "python": "3.12.4",
+    "numpy": "2.5.5",
+    "shapely": "2.1.2",
+    "geos": "3.13.1",
+    "pyproj": "3.7.2",
+    "proj": "9.5.1"
+  },
+  "analytical_cases": {
+    "cases": 108,
+    "seconds": 0.4254873999998381,
+    "unknown_count": 0,
+    "max_absolute_lower_error_s": 0.19417491273834742,
+    "max_absolute_upper_error_s": 0.2836099702560695,
+    "max_late_lower_error_s": 0.0,
+    "mean_interval_width_s": 0.0515542447594374,
+    "max_interval_width_s": 0.359344482421875,
+    "time_tolerance_s": 0.001
+  },
+  "large_graph": {
+    "seed": 3003,
+    "unique_geometries": 5000,
+    "directed_edges": 10000,
+    "model": "homogeneous_m1",
+    "horizon_s": 1800,
+    "model_rates_m_s": {
+      "head_m_s": 0.875,
+      "back_m_s": 0.2857142857142857,
+      "transverse_m_s": 0.5
+    },
+    "radius_m": 30.0,
+    "time_tolerance_s": 0.001,
+    "seconds": 17.88117279999915,
+    "directed_edges_per_second": 559.2474337030329,
+    "status_counts": {
+      "not_affected_within_horizon": 3836,
+      "predicted_affected": 6152,
+      "already_affected": 8,
+      "unknown": 4
+    },
+    "unknown_count": 4,
+    "unknown_reasons": {
+      "subsecond_unrepresentable": 4
+    },
+    "mean_interval_width_s": 0.2982181979803819,
+    "max_interval_width_s": 0.5089759826660156
+  }
+}

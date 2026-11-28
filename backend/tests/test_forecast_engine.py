@@ -316,9 +316,9 @@ def test_f35_safe_typed_forecast_errors_and_manifest_provenance(failure, error_c
     assert not public.exists()
 
 
-def test_f36_default_composition_returns_engine_unavailable_without_artifacts(tmp_path, terminal):
+def test_f36_missing_planner_returns_engine_unavailable_without_artifacts(tmp_path, terminal):
     public = tmp_path / "public"
-    with TestClient(main.create_app(tmp_path / "private", artifacts=public)) as client:
+    with TestClient(main.create_app(tmp_path / "private", artifacts=public, engines=Engines(detect, forecast))) as client:
         response = submit(client, terminal).json()
         assert response["status"] == "failed" and response["error"]["code"] == "engine_unavailable"
     assert not public.exists()

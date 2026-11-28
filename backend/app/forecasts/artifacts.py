@@ -132,7 +132,9 @@ def build_artifacts(
                 "provenance": planner.provenance,
             },
         ) for edge in planner.road_clock],
-        {*forecast_sources, inputs.road_network.source_id}, {planner.provenance}, "hazard_arrival",
+        set(planner.road_clock_metadata.source_ids) if planner.road_clock_metadata is not None
+        else {*forecast_sources, inputs.road_network.source_id},
+        {planner.provenance}, "hazard_arrival",
     )
     if snapshot.destinations:
         add_layer(

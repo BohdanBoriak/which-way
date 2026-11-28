@@ -68,7 +68,7 @@ With V seed vertices and edges and N sample points, elliptical evaluation costs 
 
 ## Verification and benchmark
 
-The F01–F38 groups cover metric controls, point and polygon extremal cases, independent ellipse feasibility, high asymmetry, true versus grid north, time/cutoff/provenance, frame nesting and holes, limits, and end-to-end publication with test-only Planner. The standard application returns `engine_unavailable` before publication while Planner is absent. Errors use stable typed codes and fixed messages.
+The F01–F38 groups cover metric controls, point and polygon extremal cases, independent ellipse feasibility, high asymmetry, true versus grid north, time/cutoff/provenance, frame nesting and holes, limits, and end-to-end publication with a test-only Planner. The standard application runs the real Road Clock Planner. Errors use stable typed codes and fixed messages. [Road Clock verification](ROAD_CLOCK.md#verification-and-measured-performance)
 
 All 49 new verification cases and 142 previous cases passed in Linux. Windows ran 190 cases successfully and skipped the symbolic-link check due to host privilege. The existing engine registration test was updated for the new default composition and still verifies the same public error and absence of published files.
 
@@ -106,7 +106,7 @@ For M0 the geometry minimum is GEOS set distance between the exposure geometry a
 
 All results from the current model are synthetic or experimental. Retain the initialization label and operational eligibility flag when deriving road exposure. Experimental historical initialization supplies no basis for an operationally reliable recommendation.
 
-The worker writes a private, insert-only `forecast_science` record keyed by forecast ID before Planner. It contains model/version, extent, CRS, horizon, model configuration, observed wind context, source IDs, seed timings, cover polygon, grid and limitations. The existing input snapshot pins the seed and source geometries. The point/batch field itself is live within the pipeline in WW-02.2. When Road Clock adds reloadable field use, stage a private versioned representation of the projected seed union and evaluated mask (for example WKB with CRS and typed metadata), and record its checksum beside the immutable scientific metadata before public activation. Rehydrate from those private files, never from frames. Define restart reconciliation for that receipt using the existing publication pattern.
+The worker writes a private, insert-only `forecast_science` record keyed by forecast ID before Planner. It contains model/version, extent, CRS, horizon, model configuration, observed wind context, source IDs, seed timings, cover polygon, grid and limitations. The input snapshot pins the seed and source geometries. The point/batch field is consumed in memory by Road Clock. The completed Road Clock intervals and directed graph can be loaded after restart. Future consumers that require the full continuous field after restart will need a private versioned representation of its projected seed union and evaluated mask, with its own integrity record. [Road Clock persistence](ROAD_CLOCK.md#persistence-and-adaptive-routing-handoff)
 
 ## Verified references
 
