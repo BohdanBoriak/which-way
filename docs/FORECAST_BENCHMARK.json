@@ -1,0 +1,896 @@
+{
+  "environment": {
+    "system": "Windows",
+    "release": "10",
+    "architecture": "AMD64",
+    "logical_cpus": 8,
+    "python": "3.12.4",
+    "numpy": "2.5.5",
+    "shapely": "2.1.2",
+    "geos": "3.13.1",
+    "pyproj": "3.7.2",
+    "proj": "9.5.1"
+  },
+  "configuration": {
+    "random_seed": 2202,
+    "sample_count": 1024,
+    "sample_range_local_m": [
+      -850,
+      850
+    ],
+    "offsets_s": [
+      210,
+      420
+    ],
+    "horizon_s": 3600,
+    "frame_cell_sizes_m": [
+      40.0,
+      80.0,
+      160.0
+    ],
+    "bounds_lon_lat": [
+      26.985,
+      48.987,
+      27.015,
+      49.013
+    ],
+    "metric_crs": "EPSG:32635",
+    "bisection_steps": 64,
+    "buffer_quadrant_segments": 256,
+    "analytic_time_tolerance_s": 1e-06
+  },
+  "projection_checks": {
+    "boundary_samples": 516,
+    "max_roundtrip_deg": 1.4210854715202004e-14,
+    "max_boundary_chord_distance_m": 0.0043357769027352324,
+    "max_sampled_meridional_scale_deviation": 0.00040000000920981105
+  },
+  "results": [
+    {
+      "experiment": "calm_point_m0",
+      "model": "M0",
+      "bearing_grid_deg": 0,
+      "rates_m_s": {
+        "head_m_s": 1,
+        "back_m_s": 1,
+        "transverse_m_s": 1
+      },
+      "seed_wkt_local_m": "POINT (0 0)",
+      "analytic": {
+        "samples": 1024,
+        "mae_s": 1.5463368779888853e-10,
+        "rmse_s": 1.9357597442890983e-10,
+        "max_absolute_s": 4.573053047352005e-10,
+        "max_late_s": 4.5622527977684513e-10,
+        "late_fraction": 0.501953125,
+        "late_fraction_above_numerical_tolerance": 0.0,
+        "seconds": 0.08538969999972323,
+        "python_peak_bytes": 1132590
+      },
+      "resolution": [
+        {
+          "cell_m": 40.0,
+          "grid": {
+            "origin_m": [
+              498880.0,
+              5426000.0
+            ],
+            "cell_size_m": 40.0,
+            "width": 56,
+            "height": 73
+          },
+          "grid_seconds": 0.018114999999852444,
+          "python_peak_bytes": 419102,
+          "center_array_bytes": 32704,
+          "unknown_sample_count": 0,
+          "cell_center_approximation": {
+            "samples": 1024,
+            "mae_s": 9.738695660325632,
+            "rmse_s": 11.586963520597163,
+            "max_absolute_s": 27.306995018294174,
+            "max_late_s": 26.21899186101973,
+            "late_fraction": 0.4814453125,
+            "late_fraction_above_numerical_tolerance": 0.4814453125
+          },
+          "frames": [
+            {
+              "offset_s": 210,
+              "iou": 0.911604755240915,
+              "area_error_m2": -943.3666702007758,
+              "relative_area_error": -0.006809179629988623
+            },
+            {
+              "offset_s": 420,
+              "iou": 0.9536703833350116,
+              "area_error_m2": 2626.5333192819962,
+              "relative_area_error": 0.004739550839584403
+            }
+          ]
+        },
+        {
+          "cell_m": 80.0,
+          "grid": {
+            "origin_m": [
+              498880.0,
+              5426000.0
+            ],
+            "cell_size_m": 80.0,
+            "width": 28,
+            "height": 37
+          },
+          "grid_seconds": 0.006920599999830301,
+          "python_peak_bytes": 109130,
+          "center_array_bytes": 8288,
+          "unknown_sample_count": 0,
+          "cell_center_approximation": {
+            "samples": 1024,
+            "mae_s": 19.187115132694515,
+            "rmse_s": 22.974873821236823,
+            "max_absolute_s": 55.294906823145425,
+            "max_late_s": 53.85442713502118,
+            "late_fraction": 0.4990234375,
+            "late_fraction_above_numerical_tolerance": 0.4990234375
+          },
+          "frames": [
+            {
+              "offset_s": 210,
+              "iou": 0.8045110194012087,
+              "area_error_m2": 2256.633329799224,
+              "relative_area_error": 0.01628828130884885
+            },
+            {
+              "offset_s": 420,
+              "iou": 0.9204558539161495,
+              "area_error_m2": -3773.4666807180038,
+              "relative_area_error": -0.006809179629836107
+            }
+          ]
+        },
+        {
+          "cell_m": 160.0,
+          "grid": {
+            "origin_m": [
+              498880.0,
+              5425920.0
+            ],
+            "cell_size_m": 160.0,
+            "width": 14,
+            "height": 19
+          },
+          "grid_seconds": 0.005255399999441579,
+          "python_peak_bytes": 29440,
+          "center_array_bytes": 2128,
+          "unknown_sample_count": 0,
+          "cell_center_approximation": {
+            "samples": 1024,
+            "mae_s": 38.490004422219116,
+            "rmse_s": 45.98792281496501,
+            "max_absolute_s": 109.1441187918067,
+            "max_late_s": 101.60460928254844,
+            "late_fraction": 0.5283203125,
+            "late_fraction_above_numerical_tolerance": 0.5283203125
+          },
+          "frames": [
+            {
+              "offset_s": 210,
+              "iou": 0.6963777447408462,
+              "area_error_m2": 15056.633329799224,
+              "relative_area_error": 0.10867812506419874
+            },
+            {
+              "offset_s": 420,
+              "iou": 0.8166994774074119,
+              "area_error_m2": 9026.533319281996,
+              "relative_area_error": 0.016288281309004914
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "experiment": "calm_point_m1",
+      "model": "M1",
+      "bearing_grid_deg": 0,
+      "rates_m_s": {
+        "head_m_s": 1,
+        "back_m_s": 1,
+        "transverse_m_s": 1
+      },
+      "seed_wkt_local_m": "POINT (0 0)",
+      "analytic": {
+        "samples": 1024,
+        "mae_s": 1.5463368779888853e-10,
+        "rmse_s": 1.9357597442890983e-10,
+        "max_absolute_s": 4.573053047352005e-10,
+        "max_late_s": 4.5622527977684513e-10,
+        "late_fraction": 0.501953125,
+        "late_fraction_above_numerical_tolerance": 0.0,
+        "seconds": 0.006198500000209606,
+        "python_peak_bytes": 110082
+      },
+      "resolution": [
+        {
+          "cell_m": 40.0,
+          "grid": {
+            "origin_m": [
+              498880.0,
+              5426000.0
+            ],
+            "cell_size_m": 40.0,
+            "width": 56,
+            "height": 73
+          },
+          "grid_seconds": 0.02163109999946755,
+          "python_peak_bytes": 418510,
+          "center_array_bytes": 32704,
+          "unknown_sample_count": 0,
+          "cell_center_approximation": {
+            "samples": 1024,
+            "mae_s": 9.738695660325632,
+            "rmse_s": 11.586963520597163,
+            "max_absolute_s": 27.306995018294174,
+            "max_late_s": 26.21899186101973,
+            "late_fraction": 0.4814453125,
+            "late_fraction_above_numerical_tolerance": 0.4814453125
+          },
+          "frames": [
+            {
+              "offset_s": 210,
+              "iou": 0.911604755240915,
+              "area_error_m2": -943.3666702007758,
+              "relative_area_error": -0.006809179629988623
+            },
+            {
+              "offset_s": 420,
+              "iou": 0.9536703833350116,
+              "area_error_m2": 2626.5333192819962,
+              "relative_area_error": 0.004739550839584403
+            }
+          ]
+        },
+        {
+          "cell_m": 80.0,
+          "grid": {
+            "origin_m": [
+              498880.0,
+              5426000.0
+            ],
+            "cell_size_m": 80.0,
+            "width": 28,
+            "height": 37
+          },
+          "grid_seconds": 0.010077199999614095,
+          "python_peak_bytes": 109234,
+          "center_array_bytes": 8288,
+          "unknown_sample_count": 0,
+          "cell_center_approximation": {
+            "samples": 1024,
+            "mae_s": 19.187115132694515,
+            "rmse_s": 22.974873821236823,
+            "max_absolute_s": 55.294906823145425,
+            "max_late_s": 53.85442713502118,
+            "late_fraction": 0.4990234375,
+            "late_fraction_above_numerical_tolerance": 0.4990234375
+          },
+          "frames": [
+            {
+              "offset_s": 210,
+              "iou": 0.8045110194012087,
+              "area_error_m2": 2256.633329799224,
+              "relative_area_error": 0.01628828130884885
+            },
+            {
+              "offset_s": 420,
+              "iou": 0.9204558539161495,
+              "area_error_m2": -3773.4666807180038,
+              "relative_area_error": -0.006809179629836107
+            }
+          ]
+        },
+        {
+          "cell_m": 160.0,
+          "grid": {
+            "origin_m": [
+              498880.0,
+              5425920.0
+            ],
+            "cell_size_m": 160.0,
+            "width": 14,
+            "height": 19
+          },
+          "grid_seconds": 0.003655600000456616,
+          "python_peak_bytes": 29416,
+          "center_array_bytes": 2128,
+          "unknown_sample_count": 0,
+          "cell_center_approximation": {
+            "samples": 1024,
+            "mae_s": 38.490004422219116,
+            "rmse_s": 45.98792281496501,
+            "max_absolute_s": 109.1441187918067,
+            "max_late_s": 101.60460928254844,
+            "late_fraction": 0.5283203125,
+            "late_fraction_above_numerical_tolerance": 0.5283203125
+          },
+          "frames": [
+            {
+              "offset_s": 210,
+              "iou": 0.6963777447408462,
+              "area_error_m2": 15056.633329799224,
+              "relative_area_error": 0.10867812506419874
+            },
+            {
+              "offset_s": 420,
+              "iou": 0.8166994774074119,
+              "area_error_m2": 9026.533319281996,
+              "relative_area_error": 0.016288281309004914
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "experiment": "east_point_m1",
+      "model": "M1",
+      "bearing_grid_deg": 90,
+      "rates_m_s": {
+        "head_m_s": 2,
+        "back_m_s": 0.5,
+        "transverse_m_s": 1
+      },
+      "seed_wkt_local_m": "POINT (0 0)",
+      "analytic": {
+        "samples": 1024,
+        "mae_s": 1.94146441978571e-10,
+        "rmse_s": 2.428834791505614e-10,
+        "max_absolute_s": 5.865672392246779e-10,
+        "max_late_s": 5.766196409240365e-10,
+        "late_fraction": 0.4931640625,
+        "late_fraction_above_numerical_tolerance": 0.0,
+        "seconds": 0.0064884000003075926,
+        "python_peak_bytes": 148774
+      },
+      "resolution": [
+        {
+          "cell_m": 40.0,
+          "grid": {
+            "origin_m": [
+              498880.0,
+              5426000.0
+            ],
+            "cell_size_m": 40.0,
+            "width": 56,
+            "height": 73
+          },
+          "grid_seconds": 0.012118999999984226,
+          "python_peak_bytes": 554886,
+          "center_array_bytes": 32704,
+          "unknown_sample_count": 0,
+          "cell_center_approximation": {
+            "samples": 1024,
+            "mae_s": 13.359784700933698,
+            "rmse_s": 16.798495869679567,
+            "max_absolute_s": 48.64737714965554,
+            "max_late_s": 46.18540927785648,
+            "late_fraction": 0.48046875,
+            "late_fraction_above_numerical_tolerance": 0.48046875
+          },
+          "frames": [
+            {
+              "offset_s": 210,
+              "iou": 0.9054748234062796,
+              "area_error_m2": -3579.2083377504896,
+              "relative_area_error": -0.020667656193288392
+            },
+            {
+              "offset_s": 420,
+              "iou": 0.9620523659574427,
+              "area_error_m2": 3283.1666491028154,
+              "relative_area_error": 0.004739550839584867
+            }
+          ]
+        },
+        {
+          "cell_m": 80.0,
+          "grid": {
+            "origin_m": [
+              498880.0,
+              5426000.0
+            ],
+            "cell_size_m": 80.0,
+            "width": 28,
+            "height": 37
+          },
+          "grid_seconds": 0.006469199999628472,
+          "python_peak_bytes": 145726,
+          "center_array_bytes": 8288,
+          "unknown_sample_count": 0,
+          "cell_center_approximation": {
+            "samples": 1024,
+            "mae_s": 26.96495746723059,
+            "rmse_s": 33.67303296542083,
+            "max_absolute_s": 98.63226690571969,
+            "max_late_s": 93.59600549180209,
+            "late_fraction": 0.490234375,
+            "late_fraction_above_numerical_tolerance": 0.490234375
+          },
+          "frames": [
+            {
+              "offset_s": 210,
+              "iou": 0.8382686933274361,
+              "area_error_m2": -379.2083377504896,
+              "relative_area_error": -0.0021896874422183614
+            },
+            {
+              "offset_s": 420,
+              "iou": 0.9171032584293586,
+              "area_error_m2": -1516.8333508971846,
+              "relative_area_error": -0.002189687442067442
+            }
+          ]
+        },
+        {
+          "cell_m": 160.0,
+          "grid": {
+            "origin_m": [
+              498880.0,
+              5425920.0
+            ],
+            "cell_size_m": 160.0,
+            "width": 14,
+            "height": 19
+          },
+          "grid_seconds": 0.004997600000024249,
+          "python_peak_bytes": 40204,
+          "center_array_bytes": 2128,
+          "unknown_sample_count": 0,
+          "cell_center_approximation": {
+            "samples": 1024,
+            "mae_s": 51.832975396701,
+            "rmse_s": 66.18137175332217,
+            "max_absolute_s": 182.00933226699385,
+            "max_late_s": 182.00933226699385,
+            "late_fraction": 0.5205078125,
+            "late_fraction_above_numerical_tolerance": 0.5205078125
+          },
+          "frames": [
+            {
+              "offset_s": 210,
+              "iou": 0.7027478559781944,
+              "area_error_m2": 31620.79166224951,
+              "relative_area_error": 0.18259000006848194
+            },
+            {
+              "offset_s": 420,
+              "iou": 0.8863625241142057,
+              "area_error_m2": -27116.833350897185,
+              "relative_area_error": -0.039145624944213094
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "experiment": "northwest_multi_point_m1",
+      "model": "M1",
+      "bearing_grid_deg": 315,
+      "rates_m_s": {
+        "head_m_s": 2.5,
+        "back_m_s": 0.75,
+        "transverse_m_s": 1.3
+      },
+      "seed_wkt_local_m": "MULTIPOINT ((-240 -130), (240 130))",
+      "analytic": {
+        "samples": 1024,
+        "mae_s": 1.5645020348675764e-10,
+        "rmse_s": 2.0522988536792056e-10,
+        "max_absolute_s": 5.472884367918596e-10,
+        "max_late_s": 5.426272764452733e-10,
+        "late_fraction": 0.5009765625,
+        "late_fraction_above_numerical_tolerance": 0.0,
+        "seconds": 0.003301400000054855,
+        "python_peak_bytes": 147382
+      },
+      "resolution": [
+        {
+          "cell_m": 40.0,
+          "grid": {
+            "origin_m": [
+              498880.0,
+              5426000.0
+            ],
+            "cell_size_m": 40.0,
+            "width": 56,
+            "height": 73
+          },
+          "grid_seconds": 0.017729299999700743,
+          "python_peak_bytes": 554798,
+          "center_array_bytes": 32704,
+          "unknown_sample_count": 0,
+          "cell_center_approximation": {
+            "samples": 1024,
+            "mae_s": 8.9773168551568,
+            "rmse_s": 11.430029423427804,
+            "max_absolute_s": 34.897838844638784,
+            "max_late_s": 34.29002513319938,
+            "late_fraction": 0.482421875,
+            "late_fraction_above_numerical_tolerance": 0.482421875
+          },
+          "frames": [
+            {
+              "offset_s": 210,
+              "iou": 0.9423213095621279,
+              "area_error_m2": -707.2320801133756,
+              "relative_area_error": -0.0012095490551696725
+            },
+            {
+              "offset_s": 420,
+              "iou": 0.9724529269988085,
+              "area_error_m2": -5672.304760891013,
+              "relative_area_error": -0.003033849699996724
+            }
+          ]
+        },
+        {
+          "cell_m": 80.0,
+          "grid": {
+            "origin_m": [
+              498880.0,
+              5426000.0
+            ],
+            "cell_size_m": 80.0,
+            "width": 28,
+            "height": 37
+          },
+          "grid_seconds": 0.008186600000044564,
+          "python_peak_bytes": 145702,
+          "center_array_bytes": 8288,
+          "unknown_sample_count": 0,
+          "cell_center_approximation": {
+            "samples": 1024,
+            "mae_s": 18.113822023675088,
+            "rmse_s": 23.30137807579757,
+            "max_absolute_s": 69.33365230223166,
+            "max_late_s": 65.38349847791176,
+            "late_fraction": 0.5126953125,
+            "late_fraction_above_numerical_tolerance": 0.5126953125
+          },
+          "frames": [
+            {
+              "offset_s": 210,
+              "iou": 0.887165686193052,
+              "area_error_m2": -21507.232080113376,
+              "relative_area_error": -0.03678290758197185
+            },
+            {
+              "offset_s": 420,
+              "iou": 0.9485245192592965,
+              "area_error_m2": 2761.968229647726,
+              "relative_area_error": 0.0014772472280916355
+            }
+          ]
+        },
+        {
+          "cell_m": 160.0,
+          "grid": {
+            "origin_m": [
+              498880.0,
+              5425920.0
+            ],
+            "cell_size_m": 160.0,
+            "width": 14,
+            "height": 19
+          },
+          "grid_seconds": 0.004630699999324861,
+          "python_peak_bytes": 40180,
+          "center_array_bytes": 2128,
+          "unknown_sample_count": 0,
+          "cell_center_approximation": {
+            "samples": 1024,
+            "mae_s": 36.29889561771928,
+            "rmse_s": 46.52117388366156,
+            "max_absolute_s": 136.98394950353747,
+            "max_late_s": 134.15991916815983,
+            "late_fraction": 0.5244140625,
+            "late_fraction_above_numerical_tolerance": 0.5244140625
+          },
+          "frames": [
+            {
+              "offset_s": 210,
+              "iou": 0.7824506284708216,
+              "area_error_m2": 4092.7679198866244,
+              "relative_area_error": 0.006999687527938522
+            },
+            {
+              "offset_s": 420,
+              "iou": 0.9087647549770022,
+              "area_error_m2": 35667.590217495104,
+              "relative_area_error": 0.019076920659664244
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "experiment": "polygon_with_hole_m0",
+      "model": "M0",
+      "bearing_grid_deg": 0,
+      "rates_m_s": {
+        "head_m_s": 1,
+        "back_m_s": 1,
+        "transverse_m_s": 1
+      },
+      "seed_wkt_local_m": "POLYGON ((-230 -160, 140 -180, 220 10, 80 210, -180 120, -230 -160), (-60 -40, 60 -40, 30 65, -50 65, -60 -40))",
+      "analytic": {
+        "samples": 1024,
+        "mae_s": 1.4943603543178877e-10,
+        "rmse_s": 1.9167428535866444e-10,
+        "max_absolute_s": 4.6264858610811643e-10,
+        "max_late_s": 4.573621481540613e-10,
+        "late_fraction": 0.47265625,
+        "late_fraction_above_numerical_tolerance": 0.0,
+        "seconds": 0.010375099999691884,
+        "python_peak_bytes": 111306
+      },
+      "resolution": [
+        {
+          "cell_m": 40.0,
+          "grid": {
+            "origin_m": [
+              498880.0,
+              5426000.0
+            ],
+            "cell_size_m": 40.0,
+            "width": 56,
+            "height": 73
+          },
+          "grid_seconds": 0.03589430000010907,
+          "python_peak_bytes": 418486,
+          "center_array_bytes": 32704,
+          "unknown_sample_count": 0,
+          "cell_center_approximation": {
+            "samples": 1024,
+            "mae_s": 9.303810022862972,
+            "rmse_s": 11.30096506941462,
+            "max_absolute_s": 27.377788423535208,
+            "max_late_s": 26.234404527855872,
+            "late_fraction": 0.4501953125,
+            "late_fraction_above_numerical_tolerance": 0.4501953125
+          },
+          "frames": [
+            {
+              "offset_s": 210,
+              "iou": 0.9557631295653677,
+              "area_error_m2": 2974.2875505596166,
+              "relative_area_error": 0.005354969141494978
+            },
+            {
+              "offset_s": 420,
+              "iou": 0.9701574317519027,
+              "area_error_m2": 4661.841770788422,
+              "relative_area_error": 0.003697121655304049
+            }
+          ]
+        },
+        {
+          "cell_m": 80.0,
+          "grid": {
+            "origin_m": [
+              498880.0,
+              5426000.0
+            ],
+            "cell_size_m": 80.0,
+            "width": 28,
+            "height": 37
+          },
+          "grid_seconds": 0.016865300000063144,
+          "python_peak_bytes": 109154,
+          "center_array_bytes": 8288,
+          "unknown_sample_count": 0,
+          "cell_center_approximation": {
+            "samples": 1024,
+            "mae_s": 18.30471097022686,
+            "rmse_s": 22.33842648539277,
+            "max_absolute_s": 55.433267365416214,
+            "max_late_s": 53.68078167124895,
+            "late_fraction": 0.4853515625,
+            "late_fraction_above_numerical_tolerance": 0.4853515625
+          },
+          "frames": [
+            {
+              "offset_s": 210,
+              "iou": 0.8983545250413157,
+              "area_error_m2": -11425.712449440383,
+              "relative_area_error": -0.020571090234646726
+            },
+            {
+              "offset_s": 420,
+              "iou": 0.9464690365415873,
+              "area_error_m2": 6261.841770788422,
+              "relative_area_error": 0.004966018142858163
+            }
+          ]
+        },
+        {
+          "cell_m": 160.0,
+          "grid": {
+            "origin_m": [
+              498880.0,
+              5425920.0
+            ],
+            "cell_size_m": 160.0,
+            "width": 14,
+            "height": 19
+          },
+          "grid_seconds": 0.01065889999972569,
+          "python_peak_bytes": 29336,
+          "center_array_bytes": 2128,
+          "unknown_sample_count": 0,
+          "cell_center_approximation": {
+            "samples": 1024,
+            "mae_s": 36.68594323840398,
+            "rmse_s": 44.53187730554891,
+            "max_absolute_s": 107.4077316060243,
+            "max_late_s": 101.39563450739922,
+            "late_fraction": 0.5009765625,
+            "late_fraction_above_numerical_tolerance": 0.5009765625
+          },
+          "frames": [
+            {
+              "offset_s": 210,
+              "iou": 0.8159524099102796,
+              "area_error_m2": 33374.28755055962,
+              "relative_area_error": 0.060087761157794135
+            },
+            {
+              "offset_s": 420,
+              "iou": 0.8984176062998536,
+              "area_error_m2": 19061.841770788422,
+              "relative_area_error": 0.015117190043291073
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "experiment": "polygon_with_hole_m1",
+      "model": "M1",
+      "bearing_grid_deg": 215,
+      "rates_m_s": {
+        "head_m_s": 1.8,
+        "back_m_s": 0.6,
+        "transverse_m_s": 0.9
+      },
+      "seed_wkt_local_m": "POLYGON ((-230 -160, 140 -180, 220 10, 80 210, -180 120, -230 -160), (-60 -40, 60 -40, 30 65, -50 65, -60 -40))",
+      "analytic": {
+        "samples": 1024,
+        "mae_s": 1.7305858444416691e-10,
+        "rmse_s": 2.38497493863018e-10,
+        "max_absolute_s": 7.332801033044234e-10,
+        "max_late_s": 7.154312697821297e-10,
+        "late_fraction": 0.4873046875,
+        "late_fraction_above_numerical_tolerance": 0.0,
+        "seconds": 0.025053399999706016,
+        "python_peak_bytes": 152846
+      },
+      "resolution": [
+        {
+          "cell_m": 40.0,
+          "grid": {
+            "origin_m": [
+              498880.0,
+              5426000.0
+            ],
+            "cell_size_m": 40.0,
+            "width": 56,
+            "height": 73
+          },
+          "grid_seconds": 0.027803400000266265,
+          "python_peak_bytes": 554758,
+          "center_array_bytes": 32704,
+          "unknown_sample_count": 0,
+          "cell_center_approximation": {
+            "samples": 1024,
+            "mae_s": 11.410027754310722,
+            "rmse_s": 14.677504394264833,
+            "max_absolute_s": 44.13062999102158,
+            "max_late_s": 42.69265677223211,
+            "late_fraction": 0.4677734375,
+            "late_fraction_above_numerical_tolerance": 0.4677734375
+          },
+          "frames": [
+            {
+              "offset_s": 210,
+              "iou": 0.9536092220958582,
+              "area_error_m2": -3548.187763618538,
+              "relative_area_error": -0.0061223343261764184
+            },
+            {
+              "offset_s": 420,
+              "iou": 0.9703886592839689,
+              "area_error_m2": -4950.043855872937,
+              "relative_area_error": -0.0037180633889015067
+            }
+          ]
+        },
+        {
+          "cell_m": 80.0,
+          "grid": {
+            "origin_m": [
+              498880.0,
+              5426000.0
+            ],
+            "cell_size_m": 80.0,
+            "width": 28,
+            "height": 37
+          },
+          "grid_seconds": 0.01855529999920691,
+          "python_peak_bytes": 145662,
+          "center_array_bytes": 8288,
+          "unknown_sample_count": 0,
+          "cell_center_approximation": {
+            "samples": 1024,
+            "mae_s": 21.871867843245603,
+            "rmse_s": 28.25289634039159,
+            "max_absolute_s": 88.90325563494696,
+            "max_late_s": 88.90325563494696,
+            "late_fraction": 0.482421875,
+            "late_fraction_above_numerical_tolerance": 0.482421875
+          },
+          "frames": [
+            {
+              "offset_s": 210,
+              "iou": 0.9139574397394042,
+              "area_error_m2": -29148.187763618538,
+              "relative_area_error": -0.0502946750227908
+            },
+            {
+              "offset_s": 420,
+              "iou": 0.943019556829901,
+              "area_error_m2": -12950.043855872937,
+              "relative_area_error": -0.009727001486676528
+            }
+          ]
+        },
+        {
+          "cell_m": 160.0,
+          "grid": {
+            "origin_m": [
+              498880.0,
+              5425920.0
+            ],
+            "cell_size_m": 160.0,
+            "width": 14,
+            "height": 19
+          },
+          "grid_seconds": 0.015282200000001467,
+          "python_peak_bytes": 40140,
+          "center_array_bytes": 2128,
+          "unknown_sample_count": 0,
+          "cell_center_approximation": {
+            "samples": 1024,
+            "mae_s": 44.68070255895476,
+            "rmse_s": 56.5405456719806,
+            "max_absolute_s": 178.6482171230041,
+            "max_late_s": 164.35002252443405,
+            "late_fraction": 0.490234375,
+            "late_fraction_above_numerical_tolerance": 0.490234375
+          },
+          "frames": [
+            {
+              "offset_s": 210,
+              "iou": 0.8148307679774631,
+              "area_error_m2": 9251.812236381462,
+              "relative_area_error": 0.01596383602213077
+            },
+            {
+              "offset_s": 420,
+              "iou": 0.8861093658068909,
+              "area_error_m2": 51049.95614412706,
+              "relative_area_error": 0.03834450329552364
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

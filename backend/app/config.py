@@ -13,3 +13,15 @@ def private_storage() -> Path:
 
     state_home = os.environ.get("LOCALAPPDATA" if os.name == "nt" else "XDG_STATE_HOME")
     return (Path(state_home) if state_home else Path.home() / ".local" / "state") / "which-way"
+
+
+def public_artifacts_storage() -> Path:
+    configured_path = os.environ.get("WHICH_WAY_PUBLIC_ARTIFACTS_DIR")
+    if configured_path:
+        return Path(configured_path).expanduser().absolute()
+
+    container_path = Path("/var/lib/which-way/artifacts")
+    if os.name != "nt" and container_path.is_dir():
+        return container_path
+    storage = private_storage()
+    return storage.with_name(storage.name + "-artifacts")
