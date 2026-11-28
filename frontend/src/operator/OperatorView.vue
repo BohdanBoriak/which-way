@@ -223,7 +223,7 @@ function openComparedRoute() {
           :forecast="forecast" :scenario="scenario" @route="setComparedRoute" @show-map="openComparedRoute" />
         <AlertForm v-if="scenario" v-show="workspace === 'alerts'"
           :key="forecast?.manifest.forecast_id ?? (incident?.incident_id || scenario.scenario_id)"
-          :scenario-id="scenario.scenario_id" :incident-id="incident?.incident_id"
+          :scenario-id="scenario.scenario_id" :incident-id="incident?.incident_id" :forecast="forecast" :offset="offset"
           :bounds="forecast?.manifest.bounds ?? scenario.bounds"
           :reference-time="forecast?.manifest.forecast_reference_time ?? scenario.reference_time" />
       </div>
