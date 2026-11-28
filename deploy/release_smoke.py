@@ -185,7 +185,10 @@ def run(port: int, restored_port: int) -> dict:
             for query in ("?include_explanation=true", "?%69nclude_explanation=true"):
                 expect("/api/routes" + query, 401, route_command)
             marker = {"type": "Point", "coordinates": [24.0061234567, 49.01]}
-            assert expect("/api/routes", body={**route_command, "origin": marker})[1]["status"] == "insufficient_data"
+            # An off-node origin near a road is attached to the nearest node (WHICH_WAY_ROUTE_ATTACH_M); the marker
+            # coordinates must still never be persisted (checked below).
+            attached = expect("/api/routes", body={**route_command, "origin": marker})[1]
+            assert attached["status"] == "route_found" and attached.get("origin_attachment_m") is not None, attached
             for departure, outcome in [("2026-11-27T12:35:11Z", "no_route"), ("2026-11-27T13:00:01Z", "insufficient_data")]:
                 _, rejected = expect("/api/routes", body={**route_command, "departure_time": departure})
                 assert rejected["status"] == outcome and "geometry" not in rejected
