@@ -101,11 +101,12 @@ def run(port: int, restored_port: int) -> dict:
             assert job["status"] in ("pending", "running") and monotonic() < limit, job
             sleep(.15)
 
-    def bundle(job, *, on=port):
+    def bundle(job, *, on=port, version="1.0"):
         _, manifest = expect(job["manifest_url"], on=on)
-        assert manifest["schema_version"] == "1.0" and manifest["forecast_id"] == job["forecast_id"]
+        assert manifest["schema_version"] == version and manifest["forecast_id"] == job["forecast_id"]
         assert manifest["scenario_type"] == "synthetic"
-        assert {layer["role"] for layer in manifest["layers"]} == ROLES_1_0
+        roles = ROLES_1_0 | ({"evacuation_deadlines"} if version == "1.1" else set())
+        assert {layer["role"] for layer in manifest["layers"]} == roles
         artifacts = {layer["role"]: expect(layer["url"], on=on)[1] for layer in manifest["layers"]}
         assert all(layer["forecast_id"] == job["forecast_id"] for layer in artifacts.values())
         return manifest, artifacts
@@ -128,6 +129,7 @@ def run(port: int, restored_port: int) -> dict:
             variables = {
                 **env, "WHICH_WAY_BACKEND_IMAGE": images["backend"], "WHICH_WAY_FRONTEND_IMAGE": images["frontend"],
                 "WHICH_WAY_RELEASE_VERSION": "v0.1.0-local-update" if update else "v0.1.0",
+                "WHICH_WAY_EVACUATION_PREVIEW": "1" if update and not restored else "0",
                 "WHICH_WAY_FRONTEND_PORT": str(restored_port if restored else port),
             }
             command = ["docker", "compose", "-f", "compose.release.yaml", "-p", project + ("-restore" if restored else "")]
@@ -226,10 +228,19 @@ def run(port: int, restored_port: int) -> dict:
             assert all(prior_ids[role] != updated_ids[role] for role in prior_ids)
             assert bundle(job) == original
             later = incident()
-            forecast(later)
+            preview = forecast(later)
+            _, preview_layers = bundle(preview, version="1.1")
+            deadlines = {item["properties"]["node_id"]: item["properties"]["latest_departure_time"]
+                         for item in preview_layers["evacuation_deadlines"]["features"]}
+            assert deadlines["demo_node_1"] == "2026-11-27T12:35:10Z"
+            preview_route = {**route_command, "incident_id": later, "forecast_id": preview["forecast_id"]}
+            _, comparison = expect("/api/routes?include_explanation=true", body=preview_route, operator=True)
+            assert comparison["status"] == "route_found" and len(comparison["explanation"]["comparisons"]) == 3
+            assert "explanation" not in expect("/api/routes", body=preview_route)[1]
             compose("restart", "backend", update=True)
             compose("up", "--no-build", "--detach", "--wait", "--wait-timeout", "90", update=True)
             assert expect(f"/api/incidents/{later}")[1]["forecast_id"] is not None and bundle(job) == original
+            assert bundle(preview, version="1.1")[1] == preview_layers
 
             pinned_ids = json.loads((checkpoint / "image-ids.json").read_bytes())
             subprocess.run(["docker", "image", "rm", *prior_images.values()], check=True)
@@ -260,9 +271,9 @@ def run(port: int, restored_port: int) -> dict:
             assert bundle(job, on=restored_port) == original
             assert expect("/api/routes", body=route_command, on=restored_port)[1] == route
             return {
-                "release_checkout": revision, "mode": "infrastructure validation on the base checkout",
-                "manifest_1_0": "pass", "release_preview": "blocked by frontend compatibility",
-                "bootstrap_bundle_files_checked": checked_assets, "backend_has_no_published_port": True,
+                "release_checkout": revision, "mode": "isolated release validation",
+                "manifest_1_0": "pass", "manifest_1_1": "pass",
+                "frontend_bundle_files_checked": checked_assets, "backend_has_no_published_port": True,
                 "operator_auth_and_citizen_api": "pass", "private_staging_and_unlisted_paths": "pass",
                 "request_size_413": True, "request_rate_429": True, "synthetic_marker_not_persisted": True,
                 "restart_and_update": "pass", "sqlite_artifacts_and_image_rollback": "pass",

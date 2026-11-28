@@ -1,8 +1,14 @@
 # Demonstration deployment
 
-The candidate is `v0.1.0`. Deploy an independently reviewed joint commit that includes the approved frontend integration. [Frontend PR #8](https://github.com/BohdanBoriak/which-way/pull/8) is a release dependency. Check [release acceptance](RELEASE_CHECKLIST.md) before opening external access.
+The target is `v0.1.0`. The established production configuration uses Ubuntu 24.04, `/opt/which-way`, project `which-way-release`, loopback port `12781`, and the existing Cloudflare Tunnel for `https://whichway.worldarchive.uk`. Manifest 1.1 preview is enabled with a 60 s modeled routing margin.
 
-## Server and configuration
+## Production updates
+
+Use [WW-11 CI/CD](CI_CD.md) for the one-time host setup and migration from local images. After registration, routine production releases use the GitHub **Release** workflow and the exact image digests that passed the release gates. Keep automatic deployment disabled through the first approved manual release. Follow the [rollback runbook](ROLLBACK.md) to operate or recover the registered release. Track verified and pending checks in [release acceptance](RELEASE_CHECKLIST.md).
+
+The existing tunnel, Operator credentials, resource override and named volumes are host configuration. The installed deployer captures release snapshots and does not require a working-tree update, a Docker build on the VPS or changes to the UGV application.
+
+## Manual local or new demonstration host
 
 Provide a Linux host with Docker Engine 28 or newer, Docker Compose with `up --wait`, Git, administrator access for the proxy and firewall, persistent disk for application and backup data, and a domain with a valid TLS certificate/key or approved HTTPS endpoint. The sample assumes the reverse proxy runs on the same host as Docker. Allow public HTTPS on 443, optionally 80 for redirects, and choose a free loopback port (8080 by default). See [Docker port publishing](https://docs.docker.com/engine/network/port-publishing/) for loopback behavior.
 
