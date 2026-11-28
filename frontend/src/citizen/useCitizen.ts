@@ -1,7 +1,7 @@
 import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch, type Ref } from 'vue'
 import { ApiError, describeError, isConnectionError } from '../api/client'
 import { api } from '../api/operations'
-import { eligibleDestination, validPosition } from '../api/routeResult'
+import { eligibleDestination, validPosition, verifyRouteDestination } from '../api/routeResult'
 import type { Incident, Point, ScenarioDetail } from '../api/types'
 import { confirmPublishedForecast, forecastDestinations, loadForecastData, type ForecastData } from '../map/artifacts'
 import { mockMode } from '../shared/mode'
@@ -157,9 +157,7 @@ export function useCitizen(incidentId: Ref<string>, demoAlert = ref(false)) {
       if (controller.signal.aborted) return
       if (result.forecast_id !== current.forecast_id) throw new ApiError('Route response belongs to a different forecast.')
       if (result.status === 'route_found') {
-        if (!eligibleDestination(result.destination, current.scenario_type)) {
-          throw new ApiError('The route destination could not be verified for this scenario.')
-        }
+        verifyRouteDestination(result, current.scenario_type, forecastDestinations(forecast.value))
         const frame = frameForDeparture(current, departureTime)
         if (frame === undefined || frameForDeparture(current, result.estimated_arrival_time) === undefined) {
           throw new ApiError('The route falls outside the published forecast window.')

@@ -4,19 +4,20 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { ApiError } from '../api/client'
 import apiFixtures from '../../../contracts/examples/api.json?raw'
 import manifestFixture from '../../../contracts/examples/forecasts/forecast_demo_01/manifest.json?raw'
-import type { Incident, RouteResult, ScenarioDetail } from '../api/types'
+import type { Destination, Incident, RouteResult, ScenarioDetail } from '../api/types'
 import type { ForecastData } from '../map/artifacts'
 import { useCitizen } from './useCitizen'
 
 const { cases } = JSON.parse(apiFixtures)
 const manifest = JSON.parse(manifestFixture) as ForecastData['manifest']
 const found = cases.route_found.response as RouteResult
+const destination = cases.route_found.response.destination as Destination
 const citizenApi = vi.hoisted(() => ({
   incident: vi.fn(), scenario: vi.fn(), route: vi.fn(), artifacts: vi.fn(), confirmForecast: vi.fn(),
 }))
 vi.mock('../api/operations', () => ({ api: citizenApi }))
 vi.mock('../map/artifacts', () => ({
-  forecastDestinations: () => [], loadForecastData: citizenApi.artifacts, confirmPublishedForecast: citizenApi.confirmForecast,
+  forecastDestinations: () => [destination], loadForecastData: citizenApi.artifacts, confirmPublishedForecast: citizenApi.confirmForecast,
 }))
 
 function deferred<T>() {
@@ -120,6 +121,14 @@ describe('citizen routing', () => {
     await state.calculate()
     expect(state.route.value).toBeUndefined()
     expect(state.routeError.value).toContain('different forecast')
+  })
+
+  it('withholds a structurally valid route whose destination coordinates differ from the published layer', async () => {
+    const state = await activeCitizen()
+    citizenApi.route.mockResolvedValue({ ...found, destination: { ...destination, position: { type: 'Point', coordinates: [24, 49] } } })
+    await state.calculate()
+    expect(state.route.value).toBeUndefined()
+    expect(state.routeError.value).toContain('destination could not be verified')
   })
 
   it('withdraws live guidance on loss of connection and rejects the late route request', async () => {

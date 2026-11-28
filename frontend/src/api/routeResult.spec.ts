@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import fixtures from '../../../contracts/examples/api.json?raw'
-import { parseComparedRoutes, parseRouteResult } from './routeResult'
-import type { RouteRequest } from './types'
+import { parseComparedRoutes, parseRouteResult, verifyRouteDestination } from './routeResult'
+import type { Destination, RouteRequest } from './types'
 
 const { cases } = JSON.parse(fixtures)
 const request = cases.route_found.request as RouteRequest
@@ -23,6 +23,23 @@ describe('route response validation', () => {
   it('rejects mismatched forecast and explicitly requested destination IDs', () => {
     expect(() => parseRouteResult({ ...accepted, forecast_id: 'old' }, request)).toThrow('different forecast')
     expect(() => parseRouteResult(accepted, { ...request, destination_id: 'another' })).toThrow('could not be verified')
+  })
+
+  it('rejects geometry on an unavailable result', () => {
+    expect(() => parseRouteResult({ ...cases.no_route.response, geometry: accepted.geometry }, request)).toThrow('could not be verified')
+  })
+
+  it('requires one matching eligible destination backed by the publication', () => {
+    const route = parseRouteResult(accepted, request)
+    const destination = accepted.destination as Destination
+    expect(() => verifyRouteDestination(route, 'synthetic', [destination])).not.toThrow()
+    for (const points of [[], [destination, destination], [{ ...destination, source: 'unrelated' }]]) {
+      expect(() => verifyRouteDestination(route, 'synthetic', points)).toThrow('destination could not be verified')
+    }
+    expect(() => verifyRouteDestination(route, 'current', [destination])).toThrow('destination could not be verified')
+    const unverified = { ...destination, provenance: 'observed', verification_status: 'unverified' } as const
+    const ineligible = parseRouteResult({ ...accepted, destination: unverified }, request)
+    expect(() => verifyRouteDestination(ineligible, 'current', [unverified])).toThrow('destination could not be verified')
   })
 })
 
@@ -55,6 +72,8 @@ describe('operator route comparisons', () => {
     const [first, ...rest] = explanation.comparisons
     const invalid = { ...first, first_blocking_constraint: { ...first?.first_blocking_constraint, exit_time: '2026-11-31T12:00:00Z' } }
     expect(() => parseComparedRoutes({ ...accepted, explanation: { ...explanation, comparisons: [invalid, ...rest] } }, request))
+      .toThrow('comparison could not be verified')
+    expect(() => parseComparedRoutes({ ...accepted, explanation: { ...explanation, comparisons: [{ ...first, geometry: accepted.geometry }, ...rest] } }, request))
       .toThrow('comparison could not be verified')
   })
 })

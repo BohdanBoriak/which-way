@@ -14,7 +14,7 @@ async function request<T>(path: string, signal?: AbortSignal, body?: object): Pr
       method: body ? 'POST' : 'GET',
       headers: { Accept: 'application/json', ...(body && { 'Content-Type': 'application/json' }) },
       body: body && JSON.stringify(body),
-      cache: path.startsWith('/api/') ? 'no-store' : 'default',
+      cache: 'no-store',
       signal,
     })
   } catch (error) {

@@ -2,9 +2,10 @@
 import { computed, onBeforeUnmount, ref, shallowRef, watch } from 'vue'
 import { ApiError, describeError } from '../api/client'
 import { api } from '../api/operations'
-import { eligibleDestination, validPosition } from '../api/routeResult'
+import { eligibleDestination, validPosition, verifyRouteDestination } from '../api/routeResult'
 import type { ComparedRoutes, LineString, RouteRequest, ScenarioDetail } from '../api/types'
 import { forecastDestinations, type ForecastData } from '../map/artifacts'
+import { frameForDeparture } from '../map/forecastFrame'
 import StatusMessage from '../shared/StatusMessage.vue'
 import { mockMode } from '../shared/mode'
 import { atOffset, fromUtcInput, utcInput } from '../shared/time'
@@ -13,8 +14,8 @@ const props = defineProps<{ forecast: ForecastData; scenario: ScenarioDetail }>(
 const emit = defineEmits<{ route: [geometry: LineString | undefined, departure?: string]; showMap: [] }>()
 const manifest = props.forecast.manifest
 const preview = manifest.schema_version === '1.1'
-const destinations = forecastDestinations(props.forecast)
-  .filter((item) => eligibleDestination(item, manifest.scenario_type))
+const publishedDestinations = forecastDestinations(props.forecast)
+const destinations = publishedDestinations.filter((item) => eligibleDestination(item, manifest.scenario_type))
 const start = props.scenario.demonstration_start_positions[0]?.position.coordinates
 const longitude = ref<number | string>(start?.[0] ?? '')
 const latitude = ref<number | string>(start?.[1] ?? '')
@@ -53,6 +54,11 @@ async function submit() {
     const answer = preview ? await api.compareRoutes(request, controller.signal)
       : { route: await api.route(request, controller.signal) }
     if (!controller.signal.aborted) {
+      verifyRouteDestination(answer.route, manifest.scenario_type, publishedDestinations)
+      if (answer.route.status === 'route_found' && (frameForDeparture(manifest, request.departure_time) === undefined
+        || frameForDeparture(manifest, answer.route.estimated_arrival_time) === undefined)) {
+        throw new ApiError('The route falls outside the published forecast window.')
+      }
       result.value = answer
       emit('route', geometry.value, request.departure_time)
     }

@@ -113,7 +113,7 @@ function openComparedRoute() {
 <template>
   <div class="operator-console">
     <header class="operator-header">
-      <h1>WHICH WAY <span>/ ДСНС</span><span class="operator-sr"> · Operator Dashboard</span></h1>
+      <h1>WHICH WAY <span>/ Operator</span></h1>
       <label v-if="scenarios.length" class="operator-scenario">
         <span class="operator-sr">Сценарій</span>
         <select v-model="scenarioId" :disabled="busy">

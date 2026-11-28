@@ -88,20 +88,44 @@ export function useOperator() {
   }
 
   async function refreshPublished(id: string, signal: AbortSignal) {
-    const current = await api.incident(id, signal)
-    if (signal.aborted) return
-    if (current.incident_id !== id || current.scenario_id !== scenarioId.value) {
-      throw new ApiError('Could not verify the incident for this scenario.')
+    function checkIncident(current: Incident) {
+      if (current?.incident_id !== id || current.scenario_id !== scenarioId.value
+        || (current.status === 'created' ? current.forecast_id !== null
+          : current.status !== 'active' || typeof current.forecast_id !== 'string' || !/^[A-Za-z0-9_-]+$/.test(current.forecast_id))) {
+        throw new ApiError('Could not verify the incident for this scenario.')
+      }
     }
-    incident.value = current
-    if (current.forecast_id === forecast.value?.manifest.forecast_id) return
-    forecast.value = undefined
-    if (current.forecast_id === null) return
-    const data = await loadForecastData({ ...current, forecast_id: current.forecast_id }, signal)
-    if (!signal.aborted) {
+    const previousId = forecast.value?.manifest.forecast_id
+    try {
+      const current = await api.incident(id, signal)
+      if (signal.aborted) return
+      checkIncident(current)
+      incident.value = current
+      if (current.forecast_id !== previousId) forecast.value = undefined
+      if (current.forecast_id === null) {
+        if (previousId) throw new ApiError('This incident no longer has a published forecast. Refresh the incident to check again.')
+        return
+      }
+      const data = await loadForecastData({ ...current, forecast_id: current.forecast_id }, signal)
+      if (signal.aborted) return
       if (data.manifest.scenario_type !== scenario.value?.scenario_type) throw new ApiError('Could not verify the forecast scenario type.')
-      forecast.value = data
-      offset.value = 0
+      const confirmed = await api.incident(id, signal)
+      if (signal.aborted) return
+      checkIncident(confirmed)
+      if (confirmed.forecast_id !== current.forecast_id) {
+        throw new ApiError('The active forecast changed during verification. Refresh the incident to check again.')
+      }
+      incident.value = confirmed
+      if (!forecast.value) {
+        forecast.value = data
+        offset.value = 0
+      }
+    } catch (error) {
+      if (!signal.aborted) {
+        forecast.value = undefined
+        offset.value = 0
+      }
+      throw error
     }
   }
 

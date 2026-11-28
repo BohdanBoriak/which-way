@@ -1,8 +1,9 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, ref, shallowRef, useTemplateRef } from 'vue'
+import { computed, onBeforeUnmount, ref, shallowRef, useTemplateRef, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { ApiError, describeError } from '../api/client'
 import { api } from '../api/operations'
+import { validPosition } from '../api/routeResult'
 import type { Bounds, DecodeAlertResult, EncodeAlertResult } from '../api/types'
 import { mockMode } from '../shared/mode'
 import { atOffset, formatUtc, fromUtcInput, utcInput } from '../shared/time'
@@ -21,9 +22,9 @@ const duration = ref(1800)
 const payload = ref('')
 const busy = ref(false)
 const error = ref('')
-const encoded = shallowRef<{ response: EncodeAlertResult; reference: string }>()
-const decoded = shallowRef<{ response: DecodeAlertResult; reference: string }>()
-const controller = new AbortController()
+const encoded = shallowRef<{ response: EncodeAlertResult; reference: string; onset: string; duration: number }>()
+const decoded = shallowRef<{ response: DecodeAlertResult; reference: string; matchesEncoded: boolean }>()
+let pending: { controller: AbortController; mode: 'encode' | 'decode' } | undefined
 const demonstration = { specification_version: '1.2', demonstration_only: true } as const
 const router = useRouter()
 const decodePanel = useTemplateRef('decode-panel')
@@ -42,20 +43,66 @@ function validateDemonstration(response: EncodeAlertResult | DecodeAlertResult) 
   }
 }
 
+function validatePayload(value: string) {
+  try {
+    const bytes = atob(value)
+    if (bytes.length === 16 && btoa(bytes) === value && (bytes.charCodeAt(15) & 63) === 0) return
+  } catch { /* Invalid Base64. */ }
+  throw new ApiError('Invalid CAMF payload.')
+}
+
+function validateDecoded(response: DecodeAlertResult) {
+  validateDemonstration(response)
+  const alert = response.alert
+  const area = alert?.area
+  if (alert?.hazard_type !== 'wildfire' || alert.recommended_action !== 'evacuate'
+    || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:00(?:\.0+)?Z$/.test(alert.onset_time) || !Number.isFinite(Date.parse(alert.onset_time))
+    || utcInput(new Date(alert.onset_time).toISOString()) !== utcInput(alert.onset_time)
+    || !['unknown', 'under_6_hours', 'between_6_and_12_hours', 'between_12_and_24_hours'].includes(alert.duration_band)
+    || area?.center?.type !== 'Point' || !validPosition(area.center.coordinates)
+    || !Number.isFinite(area.semi_major_axis_m) || !Number.isFinite(area.semi_minor_axis_m)
+    || area.semi_minor_axis_m <= 0 || area.semi_major_axis_m < area.semi_minor_axis_m
+    || !Number.isFinite(area.azimuth_deg) || area.azimuth_deg < -90 || area.azimuth_deg >= 90) {
+    throw new ApiError('Invalid decoded demonstration alert.')
+  }
+}
+
+function clearDecoded() {
+  decoded.value = undefined
+  copyMessage.value = ''
+}
+
+function cancel() {
+  pending?.controller.abort()
+  pending = undefined
+  busy.value = false
+}
+
 async function run(mode: 'encode' | 'decode') {
   if (busy.value) return
+  const controller = new AbortController()
+  pending = { controller, mode }
   busy.value = true
   error.value = ''
-  copyMessage.value = ''
+  clearDecoded()
   if (mode === 'encode') encoded.value = undefined
-  decoded.value = undefined
   try {
     const reference_time = fromUtcInput(reference.value)
     if (mode === 'decode') {
-      const response = await api.decodeAlert({ ...demonstration, reference_time, encoded_message: payload.value.trim() }, controller.signal)
+      const encoded_message = payload.value.trim()
+      const previous = encoded.value
+      const matchesEncoded = previous?.reference === reference_time && previous.response.encoded_message === encoded_message
+      const response = await api.decodeAlert({ ...demonstration, reference_time, encoded_message }, controller.signal)
       if (!controller.signal.aborted) {
-        validateDemonstration(response)
-        decoded.value = { response, reference: reference_time }
+        validateDecoded(response)
+        if (matchesEncoded) {
+          const band = previous.duration < 21600 ? 'under_6_hours'
+            : previous.duration < 43200 ? 'between_6_and_12_hours' : 'between_12_and_24_hours'
+          if (Date.parse(response.alert.onset_time) !== Date.parse(previous.onset) || response.alert.duration_band !== band) {
+            throw new ApiError('The decoded time or duration band does not match the encoded demonstration.')
+          }
+        }
+        decoded.value = { response, reference: reference_time, matchesEncoded }
       }
     } else {
       if (major.value < minor.value) throw new ApiError('The major axis must be at least as long as the minor axis.')
@@ -73,41 +120,55 @@ async function run(mode: 'encode' | 'decode') {
       }, controller.signal)
       if (!controller.signal.aborted) {
         validateDemonstration(response)
-        if (typeof response.encoded_message !== 'string' || !/^[A-Za-z0-9+/]+={0,2}$/.test(response.encoded_message)) {
-          throw new ApiError('Invalid CAMF payload.')
-        }
-        encoded.value = { response, reference: reference_time }
+        validatePayload(response.encoded_message)
+        encoded.value = { response, reference: reference_time, onset: onset_time, duration: duration.value }
         payload.value = response.encoded_message
       }
     }
   } catch (cause) {
     if (!controller.signal.aborted) error.value = describeError(cause)
   } finally {
-    busy.value = false
+    if (pending?.controller === controller) pending = undefined
+    if (!controller.signal.aborted) busy.value = false
   }
 }
 
 function decodeEncoded() {
   if (!encoded.value) return
-  reference.value = utcInput(encoded.value.reference)
   payload.value = encoded.value.response.encoded_message
   if (decodePanel.value) decodePanel.value.open = true
   void run('decode')
 }
 
 async function copyCitizenLink() {
-  if (!citizenUrl.value) return
+  const verified = decoded.value
+  if (!verified?.matchesEncoded || !citizenUrl.value) return
   try {
     await navigator.clipboard.writeText(citizenUrl.value)
+    if (decoded.value !== verified) return
     copyMessage.value = 'Citizen link copied.'
   } catch {
+    if (decoded.value !== verified) return
     linkField.value?.focus()
     linkField.value?.select()
     copyMessage.value = 'The link is selected. Use your browser’s copy command.'
   }
 }
 
-onBeforeUnmount(() => controller.abort())
+watch([reference, onset, longitude, latitude, major, minor, azimuth, duration,
+  () => props.incidentId, () => props.scenarioId, () => props.referenceTime, () => props.bounds], () => {
+  cancel()
+  encoded.value = undefined
+  payload.value = ''
+  clearDecoded()
+  error.value = ''
+}, { flush: 'sync' })
+watch(payload, () => {
+  if (pending?.mode === 'decode') cancel()
+  clearDecoded()
+  error.value = ''
+}, { flush: 'sync' })
+onBeforeUnmount(cancel)
 </script>
 
 <template>
@@ -161,9 +222,9 @@ onBeforeUnmount(() => controller.abort())
         <p v-for="warning in decoded.response.validation.warnings" :key="warning">{{ warning }}</p>
       </div>
     </details>
-    <section v-if="citizenTo && (encoded || decoded)" aria-label="Citizen handoff">
+    <section v-if="citizenTo && decoded?.matchesEncoded" aria-label="Citizen handoff">
       <h3>Citizen handoff</h3>
-      <p>This browser link opens the incident independently of the CAMF payload.</p>
+      <p>CAMF round trip verified. This browser link opens the incident independently of the CAMF payload.</p>
       <label class="field">Citizen link <input ref="citizen-link" :value="citizenUrl" readonly /></label>
       <div class="actions">
         <RouterLink :to="citizenTo" target="_blank" rel="noopener">Open Citizen Interface</RouterLink>

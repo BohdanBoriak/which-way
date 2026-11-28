@@ -53,7 +53,7 @@ describe('app routes', () => {
 
   it('renders the Operator Dashboard at /operator', async () => {
     const { wrapper } = await renderAt('/operator')
-    expect(wrapper.find('h1').text()).toContain('Operator Dashboard')
+    expect(wrapper.find('h1').text()).toBe('WHICH WAY / Operator')
     expect(wrapper.find('[aria-label="Operator map"]').exists()).toBe(true)
     expect(wrapper.text()).toContain('Backend online')
   })

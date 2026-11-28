@@ -19,6 +19,19 @@ export function eligibleDestination(destination: Destination, scenario: Scenario
     || (scenario === 'synthetic' && destination.verification_status === 'demonstration' && destination.provenance === 'synthetic')
 }
 
+export function verifyRouteDestination(route: RouteResult, scenario: ScenarioType, destinations: readonly Destination[]) {
+  if (route.status !== 'route_found') return
+  const destination = route.destination
+  const matching = destinations.filter((item) => item.destination_id === destination.destination_id)
+  const published = matching[0]
+  if (matching.length !== 1 || !published || !eligibleDestination(destination, scenario)
+    || published.verification_status !== destination.verification_status || published.provenance !== destination.provenance
+    || published.source !== destination.source || published.name !== destination.name
+    || published.position.coordinates.some((coordinate, index) => coordinate !== destination.position.coordinates[index])) {
+    throw new ApiError('The route destination could not be verified against this forecast.')
+  }
+}
+
 export function validPosition(value: unknown): value is [number, number] {
   return Array.isArray(value) && value.length === 2
     && value.every((component: unknown) => typeof component === 'number' && Number.isFinite(component))
@@ -45,7 +58,7 @@ export function parseRouteResult(value: unknown, request: RouteRequest): RouteRe
     || !Array.isArray(result.warnings) || !result.warnings.every(nonempty)) throw invalid()
 
   if (result.status === 'no_route' || result.status === 'insufficient_data') {
-    if (!nonempty(result.reason)) throw invalid()
+    if (!nonempty(result.reason) || result.geometry !== undefined) throw invalid()
     return result as RouteResult
   }
 
@@ -69,6 +82,7 @@ const constraints = ['horizon_exceeded', 'coverage_unknown', 'already_affected',
 function validComparison(value: unknown, index: number) {
   const entry = record(value)
   if (!entry || entry.strategy !== strategies[index] || typeof entry.outcome !== 'string' || !outcomes.includes(entry.outcome)
+    || entry.geometry !== undefined
     || (entry.duration_s !== undefined && (!nonnegative(entry.duration_s) || !Number.isInteger(entry.duration_s)))
     || (entry.minimum_time_margin_s !== undefined && (typeof entry.minimum_time_margin_s !== 'number'
       || !Number.isFinite(entry.minimum_time_margin_s)))) return false

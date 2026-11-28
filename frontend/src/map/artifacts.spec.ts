@@ -119,6 +119,18 @@ describe('published forecast', () => {
     await expect(loadForecastData(expected)).rejects.toThrow('duplicate layers')
   })
 
+  it('rejects duplicated layer IDs and observations with undeclared source attribution', async () => {
+    const manifest = JSON.parse(manifestFixture) as Manifest
+    manifest.layers[1]!.id = manifest.layers[0]!.id
+    mockForecast({ [base + 'manifest.json']: manifest })
+    await expect(loadForecastData(expected)).rejects.toThrow('duplicate layers')
+
+    const observations = JSON.parse(observationsFixture)
+    observations.features[0].properties.source_id = 'unrelated'
+    mockForecast({ [base + 'observations.geojson']: observations })
+    await expect(loadForecastData(expected)).rejects.toThrow('does not match its declared source')
+  })
+
   it('loads matching preview layers, skips deferred roles and keeps deadlines operator-only', async () => {
     const fetch = mockPreview()
     const data = await loadForecastData(previewIdentity)

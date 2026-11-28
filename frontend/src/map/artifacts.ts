@@ -115,10 +115,11 @@ export async function loadForecastData(expected: ForecastIdentity, signal?: Abor
     || new Set(manifest.layers.map((layer) => layer.id)).size !== manifest.layers.length
     || new Set(manifest.layers.map((layer) => layer.url)).size !== manifest.layers.length) invalid('duplicate layers')
 
-  const sourceIds = new Set(manifest.sources.map(({ source_id }) => source_id))
+  const sources = new Map(manifest.sources.map((source) => [source.source_id, source]))
+  if (sources.size !== manifest.sources.length) invalid('duplicate sources')
   for (const entry of manifest.layers) {
     if (!entry.url.startsWith(directory)) invalid(`layer ${entry.role} points to a different forecast`)
-    if (entry.source_ids.some((id) => !sourceIds.has(id))) invalid(`unknown source in ${entry.role} layer`)
+    if (entry.source_ids.some((id) => !sources.has(id))) invalid(`unknown source in ${entry.role} layer`)
   }
   if (manifest.analytics && manifest.analytics.url !== directory + 'evacuation-analytics.json') {
     invalid('analytics points to a different forecast')
@@ -135,6 +136,10 @@ export async function loadForecastData(expected: ForecastIdentity, signal?: Abor
         invalid(`feature in ${entry.role} belongs to another forecast`)
       }
       if (!entry.provenance.includes(properties.provenance)) invalid(`inconsistent ${entry.role} provenance`)
+    }
+    if (layer.role === 'observations' && layer.features.some(({ properties }) =>
+      !entry.source_ids.includes(properties.source_id) || sources.get(properties.source_id)?.provenance !== properties.provenance)) {
+      invalid('an observation does not match its declared source')
     }
     if (layer.role === 'hazard_forecast' && layer.features.some(({ properties }) => {
       const offset = properties.offset_s
