@@ -12,7 +12,7 @@ import threading
 import time
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 from email.utils import parsedate_to_datetime
 from http.client import HTTPException
@@ -167,6 +167,10 @@ def parse_firms_csv(source_id: str, body: bytes, retrieved_at: datetime) -> tupl
     return tuple(hotspots), rejected
 
 
+def _fresh(updated_at: datetime | None, now: datetime) -> bool:
+    return updated_at is not None and now - STALE_AFTER <= updated_at <= now + FUTURE_TOLERANCE
+
+
 def _deduplicate(hotspots: list[Hotspot]) -> tuple[Hotspot, ...]:
     unique = {(item.longitude, item.latitude, item.observed_at): item for item in hotspots}
     return tuple(unique.values())
@@ -195,6 +199,14 @@ class FirmsProvider:
         return value if time.monotonic() - stored < max_age_s else None
 
     def snapshots(self) -> tuple[SourceSnapshot, ...]:
+        """Return sources with freshness rechecked at serving time, so a cached file cannot outlive STALE_AFTER."""
+        now = self.clock()
+        return tuple(
+            replace(item, state="stale") if item.state == "current" and not _fresh(item.updated_at, now) else item
+            for item in self._cached_or_retrieved()
+        )
+
+    def _cached_or_retrieved(self) -> tuple[SourceSnapshot, ...]:
         """Return cached sources. One caller refreshes while others reuse a recent result instead of waiting."""
         fresh = self._cached()
         if fresh is not None:
@@ -251,9 +263,7 @@ class FirmsProvider:
             modified.append(result.last_modified)
         known = [value for value in modified if value is not None]
         updated_at = min(known) if len(known) == len(modified) else None
-        current = updated_at is not None and all(
-            retrieved_at - STALE_AFTER <= value <= retrieved_at + FUTURE_TOLERANCE for value in known
-        )
+        current = updated_at is not None and all(_fresh(value, retrieved_at) for value in known)
         return SourceSnapshot(
             feed.source_id, feed.name, "current" if current else "stale", updated_at, retrieved_at,
             _deduplicate(hotspots), rejected,

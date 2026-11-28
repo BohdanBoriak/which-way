@@ -17,19 +17,19 @@ The backend downloads whole regional files, so FIRMS never receives a user posit
 ## Freshness and coverage
 
 - Regional files are fetched in parallel with a 10 s socket timeout, a 20 s overall download deadline and a 16 MiB limit. Results are cached in memory for 10 minutes, or 60 s when any source failed. While one request refreshes the cache, other requests reuse a result up to 30 minutes old instead of waiting. Without one, they wait at most 25 s and then report every source as failed.
-- A source is `current` only when both regional files were retrieved and the oldest `Last-Modified` time is at most 3 hours old. Otherwise it is `stale` or `failed`. Only `current` sources contribute observations.
+- A source is `current` only when both regional files were retrieved and the oldest `Last-Modified` time is at most 3 hours old. Freshness is rechecked every time a cached result is served, so a cached source turns `stale` once its file is older than 3 hours. Otherwise it is `stale` or `failed`. Only `current` sources contribute observations.
 - Observations count when acquired within the last 24 hours and lie within the effective search radius: the configured radius plus the position accuracy, counting at most 5000 m of accuracy. Forecast matching uses the same capped accuracy, so a coarse fix cannot match a distant incident. At most 10 observations are returned, nearest first; `observation_count` gives the total.
 - A geolocation fix needs an accuracy of at most 5000 m and an `observed_at` time at most 15 minutes old; a fix without a time counts as stale. Manual positions skip both checks. A position time more than 5 minutes in the future is rejected with 422.
 
 ## Status decision order
 
-1. `active_hazard` when the position uncertainty area intersects a hazard frame of a completed, unexpired forecast of an active current incident. Sets `incident_id`, `forecast_id` and `first_hazard_at`.
+1. `active_hazard` when the position uncertainty area intersects a hazard frame of a completed forecast of an active current incident, and the assessment time lies between the forecast reference time and the end of its horizon. Sets `incident_id`, `forecast_id` and `first_hazard_at`.
 2. Outside the service bounds: `insufficient_coverage` / `outside_coverage`. FIRMS is not queried.
 3. `nearby_observations` when any current thermal anomaly is within the effective radius, even if the fix is uncertain or stale.
 4. `insufficient_coverage` with `position_too_uncertain` or `position_stale`.
 5. `unavailable` / `assessment_failed` when the forecast of any active current incident could not be checked, including a forecast that is not completed and verified. A damaged forecast is skipped and logged without coordinates. It never hides nearby observations and never permits `no_known_hazards`.
 6. `unavailable` / `live_observations_disabled` when live observations are turned off.
-7. `no_known_hazards` when at least one source is current and nothing was found.
+7. `insufficient_coverage` / `coverage_unverified` when at least one source is current but no valid recent hotspot is in range. A fresh regional file does not prove that a recent overpass observed the search area: FIRMS files carry no per-area coverage, and header-only files, rejected rows, partial availability or detections elsewhere cannot confirm absence. `observation_data` and `observation_count: 0` are kept. `no_known_hazards` is reserved for a future source with independently confirmed coverage; the FIRMS adapter never produces it.
 8. `insufficient_coverage` / `observations_stale` when no source is current but one is stale.
 9. `unavailable` / `provider_unavailable` when every source failed.
 

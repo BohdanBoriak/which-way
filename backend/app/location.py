@@ -35,13 +35,14 @@ MAX_RESULTS = 10
 AssessmentStatus = Literal["active_hazard", "nearby_observations", "no_known_hazards", "insufficient_coverage", "unavailable"]
 AssessmentReason = Literal[
     "position_too_uncertain", "position_stale", "outside_coverage", "observations_stale",
-    "provider_unavailable", "live_observations_disabled", "assessment_failed",
+    "coverage_unverified", "provider_unavailable", "live_observations_disabled", "assessment_failed",
 ]
 
 LIMITATIONS = (
     "Experimental decision-support prototype. It is not an emergency alerting or evacuation safety system.",
     "A satellite thermal anomaly is not a confirmed wildfire and does not confirm a threat at this position.",
     "Clouds, smoke, overpass timing and small or short-lived fires can prevent detection.",
+    "No hotspots in the available data does not confirm that the area was observed or that no hazard exists.",
     "The search radius limits the observation search. It is not a hazard zone or a safe distance.",
     "Follow official emergency instructions.",
 )
@@ -230,7 +231,10 @@ def assess(
         return LocationAssessment(**{**base, "status": "unavailable", "reason": "live_observations_disabled"})
     states = {snapshot.state for snapshot in snapshots}
     if "current" in states:
-        return LocationAssessment(**{**base, "status": "no_known_hazards"})
+        # A fresh regional file does not prove that a recent overpass observed this search area. FIRMS files carry
+        # no per-area coverage, so the adapter never confirms absence of hazards. no_known_hazards stays reserved
+        # for a future source with independently confirmed coverage.
+        return LocationAssessment(**{**base, "status": "insufficient_coverage", "reason": "coverage_unverified"})
     if "stale" in states:
         return LocationAssessment(**{**base, "status": "insufficient_coverage", "reason": "observations_stale"})
     return LocationAssessment(**{**base, "status": "unavailable", "reason": "provider_unavailable"})

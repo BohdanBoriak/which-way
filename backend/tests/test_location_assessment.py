@@ -103,6 +103,14 @@ def assessed(client_for, *snapshots, **changes):
     return response.json()
 
 
+def assert_unverified(result):
+    """No hotspot in range with a current source: coverage is unverified, never a no-hazard result."""
+    assert (result["status"], result["reason"]) == ("insufficient_coverage", "coverage_unverified"), result
+    assert result["observation_data"] is not None and result["observation_data"]["provider"] == "nasa_firms"
+    assert result["observation_count"] == 0 and result["observations"] == []
+    assert result["incident_id"] is None and result["forecast_id"] is None and result["first_hazard_at"] is None
+
+
 # 1. Valid requests
 
 
@@ -112,13 +120,14 @@ def assessed(client_for, *snapshots, **changes):
     body("manual", accuracy_m=None),
     body("manual", accuracy_m=250.0, observed_at=None),
 ])
-def test_valid_requests_get_a_conservative_no_known_hazards_when_a_source_is_current(client_for, check_openapi, command):
+def test_valid_requests_without_hotspots_are_coverage_unverified_when_a_source_is_current(
+        client_for, check_openapi, command):
     client = client_for(FakeProvider(snapshot()))
     response = post(client, command)
     assert response.status_code == 200, response.text
     check_openapi(client, response, "/api/location/assessment", "assessLocation", request=command)
     result = response.json()
-    assert (result["status"], result["reason"]) == ("no_known_hazards", None)
+    assert (result["status"], result["reason"]) == ("insufficient_coverage", "coverage_unverified")
     assert result["position_source"] == command["source"]
     assert result["search_radius_m"] == RADIUS
     assert result["effective_search_radius_m"] == RADIUS + (command.get("accuracy_m") or 0)
@@ -170,7 +179,7 @@ def test_position_time_requires_utc_designator(client_for, offset):
 
 def test_position_time_within_clock_skew_is_accepted(client_for):
     result = assessed(client_for, snapshot(), observed_at=iso(now() + timedelta(minutes=4)))
-    assert result["status"] == "no_known_hazards"
+    assert_unverified(result)
 
 
 # 3. Position quality
@@ -226,7 +235,7 @@ def test_coarse_accuracy_does_not_widen_the_search_beyond_the_cap(client_for, so
 
 def test_geolocation_accuracy_at_limit_is_accepted(client_for):
     result = assessed(client_for, snapshot(), accuracy_m=5000.0)
-    assert result["status"] == "no_known_hazards"
+    assert_unverified(result)
     assert result["effective_search_radius_m"] == RADIUS + 5000
 
 
@@ -267,7 +276,8 @@ def test_nearby_hotspots_are_sorted_limited_and_described(client_for, check_open
 
 def test_hotspots_from_stale_sources_are_not_used(client_for):
     result = assessed(client_for, snapshot("stale", [hotspot(100)]), snapshot(source_id="firms_viirs_noaa21_nrt"))
-    assert result["status"] == "no_known_hazards" and result["observation_count"] == 0
+    assert_unverified(result)
+    assert [item["status"] for item in result["observation_data"]["sources"]] == ["stale", "current"]
 
 
 # 5. Distance
@@ -283,7 +293,10 @@ def test_hotspots_from_stale_sources_are_not_used(client_for):
 def test_search_radius_includes_position_uncertainty(client_for, distance, accuracy, count):
     result = assessed(client_for, snapshot(hotspots=[hotspot(distance, azimuth=200)]), accuracy_m=accuracy)
     assert result["observation_count"] == count
-    assert result["status"] == ("nearby_observations" if count else "no_known_hazards")
+    if count:
+        assert (result["status"], result["reason"]) == ("nearby_observations", None)
+    else:
+        assert_unverified(result)
 
 
 # 6. Observation age
@@ -305,7 +318,10 @@ def test_old_and_future_hotspots_are_ignored(client_for, age, count):
     (("stale", "stale"), "insufficient_coverage", "observations_stale"),
     (("stale", "failed"), "insufficient_coverage", "observations_stale"),
     (("failed", "failed"), "unavailable", "provider_unavailable"),
-    (("failed", "current"), "no_known_hazards", None),
+    (("failed", "current"), "insufficient_coverage", "coverage_unverified"),
+    (("current", "failed"), "insufficient_coverage", "coverage_unverified"),
+    (("stale", "current"), "insufficient_coverage", "coverage_unverified"),
+    (("current", "current"), "insufficient_coverage", "coverage_unverified"),
 ])
 def test_coverage_follows_source_states(client_for, states, status, reason):
     result = assessed(client_for, *(snapshot(state, source_id=f"source_{index}") for index, state in enumerate(states)))
@@ -370,15 +386,82 @@ def test_one_failed_satellite_does_not_hide_the_other(client_for):
 
 
 @pytest.mark.parametrize(("download", "status", "reason"), [
-    (fresh(firms_csv()), "no_known_hazards", None),
+    (fresh(firms_csv()), "insufficient_coverage", "coverage_unverified"),
     (fresh(firms_csv(), age=timedelta(hours=4)), "insufficient_coverage", "observations_stale"),
     (Download(firms_csv(), None), "insufficient_coverage", "observations_stale"),
     (fresh(b""), "unavailable", "provider_unavailable"),
     (fresh(b"latitude,longitude\n50.4,30.5\n"), "unavailable", "provider_unavailable"),
 ])
-def test_empty_response_is_no_known_hazards_only_when_current(client_for, download, status, reason):
+def test_empty_response_is_never_no_known_hazards(client_for, download, status, reason):
     result = post(client_for(firms(download)), body()).json()
     assert (result["status"], result["reason"]) == (status, reason)
+    assert result["observation_data"] is not None and result["observation_count"] == 0
+
+
+def test_header_only_file_with_fresh_last_modified_is_coverage_unverified(client_for):
+    provider = firms(fresh(HEADER.encode(), age=timedelta(minutes=5)))
+    result = post(client_for(provider), body()).json()
+    assert_unverified(result)
+    assert {item["status"] for item in result["observation_data"]["sources"]} == {"current"}
+    assert result["observation_data"]["latest_observation_at"] is None
+
+
+def test_all_rows_rejected_is_coverage_unverified(client_for):
+    lon, lat = at(1000)
+    rows = [HEADER, "broken,row", f"{lat},{lon},1,1,1,2026-02-30,0100,N,nominal,2,1,1,D",
+            f"{lat},{lon},1,1,1,{now():%Y-%m-%d},12:00,N,nominal,2,1,1,D", f"{lat},{lon},1,1,1,{now():%Y-%m-%d},0100,N,85,2,1,1,D"]
+    provider = firms(fresh("\n".join(rows).encode()))
+    result = post(client_for(provider), body()).json()
+    assert_unverified(result)
+    assert all(item.rejected_rows == 8 and item.hotspots == () for item in provider.snapshots())
+
+
+def test_hotspots_only_outside_the_search_radius_are_coverage_unverified(client_for):
+    recent = now() - timedelta(hours=1)
+    spots = [(*at(RADIUS + 2000, azimuth), recent) for azimuth in (0, 90, 180, 270)] + [(*at(150_000), recent)]
+    provider = firms(fresh(firms_csv(*spots)))
+    result = post(client_for(provider), body()).json()
+    assert_unverified(result)
+    assert result["observation_data"]["latest_observation_at"] is not None  # data exists, just not nearby
+    assert all(len(item.hotspots) == 5 for item in provider.snapshots())
+
+
+def test_partial_provider_availability_without_nearby_hotspots_is_coverage_unverified(client_for):
+    provider = firms(fresh(firms_csv((*at(80_000), now() - timedelta(hours=1)))), J2_VIIRS_C2_Russia_Asia=URLError("down"))
+    result = post(client_for(provider), body()).json()
+    assert_unverified(result)
+    assert [item["status"] for item in result["observation_data"]["sources"]] == ["current", "failed"]
+
+
+def test_nearby_hotspots_from_a_current_firms_file_stay_nearby_observations(client_for):
+    provider = firms(fresh(firms_csv((*at(900), now() - timedelta(hours=1)), (*at(RADIUS + 2000), now()))))
+    result = post(client_for(provider), body()).json()
+    assert (result["status"], result["reason"]) == ("nearby_observations", None)
+    assert result["observation_count"] == 2  # one per satellite; the far hotspot is excluded
+    assert all(item["distance_m"] == pytest.approx(900, abs=5) for item in result["observations"])
+
+
+def test_cached_source_older_than_stale_after_gives_observations_stale(client_for, monkeypatch):
+    """The wall clock passes STALE_AFTER while the monotonic cache TTL has not expired."""
+    ticks = [1000.0]
+    monkeypatch.setattr(live_fires, "time", type("T", (), {"monotonic": staticmethod(lambda: ticks[0])}))
+    clock = [now()]
+    calls = []
+
+    def fetch(url, timeout_s):
+        calls.append(url)
+        return Download(firms_csv(), clock[0] - timedelta(minutes=30))
+
+    provider = FirmsProvider(fetch, clock=lambda: clock[0])
+    client = client_for(provider)
+    assert_unverified(post(client, body("manual")).json())
+    fetched = len(calls)
+    clock[0] += live_fires.STALE_AFTER
+    ticks[0] += 1
+    result = post(client, body("manual")).json()
+    assert len(calls) == fetched
+    assert (result["status"], result["reason"]) == ("insufficient_coverage", "observations_stale")
+    assert {item["status"] for item in result["observation_data"]["sources"]} == {"stale"}
 
 
 def test_malformed_and_future_rows_are_skipped(client_for):
@@ -389,6 +472,89 @@ def test_malformed_and_future_rows_are_skipped(client_for):
     result = post(client_for(provider), body()).json()
     assert result["status"] == "nearby_observations" and result["observation_count"] == 2  # one per satellite
     assert {item.rejected_rows for item in provider.snapshots()} == {6}  # 3 bad rows in each of 2 regions
+
+
+# 9b. No FIRMS scenario ever produces no_known_hazards
+
+
+SPOT_SETS = {
+    "none": (),
+    "near": (lambda: hotspot(1500),),
+    "far": (lambda: hotspot(RADIUS + 8000), lambda: hotspot(90_000, azimuth=10)),
+    "old": (lambda: hotspot(500, age=timedelta(hours=30)),),
+    "future": (lambda: hotspot(500, age=-timedelta(hours=1)),),
+}
+POSITIONS = {
+    "geolocation": {},
+    "geolocation_uncertain": {"accuracy_m": 9000.0},
+    "geolocation_stale": {"observed_at": None},
+    "manual": {"source": "manual"},
+    "manual_coarse": {"source": "manual", "accuracy_m": 200_000.0},
+    "outside": {"source": "manual", "lon": -100.0, "lat": 40.0},
+}
+STATES = ("current", "stale", "failed")
+
+
+def test_endpoint_never_reports_no_known_hazards_across_scenarios(client_for):
+    provider = FakeProvider()
+    client = client_for(provider)
+    seen = set()
+    for first in STATES:
+        for second in STATES:
+            for spots_name, spots in SPOT_SETS.items():
+                for position_name, changes in POSITIONS.items():
+                    hotspots = [make() for make in spots]
+                    provider.value = (
+                        snapshot(first, hotspots if first != "failed" else ()),
+                        snapshot(second, hotspots if second != "failed" else (), source_id="firms_viirs_noaa21_nrt"),
+                    )
+                    response = post(client, body(**changes))
+                    assert response.status_code == 200, response.text
+                    result = response.json()
+                    case = (first, second, spots_name, position_name)
+                    assert result["status"] != "no_known_hazards", case
+                    seen.add((result["status"], result["reason"]))
+                    usable = "current" in (first, second) and spots_name == "near" and position_name != "outside"
+                    assert (result["status"] == "nearby_observations") == usable, (case, result)
+                    if result["status"] == "insufficient_coverage" and result["reason"] == "coverage_unverified":
+                        assert result["observation_count"] == 0 and result["observation_data"] is not None, case
+    assert {("nearby_observations", None), ("insufficient_coverage", "coverage_unverified"),
+            ("insufficient_coverage", "observations_stale"), ("unavailable", "provider_unavailable"),
+            ("insufficient_coverage", "outside_coverage"), ("insufficient_coverage", "position_too_uncertain"),
+            ("insufficient_coverage", "position_stale")} <= seen
+
+
+@pytest.mark.parametrize("download", [
+    "header", "far", "near", "rejected", "stale", "undated", "error", "columnless",
+])
+@pytest.mark.parametrize("changes", [{}, {"source": "manual"}, {"accuracy_m": 9000.0}])
+def test_firms_adapter_never_leads_to_no_known_hazards(client_for, download, changes):
+    recent = now() - timedelta(hours=2)
+    downloads = {
+        "header": fresh(HEADER.encode()),
+        "far": fresh(firms_csv((*at(RADIUS + 3000), recent))),
+        "near": fresh(firms_csv((*at(700), recent))),
+        "rejected": fresh(HEADER.encode() + b"\nbad,row\n"),
+        "stale": fresh(firms_csv((*at(700), recent)), age=timedelta(hours=5)),
+        "undated": Download(firms_csv(), None),
+        "error": URLError("down"),
+        "columnless": fresh(b"latitude,longitude\n50.4,30.5\n"),
+    }
+    result = post(client_for(firms(downloads[download])), body(**changes)).json()
+    assert result["status"] != "no_known_hazards"
+    if download == "near":
+        assert (result["status"], result["observation_count"]) == ("nearby_observations", 2)
+    if download in ("header", "far", "rejected") and not changes.get("accuracy_m"):
+        assert_unverified(result)
+
+
+@pytest.mark.parametrize("hazard_check_failed", [False, True])
+@pytest.mark.parametrize("states", [(), ("current",), ("current", "failed"), ("stale",), ("failed",), None])
+def test_assess_never_returns_no_known_hazards(states, hazard_check_failed):
+    command = LocationAssessmentRequest.model_validate(body("manual"))
+    snapshots = None if states is None else tuple(snapshot(state, source_id=f"s{i}") for i, state in enumerate(states))
+    result = assess(command, now(), RADIUS, hazard=None, snapshots=snapshots, hazard_check_failed=hazard_check_failed)
+    assert result.status != "no_known_hazards"
 
 
 # 10. Disabled or failing live observations
@@ -418,7 +584,8 @@ def test_invalid_search_radius_is_rejected(client_for, monkeypatch, radius):
 def test_configured_search_radius_is_used(client_for, monkeypatch):
     monkeypatch.setenv("WHICH_WAY_LOCATION_SEARCH_RADIUS_M", "5000")
     result = assessed(client_for, snapshot(hotspots=[hotspot(6000)]), source="manual")
-    assert result["search_radius_m"] == 5000 and result["status"] == "no_known_hazards"
+    assert result["search_radius_m"] == 5000
+    assert_unverified(result)
 
 
 def test_unexpected_provider_exception_is_an_explicit_failure(client_for, check_openapi):
@@ -539,7 +706,7 @@ def test_synthetic_demo_forecast_is_never_an_active_hazard(tmp_path, terminal, m
     try:
         _, (lon, lat), _ = published_hazard(public, forecast_id)
         result = post(client, body("manual", lon=lon, lat=lat)).json()
-        assert result["status"] == "no_known_hazards"
+        assert_unverified(result)
         assert result["incident_id"] is None and result["forecast_id"] is None and result["first_hazard_at"] is None
     finally:
         client.__exit__(None, None, None)
@@ -625,6 +792,41 @@ def current_incidents(tmp_path, terminal, monkeypatch):
         client.__exit__(None, None, None)
 
 
+def freeze_main_clock(monkeypatch, moment):
+    class Frozen(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return moment
+
+    monkeypatch.setattr(main, "datetime", Frozen)
+
+
+@pytest.mark.parametrize(("offset", "active"), [
+    (-timedelta(hours=1), False),
+    (-timedelta(seconds=1), False),
+    (timedelta(0), True),
+    (timedelta(minutes=10), True),
+    ("horizon", True),
+    ("after", False),
+])
+def test_current_forecast_is_used_only_inside_its_interval(current_incidents, monkeypatch, offset, active):
+    setup = current_incidents()
+    manifest = json.loads((setup["folder"] / "manifest.json").read_bytes())
+    reference = datetime.fromisoformat(manifest["forecast_reference_time"].replace("Z", "+00:00"))
+    assert reference == setup["now"] - timedelta(minutes=10)
+    horizon = timedelta(seconds=manifest["forecast_horizon_s"])
+    delta = {"horizon": horizon, "after": horizon + timedelta(seconds=1)}.get(offset, offset)
+    freeze_main_clock(monkeypatch, reference + delta)
+    lon, lat = setup["point"]
+    result = post(setup["client"], body("manual", lon=lon, lat=lat)).json()
+    if active:
+        assert result["status"] == "active_hazard", result
+        assert (result["incident_id"], result["forecast_id"]) == setup["pairs"][0]
+    else:
+        assert result["status"] != "active_hazard" and result["incident_id"] is None, result
+        assert (result["status"], result["reason"]) == ("insufficient_coverage", "coverage_unverified")
+
+
 def frozen_geolocation(setup, lon, lat, **changes):
     return {"position": {"type": "Point", "coordinates": [lon, lat]}, "source": "geolocation", "accuracy_m": 30.0,
             "observed_at": iso(setup["now"] - timedelta(seconds=20))} | changes
@@ -648,7 +850,7 @@ def test_coarse_accuracy_cannot_match_a_distant_hazard(current_incidents, source
     if source == "geolocation":
         assert (result["status"], result["reason"]) == ("insufficient_coverage", "position_too_uncertain")
     else:
-        assert (result["status"], result["reason"]) == ("no_known_hazards", None)
+        assert_unverified(result)
     # A good fix at the hazard itself still matches.
     near = post(setup["client"], frozen_geolocation(setup, lon, lat)).json()
     assert near["status"] == "active_hazard", near

@@ -168,7 +168,7 @@ def test_cache_keeps_results_for_ttl_and_failures_only_briefly(ticks, fetch_fact
     first = source.snapshots()
     calls = len(fetch.calls)
     ticks[0] += ttl - 1
-    assert source.snapshots() is first and len(fetch.calls) == calls
+    assert source.snapshots() == first and len(fetch.calls) == calls
     ticks[0] += 2
     source.snapshots()
     assert len(fetch.calls) == 2 * calls
@@ -193,7 +193,7 @@ def test_busy_refresh_serves_a_recent_expired_cache_without_waiting(ticks):
     assert live_fires.CACHE_TTL_S + 10 < live_fires.STALE_SERVE_S
     assert source._lock.acquire(blocking=False)
     try:
-        assert source.snapshots() is value
+        assert source.snapshots() == value
         assert len(fetch.calls) == calls
     finally:
         source._lock.release()
@@ -254,8 +254,68 @@ def test_waiting_caller_reuses_the_result_of_the_refresh_it_waited_for():
     release.set()
     first.join(5)
     second.join(5)
-    assert results["first"] is results["second"]
+    assert results["first"] == results["second"]
     assert len(calls) == len(FEEDS) * len(REGIONS)
+
+
+class Clock:
+    def __init__(self, value=NOW):
+        self.value = value
+
+    def __call__(self):
+        return self.value
+
+
+@pytest.mark.parametrize(("advance", "state"), [
+    (timedelta(minutes=5), "current"),
+    (live_fires.STALE_AFTER - timedelta(minutes=30) - timedelta(seconds=1), "current"),
+    (live_fires.STALE_AFTER - timedelta(minutes=30) + timedelta(seconds=1), "stale"),
+    (timedelta(hours=6), "stale"),
+])
+def test_cached_current_source_turns_stale_at_serving_time_without_refetching(ticks, advance, state):
+    """The wall clock passes STALE_AFTER while the monotonic cache TTL has not expired."""
+    clock = Clock()
+    fetch = FakeFetch(Download(csv(row()), NOW - timedelta(minutes=30)))
+    source = FirmsProvider(fetch, clock=clock)
+    first = source.snapshots()
+    assert {item.state for item in first} == {"current"}
+    calls = len(fetch.calls)
+    clock.value = NOW + advance
+    ticks[0] += 1  # far below CACHE_TTL_S
+    second = source.snapshots()
+    assert len(fetch.calls) == calls
+    assert {item.state for item in second} == {state}
+    for before, after in zip(first, second, strict=True):
+        # Only the state changes; the cached data and timestamps are kept as they were retrieved.
+        assert (after.updated_at, after.retrieved_at, after.hotspots, after.rejected_rows) == (
+            before.updated_at, before.retrieved_at, before.hotspots, before.rejected_rows)
+    assert source._cache[1] == first  # the cache itself is not rewritten
+
+
+def test_serving_time_clock_behind_the_file_time_makes_sources_stale(ticks):
+    clock = Clock()
+    source = FirmsProvider(FakeFetch(Download(csv(row()), NOW - timedelta(minutes=1))), clock=clock)
+    assert {item.state for item in source.snapshots()} == {"current"}
+    clock.value = NOW - live_fires.FUTURE_TOLERANCE - timedelta(minutes=2)
+    assert {item.state for item in source.snapshots()} == {"stale"}
+
+
+def test_serving_time_recheck_keeps_failed_and_stale_states(ticks):
+    clock = Clock()
+    fetch = FakeFetch(J1_VIIRS_C2_Europe=URLError("down"), J2_VIIRS_C2_Europe=Download(csv(row()), None))
+    source = FirmsProvider(fetch, clock=clock)
+    assert [item.state for item in source.snapshots()] == ["failed", "stale"]
+    clock.value = NOW + timedelta(hours=6)
+    assert [item.state for item in source.snapshots()] == ["failed", "stale"]
+
+
+def test_fresh_helper_bounds():
+    fresh = live_fires._fresh
+    assert fresh(NOW, NOW) and fresh(NOW - live_fires.STALE_AFTER, NOW)
+    assert not fresh(NOW - live_fires.STALE_AFTER - timedelta(seconds=1), NOW)
+    assert fresh(NOW + live_fires.FUTURE_TOLERANCE, NOW)
+    assert not fresh(NOW + live_fires.FUTURE_TOLERANCE + timedelta(seconds=1), NOW)
+    assert not fresh(None, NOW)
 
 
 def test_cache_ttl_values():

@@ -252,7 +252,7 @@ def create_app(
         folder = artifacts / "forecasts" / incident.forecast_id
         manifest = json.loads((folder / "manifest.json").read_bytes())
         start = datetime.fromisoformat(manifest["forecast_reference_time"].replace("Z", "+00:00"))
-        if now > start + timedelta(seconds=manifest["forecast_horizon_s"]):
+        if not start <= now <= start + timedelta(seconds=manifest["forecast_horizon_s"]):
             return None
         layer = next((item for item in manifest["layers"] if item["role"] == "hazard_forecast"), None)
         if layer is None:

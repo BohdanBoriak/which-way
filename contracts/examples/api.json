@@ -492,12 +492,13 @@
           "Experimental decision-support prototype. It is not an emergency alerting or evacuation safety system.",
           "A satellite thermal anomaly is not a confirmed wildfire and does not confirm a threat at this position.",
           "Clouds, smoke, overpass timing and small or short-lived fires can prevent detection.",
+          "No hotspots in the available data does not confirm that the area was observed or that no hazard exists.",
           "The search radius limits the observation search. It is not a hazard zone or a safe distance.",
           "Follow official emergency instructions."
         ]
       }
     },
-    "location_no_known_hazards": {
+    "location_coverage_unverified": {
       "operation_id": "assessLocation",
       "request": {
         "position": {
@@ -508,8 +509,8 @@
       },
       "status": 200,
       "response": {
-        "status": "no_known_hazards",
-        "reason": null,
+        "status": "insufficient_coverage",
+        "reason": "coverage_unverified",
         "assessed_at": "2026-11-27T12:00:00Z",
         "position_source": "manual",
         "search_radius_m": 20000.0,
@@ -545,6 +546,7 @@
           "Experimental decision-support prototype. It is not an emergency alerting or evacuation safety system.",
           "A satellite thermal anomaly is not a confirmed wildfire and does not confirm a threat at this position.",
           "Clouds, smoke, overpass timing and small or short-lived fires can prevent detection.",
+          "No hotspots in the available data does not confirm that the area was observed or that no hazard exists.",
           "The search radius limits the observation search. It is not a hazard zone or a safe distance.",
           "Follow official emergency instructions."
         ]
@@ -600,6 +602,7 @@
           "Experimental decision-support prototype. It is not an emergency alerting or evacuation safety system.",
           "A satellite thermal anomaly is not a confirmed wildfire and does not confirm a threat at this position.",
           "Clouds, smoke, overpass timing and small or short-lived fires can prevent detection.",
+          "No hotspots in the available data does not confirm that the area was observed or that no hazard exists.",
           "The search radius limits the observation search. It is not a hazard zone or a safe distance.",
           "Follow official emergency instructions."
         ]
@@ -653,6 +656,7 @@
           "Experimental decision-support prototype. It is not an emergency alerting or evacuation safety system.",
           "A satellite thermal anomaly is not a confirmed wildfire and does not confirm a threat at this position.",
           "Clouds, smoke, overpass timing and small or short-lived fires can prevent detection.",
+          "No hotspots in the available data does not confirm that the area was observed or that no hazard exists.",
           "The search radius limits the observation search. It is not a hazard zone or a safe distance.",
           "Follow official emergency instructions."
         ]
@@ -708,6 +712,7 @@
           "Experimental decision-support prototype. It is not an emergency alerting or evacuation safety system.",
           "A satellite thermal anomaly is not a confirmed wildfire and does not confirm a threat at this position.",
           "Clouds, smoke, overpass timing and small or short-lived fires can prevent detection.",
+          "No hotspots in the available data does not confirm that the area was observed or that no hazard exists.",
           "The search radius limits the observation search. It is not a hazard zone or a safe distance.",
           "Follow official emergency instructions."
         ]

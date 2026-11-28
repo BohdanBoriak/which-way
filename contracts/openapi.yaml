@@ -183,7 +183,7 @@ paths:
         Combines published forecasts of active current incidents with NASA FIRMS near-real-time VIIRS
         thermal anomalies within the configured search radius. The search radius bounds the observation
         search only. It is not a hazard zone and not a safe distance. A satellite thermal anomaly is not
-        confirmation of a wildfire. Absence of data is never reported as no_known_hazards: missing, stale or
+        confirmation of a wildfire. Absence of hotspots is never reported as no_known_hazards: unverified coverage, missing, stale or
         failed data yields insufficient_coverage or unavailable with a reason. Technical failures return 200
         with status unavailable and reason assessment_failed. Positions are used in memory only and are not
         stored or logged. The observation provider never receives the position.
@@ -663,9 +663,11 @@ components:
       description: |
         active_hazard: the position uncertainty area intersects modeled hazard in a published, unexpired
         forecast of an active current incident. nearby_observations: live thermal anomalies lie within the
-        effective search radius; this is not a confirmed wildfire or threat. no_known_hazards: at least one
-        live source is current, the position is usable and nothing was found; it is not a safety guarantee.
-        insufficient_coverage and unavailable: the position or the data cannot support an assessment.
+        effective search radius; this is not a confirmed wildfire or threat. no_known_hazards: reserved for a
+        source with independently confirmed spatial and temporal coverage of the search area; the NASA FIRMS
+        adapter never produces it, and it is not a safety guarantee. insufficient_coverage and unavailable: the
+        position or the data cannot support an assessment. insufficient_coverage with coverage_unverified means
+        no valid recent hotspot was found in the available data, but coverage of the search area is unconfirmed.
     LocationAssessmentReason:
       type: string
       enum:
@@ -673,12 +675,13 @@ components:
         - position_stale
         - outside_coverage
         - observations_stale
+        - coverage_unverified
         - provider_unavailable
         - live_observations_disabled
         - assessment_failed
       description: |
-        insufficient_coverage uses position_too_uncertain, position_stale, outside_coverage or
-        observations_stale. unavailable uses provider_unavailable, live_observations_disabled or
+        insufficient_coverage uses position_too_uncertain, position_stale, outside_coverage,
+        observations_stale or coverage_unverified. unavailable uses provider_unavailable, live_observations_disabled or
         assessment_failed.
     LiveObservationSource:
       type: object
@@ -854,7 +857,16 @@ components:
               status: { const: insufficient_coverage }
           then:
             properties:
-              reason: { enum: [position_too_uncertain, position_stale, outside_coverage, observations_stale] }
+              reason: { enum: [position_too_uncertain, position_stale, outside_coverage, observations_stale, coverage_unverified] }
+        - if:
+            properties:
+              reason: { const: coverage_unverified }
+          then:
+            properties:
+              status: { const: insufficient_coverage }
+              observation_data: { type: object }
+              observation_count: { const: 0 }
+              observations: { maxItems: 0 }
         - if:
             properties:
               status: { const: unavailable }
