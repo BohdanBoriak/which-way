@@ -13,7 +13,7 @@ from app.alerts.camf import DEMO_WARNING, CamfError, decode_alert, encode_alert
 from app.alerts.models import (
     AlertFromPayload, AlertValidation, DecodeAlertRequest, DecodeAlertResult, EncodeAlertRequest, EncodeAlertResult,
 )
-from app.config import private_storage, public_artifacts_storage, routing_margin_s
+from app.config import evacuation_preview_enabled, private_storage, public_artifacts_storage, routing_margin_s
 from app.engines.contracts import Engines
 from app.engines.detection import detect
 from app.engines.forecast import forecast
@@ -24,6 +24,7 @@ from app.forecasts.publisher import ForecastPublisher
 from app.forecasts.repository import ForecastRepository, JobConflict
 from app.geodata.models import EntityId
 from app.incidents import CreateIncident, Incident, IncidentStore
+from app.route_preview import explain_route
 from app.routes import RouteRequest, RouteResult, RouteUnavailable, evaluate_route, route_warnings
 from app.scenarios import ScenarioDetail, ScenarioSummary, load_scenarios
 
@@ -63,8 +64,12 @@ def create_app(
     scenes = load_scenarios(storage)
     store = IncidentStore(storage / "incidents.sqlite3")
     jobs = ForecastRepository(store.database)
-    orchestrator = ForecastOrchestrator(jobs, ForecastPublisher(artifacts), engines or Engines(detect, forecast, plan))
     margin_s = routing_margin_s()
+    preview = evacuation_preview_enabled()
+    preview_option = {"evacuation_preview_margin_s": margin_s} if preview else {}
+    orchestrator = ForecastOrchestrator(
+        jobs, ForecastPublisher(artifacts), engines or Engines(detect, forecast, plan), **preview_option,
+    )
     client_errors = {404: {"model": ErrorResponse}, 422: {"model": ErrorResponse}}
 
     @asynccontextmanager
@@ -159,7 +164,8 @@ def create_app(
         return status
 
     @app.post(
-        "/api/routes", operation_id="calculateRoute", tags=["Routing"], response_model_exclude_none=True,
+        "/api/routes", operation_id="calculateRoute", tags=["Routing"],
+        response_model=RouteResult, response_model_exclude_none=True,
         responses={
             **client_errors,
             200: {"headers": {"Cache-Control": {"required": True, "schema": {"type": "string", "const": "no-store"}}}},
@@ -167,7 +173,7 @@ def create_app(
             "default": {"model": ErrorResponse, "description": "Route evaluation failed."},
         },
     )
-    def calculate_route(command: RouteRequest, response: Response) -> RouteResult:
+    def calculate_route(command: RouteRequest, request: Request, response: Response) -> RouteResult | JSONResponse:
         incident = store.get(command.incident_id)
         if incident is None:
             raise ApiError(404, "incident_not_found", "The requested incident was not found.")
@@ -183,15 +189,27 @@ def create_app(
         status = orchestrator.status(job.forecast_id)
         clock = jobs.load_road_clock(job.forecast_id) if status is not None and status.status == "completed" else None
         if clock is None or clock.snapshot.inputs.scenario_id != job.scenario_id:
-            return RouteUnavailable(
+            clock = None
+            result = RouteUnavailable(
                 forecast_id=job.forecast_id, status="insufficient_data", warnings=route_warnings(margin_s),
                 reason="The completed forecast has no verified private Road Clock data.",
             )
-        if command.destination_id is not None and all(
-            item.destination_id != command.destination_id for item in clock.snapshot.destinations
-        ):
-            raise ApiError(404, "destination_not_found", "The requested destination was not found in the pinned forecast.")
-        return evaluate_route(command, clock, margin_s)
+            selected_margin = margin_s
+        else:
+            if command.destination_id is not None and all(
+                item.destination_id != command.destination_id for item in clock.snapshot.destinations
+            ):
+                raise ApiError(404, "destination_not_found", "The requested destination was not found in the pinned forecast.")
+            pinned_margin = clock.snapshot.evacuation_preview_margin_s
+            selected_margin = margin_s if pinned_margin is None else pinned_margin
+            result = evaluate_route(command, clock, selected_margin)
+        if preview and request.query_params.getlist("include_explanation") == ["true"]:
+            explanation = explain_route(command, clock, result, selected_margin)
+            return JSONResponse({
+                **result.model_dump(mode="json", exclude_none=True),
+                "explanation": explanation.model_dump(mode="json", exclude_none=True),
+            }, headers={"Cache-Control": "no-store"})
+        return result
 
     alert_errors = {422: {"model": ErrorResponse}, "default": {"model": ErrorResponse}}
 

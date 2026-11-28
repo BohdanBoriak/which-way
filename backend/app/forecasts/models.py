@@ -131,6 +131,7 @@ class ForecastSnapshot(BaseModel):
     initial: Observation
     destinations: tuple[Destination, ...]
     raster_hashes: dict[str, str]
+    evacuation_preview_margin_s: Annotated[float, Field(strict=True, ge=0, allow_inf_nan=False)] | None = None
 
     @model_validator(mode="after")
     def check_initial_observation(self) -> "ForecastSnapshot":

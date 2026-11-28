@@ -16,6 +16,7 @@ from jsonschema import Draft202012Validator, FormatChecker
 from referencing import Registry
 from referencing.jsonschema import DRAFT202012
 
+from app.engines.destinations import eligible_destination
 from app.forecasts.artifacts import Artifact, Publication, twice_signed_ring_area
 from app.geodata.models import Bounds, contains
 
@@ -37,18 +38,21 @@ class StagedForecast:
 
 
 @lru_cache(maxsize=1)
-def _validators() -> tuple[Draft202012Validator, Draft202012Validator]:
+def _validators() -> dict[str, Draft202012Validator]:
     root = files("app.forecasts").joinpath("schemas")
-    names = ("forecast-manifest.schema.json", "geojson.schema.json")
+    names = (
+        "forecast-manifest.schema.json", "geojson.schema.json",
+        "forecast-manifest-1.1.schema.json", "evacuation-layers.schema.json",
+    )
     base = "https://which-way.invalid/schemas/"
     registry = Registry().with_resources(
         (base + name, DRAFT202012.create_resource(json.loads(root.joinpath(name).read_bytes())))
         for name in names
     )
-    return tuple(
-        Draft202012Validator({"$ref": base + name}, registry=registry, format_checker=FormatChecker())
+    return {
+        name: Draft202012Validator({"$ref": base + name}, registry=registry, format_checker=FormatChecker())
         for name in names
-    )
+    }
 
 
 def _link(path: Path) -> bool:
@@ -109,13 +113,15 @@ def _check_geometry(geometry: dict, bounds: Bounds) -> None:
 
 
 def _validate(directory: Path, publication: Publication) -> dict[str, str]:
-    manifest_validator, geojson_validator = _validators()
+    validators = _validators()
     paths = _files(directory)
     # Parse and fingerprint the same bytes, so the receipt attests what was validated.
     manifest_bytes = paths[MANIFEST].read_bytes()
     receipt = {MANIFEST: hashlib.sha256(manifest_bytes).hexdigest()}
     manifest = json.loads(manifest_bytes)
-    manifest_validator.validate(manifest)
+    version = publication.manifest_version
+    manifest_schema = "forecast-manifest-1.1.schema.json" if version == "1.1" else "forecast-manifest.schema.json"
+    validators[manifest_schema].validate(manifest)
     config = publication.config
     if (
         manifest["forecast_id"] != publication.forecast_id or manifest["incident_id"] != publication.incident_id
@@ -128,6 +134,36 @@ def _validate(directory: Path, publication: Publication) -> dict[str, str]:
     west, south, east, north = manifest["bounds"]
     if west >= east or south >= north:
         raise ArtifactValidationError("Forecast bounds must have positive extent.")
+    deadline_snapshot = publication.deadline_snapshot
+    node_positions = {}
+    road_positions = {}
+    destinations = {}
+    if deadline_snapshot is not None:
+        inputs = deadline_snapshot.inputs
+        if inputs.scenario_type != manifest["scenario_type"] or tuple(manifest["bounds"]) != inputs.bounds:
+            raise ArtifactValidationError("Manifest geography differs from the deadline snapshot.")
+        node_positions = {node.node_id: node.position for node in inputs.road_network.nodes}
+        road_positions = {edge.edge_id: edge.coordinates for edge in inputs.road_network.edges}
+        destinations = {item.destination_id: item.model_dump(mode="json") for item in deadline_snapshot.destinations}
+        by_role = {layer["role"]: layer for layer in manifest["layers"]}
+        if (
+            not {"road_clock", "evacuation_deadlines"} <= by_role.keys()
+            or "critical_roads" in by_role or "analytics" in manifest
+            or bool(destinations) != ("evacuation_points" in by_role)
+        ):
+            raise ArtifactValidationError("The preview requires Road Clock and evacuation deadlines.")
+        deadline_layer = by_role["evacuation_deadlines"]
+        road_layer = by_role["road_clock"]
+        destination_sources = {
+            item.source for item in deadline_snapshot.destinations if eligible_destination(item, inputs.scenario_type)
+        }
+        expected_provenance = ["synthetic" if inputs.scenario_type == "synthetic" else "modeled"]
+        if (
+            set(deadline_layer["source_ids"]) != (set(road_layer["source_ids"]) | destination_sources)
+            or deadline_layer["provenance"] != expected_provenance or road_layer["provenance"] != expected_provenance
+            or deadline_layer["url"] != publication.url_prefix + "evacuation-deadlines.geojson"
+        ):
+            raise ArtifactValidationError("The deadline layer source, provenance or URL differs from the preview profile.")
     source_ids = set()
     for source in manifest["sources"]:
         acquired = datetime.fromisoformat(source["observed_at"])
@@ -149,10 +185,14 @@ def _validate(directory: Path, publication: Publication) -> dict[str, str]:
             raise ArtifactValidationError("Layer URLs must resolve to distinct files in this forecast.")
         encoded = paths[name].read_bytes()
         layer_data = json.loads(encoded)
-        geojson_validator.validate(layer_data)
+        layer_schema = "evacuation-layers.schema.json" if role == "evacuation_deadlines" else "geojson.schema.json"
+        validators[layer_schema].validate(layer_data)
         if layer_data["forecast_id"] != publication.forecast_id or layer_data["role"] != role:
             raise ArtifactValidationError("Layer forecast ID or role differs from the manifest.")
-        identity_key = {"observations": "observation_id", "road_clock": "edge_id", "evacuation_points": "destination_id"}.get(role)
+        identity_key = {
+            "observations": "observation_id", "road_clock": "edge_id", "evacuation_points": "destination_id",
+            "evacuation_deadlines": "node_id",
+        }.get(role)
         feature_ids = set()
         for item in layer_data["features"]:
             props = item["properties"]
@@ -179,8 +219,28 @@ def _validate(directory: Path, publication: Publication) -> dict[str, str]:
                     raise ArtifactValidationError("A hazard frame is outside the agreed forecast grid.")
             elif role == "road_clock":
                 _check_clock(props, config.reference_time, config.horizon_s)
-            elif role == "evacuation_points" and props["source"] not in layer["source_ids"]:
-                raise ArtifactValidationError("A destination source is absent from its layer.")
+                if road_positions and tuple(map(tuple, item["geometry"]["coordinates"])) != road_positions.get(props["edge_id"]):
+                    raise ArtifactValidationError("A directed Road Clock geometry differs from the deadline snapshot.")
+            elif role == "evacuation_deadlines":
+                if tuple(item["geometry"]["coordinates"]) != node_positions.get(props["node_id"]):
+                    raise ArtifactValidationError("A deadline node differs from the directed snapshot graph.")
+                if props["latest_departure_time"] is not None:
+                    departure = datetime.fromisoformat(props["latest_departure_time"])
+                    if not config.reference_time <= departure <= config.reference_time + timedelta(seconds=config.horizon_s):
+                        raise ArtifactValidationError("A deadline falls outside the forecast window.")
+            elif role == "evacuation_points":
+                if props["source"] not in layer["source_ids"]:
+                    raise ArtifactValidationError("A destination source is absent from its layer.")
+                if deadline_snapshot is not None and (
+                    {**props, "position": item["geometry"]} != destinations.get(props["destination_id"])
+                ):
+                    raise ArtifactValidationError("A destination differs from the deadline snapshot.")
+        if (role == "evacuation_deadlines" and feature_ids != node_positions.keys()) or (
+            role == "road_clock" and road_positions and feature_ids != road_positions.keys()
+        ) or (
+            role == "evacuation_points" and deadline_snapshot is not None and feature_ids != destinations.keys()
+        ):
+            raise ArtifactValidationError("The preview layer does not cover the complete directed snapshot graph.")
         receipt[name] = hashlib.sha256(encoded).hexdigest()
     if paths.keys() != receipt.keys():
         raise ArtifactValidationError("The bundle contains files absent from its manifest.")

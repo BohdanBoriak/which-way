@@ -27,12 +27,54 @@ class Transition:
     edge: RoadEdge
     travel_s: Fraction
     latest_exit_s: Fraction | None
-    unknown: bool
+    exposure: RoadClockEdge
+
+    @property
+    def unknown(self) -> bool:
+        return self.exposure.availability_status == "unknown"
+
+    @property
+    def affected(self) -> bool:
+        return self.exposure.availability_status == "already_affected"
+
+
+def driving_transitions(
+    graph: RoadNetwork, exposures: tuple[RoadClockEdge, ...], margin_s: float,
+) -> tuple[Transition, ...] | None:
+    """Use the same directed access, independent restrictions and exact deadlines for each search."""
+    if not isfinite(margin_s) or margin_s < 0:
+        return None
+    clock = {item.edge_id: item for item in exposures}
+    if len(clock) != len(exposures) or clock.keys() != {edge.edge_id for edge in graph.edges}:
+        return None
+    margin = Fraction(margin_s)
+    transitions = []
+    for edge in sorted(graph.edges, key=lambda item: item.edge_id):
+        if not isfinite(edge.travel_time_s) or edge.travel_time_s <= 0:
+            return None
+        exposure = clock[edge.edge_id]
+        if exposure.burned_area_restricted or not allows_driving(edge):
+            continue
+        latest_exit_s = None
+        if exposure.availability_status == "predicted_affected":
+            lower = exposure.lower_bound_s
+            if lower is None or not isfinite(lower) or lower < 0:
+                return None
+            latest_exit_s = Fraction(lower) - margin
+        transitions.append(Transition(edge, Fraction(edge.travel_time_s), latest_exit_s, exposure))
+    return tuple(transitions)
+
+
+def outgoing_from(transitions: tuple[Transition, ...]) -> dict[str, list[Transition]]:
+    outgoing: dict[str, list[Transition]] = defaultdict(list)
+    for transition in transitions:
+        outgoing[transition.edge.from_node_id].append(transition)
+    return outgoing
 
 
 def _search(
     outgoing: dict[str, list[Transition]], origin: str, goals: set[str], departure_s: Fraction,
-    horizon_s: int | None,
+    horizon_s: int | None, *, use_deadlines: bool = True,
 ) -> tuple[str, Fraction, dict[str, str]] | None:
     queue = [(departure_s, origin)]
     earliest = {origin: departure_s}
@@ -47,7 +89,7 @@ def _search(
             exit_s = entry_s + transition.travel_s
             if horizon_s is not None and (transition.unknown or exit_s > horizon_s):
                 continue
-            if transition.latest_exit_s is not None and exit_s >= transition.latest_exit_s:
+            if use_deadlines and transition.latest_exit_s is not None and exit_s >= transition.latest_exit_s:
                 continue
             edge = transition.edge
             current = earliest.get(edge.to_node_id)
@@ -58,10 +100,7 @@ def _search(
     return None
 
 
-def _replay(
-    graph: RoadNetwork, clock: dict[str, RoadClockEdge], previous: dict[str, str],
-    origin: str, goal: str, departure_s: Fraction, expected_arrival_s: Fraction, horizon_s: int, margin_s: Fraction,
-) -> RoutePath | None:
+def reconstruct(graph: RoadNetwork, previous: dict[str, str], origin: str, goal: str) -> tuple[RoadEdge, ...] | None:
     chain: list[RoadEdge] = []
     by_id = {edge.edge_id: edge for edge in graph.edges}
     node = goal
@@ -71,12 +110,20 @@ def _replay(
             return None
         chain.append(edge)
         node = edge.from_node_id
-    if not chain:
+    return tuple(reversed(chain)) if chain else None
+
+
+def _replay(
+    graph: RoadNetwork, clock: dict[str, RoadClockEdge], previous: dict[str, str],
+    origin: str, goal: str, departure_s: Fraction, expected_arrival_s: Fraction, horizon_s: int, margin_s: Fraction,
+) -> RoutePath | None:
+    chain = reconstruct(graph, previous, origin, goal)
+    if chain is None:
         return None
-    chain.reverse()
 
     positions = {item.node_id: item.position for item in graph.nodes}
     coordinates = [positions[origin]]
+    node = origin
     exit_s = departure_s
     minimum_margin_s = None
     for edge in chain:
@@ -119,35 +166,27 @@ def earliest_route(
     departure_s: Fraction, horizon_s: int, margin_s: float,
 ) -> RoutePath | Literal["no_route", "insufficient_data"]:
     """Search the sealed Road Clock graph and recheck the chosen path in forward order."""
-    if not 0 <= departure_s <= horizon_s or not goals or origin in goals or not isfinite(margin_s) or margin_s < 0:
+    if not 0 <= departure_s <= horizon_s or not goals or origin in goals:
         return "insufficient_data"
-    clock = {item.edge_id: item for item in exposures}
-    if len(clock) != len(exposures) or clock.keys() != {edge.edge_id for edge in graph.edges}:
+    transitions = driving_transitions(graph, exposures, margin_s)
+    if transitions is None:
         return "insufficient_data"
-
-    margin = Fraction(margin_s)
-    outgoing: dict[str, list[Transition]] = defaultdict(list)
-    for edge in sorted(graph.edges, key=lambda item: item.edge_id):
-        if not isfinite(edge.travel_time_s) or edge.travel_time_s <= 0:
-            return "insufficient_data"
-        exposure = clock[edge.edge_id]
-        if exposure.burned_area_restricted or exposure.availability_status == "already_affected" or not allows_driving(edge):
-            continue
-        latest_exit_s = None
-        if exposure.availability_status == "predicted_affected":
-            if exposure.lower_bound_s is None or not isfinite(exposure.lower_bound_s) or exposure.lower_bound_s < 0:
-                return "insufficient_data"
-            latest_exit_s = Fraction(exposure.lower_bound_s) - margin
-        outgoing[edge.from_node_id].append(Transition(
-            edge, Fraction(edge.travel_time_s), latest_exit_s, exposure.availability_status == "unknown",
-        ))
+    outgoing = outgoing_from(tuple(transition for transition in transitions if not transition.affected))
 
     result = _search(outgoing, origin, goals, departure_s, horizon_s)
     if result is not None:
         goal, arrival_s, previous = result
-        return _replay(graph, clock, previous, origin, goal, departure_s, arrival_s, horizon_s, margin) or "insufficient_data"
+        clock = {item.edge_id: item for item in exposures}
+        return _replay(graph, clock, previous, origin, goal, departure_s, arrival_s, horizon_s, Fraction(margin_s)) or "insufficient_data"
 
     # Relax only the sources of uncertainty. Known deadlines, restrictions and directions still apply.
     if _search(outgoing, origin, goals, departure_s, None) is not None:
         return "insufficient_data"
     return "no_route"
+
+
+def baseline_path(
+    graph: RoadNetwork, transitions: tuple[Transition, ...], origin: str, goal: str, departure_s: Fraction,
+) -> tuple[RoadEdge, ...] | None:
+    search = _search(outgoing_from(transitions), origin, {goal}, departure_s, None, use_deadlines=False)
+    return reconstruct(graph, search[2], origin, goal) if search is not None else None
