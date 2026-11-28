@@ -34,6 +34,7 @@ const container = ref<HTMLDivElement | null>(null)
 const map = shallowRef<MapLibreMap | null>(null)
 const error = ref<string | null>(null)
 const basemapNotice = ref(false)
+let initialStyleTimer: number | undefined
 watch(() => props.centered, (centered) => {
   const instance = map.value
   if (!instance) return
@@ -77,7 +78,16 @@ onMounted(() => {
     })
     if (props.dark) instance.touchZoomRotate.disableRotation()
     instance.addControl(new NavigationControl({ showCompass: !props.dark }), 'top-right')
+    function useBackground() {
+      if (mapLoaded || backgroundOnly) return
+      window.clearTimeout(initialStyleTimer)
+      backgroundOnly = true
+      basemapNotice.value = true
+      instance.setStyle(backgroundStyle, { diff: false })
+    }
+    if (!props.offline) initialStyleTimer = window.setTimeout(useBackground, 8000)
     instance.on('load', () => {
+      window.clearTimeout(initialStyleTimer)
       mapLoaded = true
       error.value = null
       emit('ready', instance)
@@ -88,9 +98,7 @@ onMounted(() => {
         error.value = 'The map could not be loaded.'
         return
       }
-      backgroundOnly = true
-      basemapNotice.value = true
-      instance.setStyle(backgroundStyle, { diff: false })
+      useBackground()
     })
     map.value = instance
   } catch (cause) {
@@ -100,6 +108,7 @@ onMounted(() => {
 })
 
 onBeforeUnmount(() => {
+  window.clearTimeout(initialStyleTimer)
   map.value?.remove()
   map.value = null
 })

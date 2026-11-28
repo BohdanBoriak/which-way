@@ -7,6 +7,16 @@ const dataTarget = process.env.WHICH_WAY_DATA_TARGET ?? apiTarget
 
 export default defineConfig(({ mode }) => ({
   plugins: [vue(), ...(mode === 'mock' ? [mockServer()] : [])],
+  build: {
+    rolldownOptions: {
+      output: {
+        // Release Nginx serves .js as JavaScript, but serves .mjs as application/octet-stream.
+        assetFileNames: (asset) => asset.names.some((name) => name.endsWith('maplibre-gl-worker.mjs'))
+          ? 'assets/maplibre-gl-worker-[hash].js'
+          : 'assets/[name]-[hash][extname]',
+      },
+    },
+  },
   server: {
     proxy: mode === 'mock' ? undefined : {
       '/api/': { target: apiTarget, changeOrigin: true },
