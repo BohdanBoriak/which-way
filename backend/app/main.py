@@ -9,6 +9,10 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ValidationError
 
+from app.alerts.camf import DEMO_WARNING, CamfError, decode_alert, encode_alert
+from app.alerts.models import (
+    AlertFromPayload, AlertValidation, DecodeAlertRequest, DecodeAlertResult, EncodeAlertRequest, EncodeAlertResult,
+)
 from app.config import private_storage, public_artifacts_storage, routing_margin_s
 from app.engines.contracts import Engines
 from app.engines.detection import detect
@@ -188,6 +192,34 @@ def create_app(
         ):
             raise ApiError(404, "destination_not_found", "The requested destination was not found in the pinned forecast.")
         return evaluate_route(command, clock, margin_s)
+
+    alert_errors = {422: {"model": ErrorResponse}, "default": {"model": ErrorResponse}}
+
+    @app.post("/api/alerts/encode", operation_id="encodeAlert", tags=["Galileo EWSS"], responses=alert_errors)
+    def encode_demo_alert(command: EncodeAlertRequest) -> EncodeAlertResult:
+        alert = command.alert
+        try:
+            result = encode_alert(alert.area.to_ellipse(), alert.onset_time, alert.duration_s, command.reference_time)
+        except CamfError as error:
+            raise ApiError(422, "invalid_camf", str(error)) from error
+        return EncodeAlertResult(
+            specification_version=command.specification_version, demonstration_only=True,
+            encoded_message=result.encoded_message, validation=AlertValidation(status="valid", warnings=result.warnings),
+        )
+
+    @app.post("/api/alerts/decode", operation_id="decodeAlert", tags=["Galileo EWSS"], responses=alert_errors)
+    def decode_demo_alert(command: DecodeAlertRequest) -> DecodeAlertResult:
+        try:
+            result = decode_alert(command.encoded_message, command.reference_time)
+        except CamfError as error:
+            raise ApiError(422, "invalid_camf", "The demonstration message is not a supported CAMF payload.") from error
+        return DecodeAlertResult(
+            specification_version=command.specification_version, demonstration_only=True,
+            alert=AlertFromPayload.from_decoded(result),
+            validation=AlertValidation(status="valid", warnings=(
+                DEMO_WARNING, "Decoded geometry has CAMF quantization. The onset is relative to the supplied reference week.",
+            )),
+        )
 
     return app
 
