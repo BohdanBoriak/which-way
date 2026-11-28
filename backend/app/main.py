@@ -9,7 +9,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ValidationError
 
-from app.config import private_storage, public_artifacts_storage
+from app.config import private_storage, public_artifacts_storage, routing_margin_s
 from app.engines.contracts import Engines
 from app.engines.detection import detect
 from app.engines.forecast import forecast
@@ -20,6 +20,7 @@ from app.forecasts.publisher import ForecastPublisher
 from app.forecasts.repository import ForecastRepository, JobConflict
 from app.geodata.models import EntityId
 from app.incidents import CreateIncident, Incident, IncidentStore
+from app.routes import RouteRequest, RouteResult, RouteUnavailable, evaluate_route, route_warnings
 from app.scenarios import ScenarioDetail, ScenarioSummary, load_scenarios
 
 
@@ -38,9 +39,10 @@ class ApiError(Exception):
         self.detail = ErrorDetail(code=code, message=message)
 
 
-def _error_response(error: ApiError) -> JSONResponse:
+def _error_response(request: Request, error: ApiError) -> JSONResponse:
     return JSONResponse(
-        status_code=error.status_code, content=ErrorResponse(error=error.detail).model_dump()
+        status_code=error.status_code, content=ErrorResponse(error=error.detail).model_dump(),
+        headers={"Cache-Control": "no-store"} if request.url.path == "/api/routes" else None,
     )
 
 
@@ -58,6 +60,7 @@ def create_app(
     store = IncidentStore(storage / "incidents.sqlite3")
     jobs = ForecastRepository(store.database)
     orchestrator = ForecastOrchestrator(jobs, ForecastPublisher(artifacts), engines or Engines(detect, forecast, plan))
+    margin_s = routing_margin_s()
     client_errors = {404: {"model": ErrorResponse}, 422: {"model": ErrorResponse}}
 
     @asynccontextmanager
@@ -73,12 +76,12 @@ def create_app(
     app = FastAPI(title="WHICH WAY", version="0.1.0", lifespan=lifespan)
 
     @app.exception_handler(ApiError)
-    async def handle_api_error(_: Request, error: ApiError) -> JSONResponse:
-        return _error_response(error)
+    async def handle_api_error(request: Request, error: ApiError) -> JSONResponse:
+        return _error_response(request, error)
 
     @app.exception_handler(RequestValidationError)
-    async def handle_invalid_request(_: Request, __: RequestValidationError) -> JSONResponse:
-        return _error_response(ApiError(422, "invalid_request", "Check the request fields and types."))
+    async def handle_invalid_request(request: Request, _: RequestValidationError) -> JSONResponse:
+        return _error_response(request, ApiError(422, "invalid_request", "Check the request fields and types."))
 
     @app.get("/api/health", operation_id="getHealth", tags=["System"])
     def health() -> HealthResponse:
@@ -150,6 +153,41 @@ def create_app(
             raise ApiError(404, "forecast_not_found", "The requested forecast was not found.")
         response.headers["Cache-Control"] = "no-store"
         return status
+
+    @app.post(
+        "/api/routes", operation_id="calculateRoute", tags=["Routing"], response_model_exclude_none=True,
+        responses={
+            **client_errors,
+            200: {"headers": {"Cache-Control": {"required": True, "schema": {"type": "string", "const": "no-store"}}}},
+            409: {"model": ErrorResponse, "description": "The forecast has not completed or belongs to a different incident."},
+            "default": {"model": ErrorResponse, "description": "Route evaluation failed."},
+        },
+    )
+    def calculate_route(command: RouteRequest, response: Response) -> RouteResult:
+        incident = store.get(command.incident_id)
+        if incident is None:
+            raise ApiError(404, "incident_not_found", "The requested incident was not found.")
+        job = jobs.get(command.forecast_id)
+        if job is None:
+            raise ApiError(404, "forecast_not_found", "The requested forecast was not found.")
+        if job.incident_id != incident.incident_id or job.scenario_id != incident.scenario_id:
+            raise ApiError(409, "forecast_incident_mismatch", "The forecast does not belong to the requested incident.")
+        if job.status != "completed":
+            raise ApiError(409, "forecast_not_completed", "Route evaluation requires a completed forecast.")
+
+        response.headers["Cache-Control"] = "no-store"
+        status = orchestrator.status(job.forecast_id)
+        clock = jobs.load_road_clock(job.forecast_id) if status is not None and status.status == "completed" else None
+        if clock is None or clock.snapshot.inputs.scenario_id != job.scenario_id:
+            return RouteUnavailable(
+                forecast_id=job.forecast_id, status="insufficient_data", warnings=route_warnings(margin_s),
+                reason="The completed forecast has no verified private Road Clock data.",
+            )
+        if command.destination_id is not None and all(
+            item.destination_id != command.destination_id for item in clock.snapshot.destinations
+        ):
+            raise ApiError(404, "destination_not_found", "The requested destination was not found in the pinned forecast.")
+        return evaluate_route(command, clock, margin_s)
 
     return app
 

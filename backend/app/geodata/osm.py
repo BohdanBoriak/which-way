@@ -55,6 +55,13 @@ def _directions(tags: dict[str, str]) -> tuple[str, ...]:
     return ()
 
 
+def allows_driving(edge: RoadEdge) -> bool:
+    """Check access on a prepared directed edge using the importer rules."""
+    # Imported OSM IDs retain the way direction. Other snapshots supply tags in edge direction.
+    direction = edge.edge_id.rsplit("_", 1)[-1] if edge.osm_way_id is not None else "forward"
+    return edge.tags.get("area") != "yes" and direction in _directions(edge.tags) and _allowed(edge.tags, direction)
+
+
 def _maxspeed_kph(value: str) -> float | None:
     match = re.fullmatch(r"([0-9]+(?:\.[0-9]+)?)\s*(km/h|kph|mph)?", value.strip())
     if match is None:

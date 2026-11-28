@@ -54,11 +54,15 @@ class ForecastJob:
 @dataclass(frozen=True)
 class StoredRoadClock:
     forecast_id: str
-    graph: RoadNetwork
+    snapshot: ForecastSnapshot
     edges: tuple[RoadClockEdge, ...]
     metadata: RoadClockMetadata
     reference_time: datetime
     horizon_s: int
+
+    @property
+    def graph(self) -> RoadNetwork:
+        return self.snapshot.inputs.road_network
 
 
 def _road_clock_digest(forecast_id: str, snapshot_json: str, request_json: str, result_json: str) -> str:
@@ -265,8 +269,7 @@ class ForecastRepository:
         except ValueError:
             return None
         return StoredRoadClock(
-            forecast_id, snapshot.inputs.road_network, record.edges, record.metadata,
-            record.reference_time, record.horizon_s,
+            forecast_id, snapshot, record.edges, record.metadata, record.reference_time, record.horizon_s,
         )
 
     def complete(self, forecast_id: str, manifest_url: str) -> None:
