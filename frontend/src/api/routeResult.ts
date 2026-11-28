@@ -45,7 +45,8 @@ export function parseRouteResult(value: unknown, request: RouteRequest): RouteRe
   }
   const invalid = () => new ApiError('The route response could not be verified.')
   if (!result || result.forecast_id !== request.forecast_id
-    || !Array.isArray(result.warnings) || !result.warnings.every(nonempty)) throw invalid()
+    || !Array.isArray(result.warnings) || !result.warnings.every(nonempty)
+    || (result.origin_attachment_m !== undefined && !nonnegative(result.origin_attachment_m))) throw invalid()
 
   if (result.status === 'no_route' || result.status === 'insufficient_data') {
     if (!nonempty(result.reason) || result.geometry !== undefined) throw invalid()

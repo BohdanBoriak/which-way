@@ -13,7 +13,7 @@ const props = withDefaults(defineProps<{
   data?: ForecastData; bounds?: Bounds; offset: number; roadOffset?: number; route?: LineString
   destination?: Destination; label: string; navigation?: boolean; dark?: boolean; active?: boolean
   deadlineTime?: string; deadlineNode?: string
-  visibility?: boolean; selecting?: boolean
+  visibility?: boolean; selecting?: boolean; access?: LineString
 }>(), { active: true })
 const emit = defineEmits<{ selectDeadline: [nodeId: string]; ready: []; selectPosition: [position: Position]; frame: [offset: number] }>()
 const map = shallowRef<MapLibreMap>()
@@ -91,7 +91,7 @@ watch([map, () => props.visibility, showHazard, showRoads, showRoute, showDestin
   for (const [ids, visible] of [
     [['hazard', 'navigation-hazard-hatch', 'navigation-hazard-outline', 'future-hazard-hatch', 'future-hazard-outline'], hazard],
     [['road-clock'], roads],
-    [['route-outline', 'route', 'navigation-origin'], route],
+    [['route-access', 'route-outline', 'route', 'navigation-origin'], route],
     [['destinations'], destinations],
     [['observation-area', 'observation-point'], observations],
   ] as const) {
@@ -110,10 +110,10 @@ watch([map, () => props.selecting], ([instance, selecting]) => {
 })
 
 watch([map, () => props.data, () => props.bounds, () => props.offset, () => props.roadOffset, () => props.route, bearing,
-  () => props.deadlineTime, () => props.deadlineNode, () => props.visibility], () => {
+  () => props.deadlineTime, () => props.deadlineNode, () => props.visibility, () => props.access], () => {
   map.value?.getSource<GeoJSONSource>(forecastSource)?.setData(
     mapFeatures(props.data, props.offset, props.route, props.data ? undefined : props.bounds, bearing.value,
-      props.roadOffset, props.deadlineTime, props.deadlineNode, props.visibility),
+      props.roadOffset, props.deadlineTime, props.deadlineNode, props.visibility, props.access),
   )
 })
 

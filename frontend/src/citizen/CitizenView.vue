@@ -3,7 +3,7 @@ import LanguageSwitch from '../shared/LanguageSwitch.vue'
 import { language, tr } from '../shared/locale'
 import { computed, defineAsyncComponent, defineComponent, h, nextTick, ref, toRef, useTemplateRef, watch } from 'vue'
 import { useRoute } from 'vue-router'
-import type { Destination, Position } from '../api/types'
+import type { Destination, LineString, Position } from '../api/types'
 import ModeStatus from '../shared/ModeStatus.vue'
 import MapDialog from '../shared/MapDialog.vue'
 import ScenarioNotice from '../shared/ScenarioNotice.vue'
@@ -57,7 +57,7 @@ const linkError = computed(() => {
     : 'This link has an invalid incident ID. Open a current link from the Operator Dashboard.'
 })
 const {
-  incident, scenario, forecast, offset, routeDeparture, verifiedAt, origins, start, departure, destination, destinations,
+  incident, scenario, forecast, offset, routeDeparture, routeOrigin, verifiedAt, origins, start, departure, destination, destinations,
   currentScenario, syntheticScenario, manualPosition, locating, locationError, canLocate, point, route, loading, routing,
   loadError, routeError, state, action, dispatch, refresh, calculate, confirmManual,
 } = useCitizen(incidentId, demoAlert, toRef(props, 'demonstration'))
@@ -85,6 +85,15 @@ const routeFound = computed(() => {
   if (state.value !== 'route_available' && state.value !== 'evacuating') return undefined
   return route.value?.status === 'route_found' ? route.value : undefined
 })
+// Dashed straight line from the chosen point to the attached road node. It is not part of the evaluated route.
+const routeAccess = computed<LineString | undefined>(() => {
+  const start = routeFound.value?.geometry.coordinates[0]
+  const chosen = routeOrigin.value?.coordinates
+  return routeFound.value?.origin_attachment_m !== undefined && start && chosen
+    ? { type: 'LineString', coordinates: [chosen, start] } : undefined
+})
+// Off-graph starts can be chosen on the map for live incidents and historical replays.
+const mapStartAvailable = computed(() => currentScenario.value || (!trainingScenario.value && !syntheticScenario.value))
 const visibleForecast = computed(() => action.value.forecastReady && action.value.connected && !action.value.stale ? forecast.value : undefined)
 const showMap = computed(() => Boolean(incident.value && (props.demonstration ? visibleForecast.value : scenario.value || visibleForecast.value)
   && state.value !== 'assistance_required' && state.value !== 'alert_received'))
@@ -95,7 +104,7 @@ const needsRouteInputs = computed(() =>
   && ['location_required', 'route_invalidated', 'no_route', 'insufficient_data'].includes(state.value),
 )
 const canRequestRoute = computed(() => currentScenario.value ? canLocate || Boolean(manualPosition.value) : Boolean(point.value && departure.value))
-const routeStartLabel = computed(() => manualPosition.value && currentScenario.value ? 'Selected map point'
+const routeStartLabel = computed(() => manualPosition.value && (currentScenario.value || start.value === 'manual') ? 'Selected map point'
   : currentScenario.value ? 'Confirmed GPS position' : origins.value.find(({ id }) => id === start.value)?.name ?? 'Starting position')
 const routeGuidance = computed(() => showingSteps.value && routeFound.value ? [
   tr('Start at {position}.', { position: tr(routeStartLabel.value) }),
@@ -124,10 +133,23 @@ const copy = computed(() => {
   return guidance[state.value]
 })
 
+const numberedMessages = [
+  /^The configured (\d+(?:\.\d+)?) s temporal margin is a demonstration assumption without empirical validation\.$/,
+  /^Start attached to the nearest road node (\d+) m away; the access leg to it is not evaluated against the hazard\.$/,
+  /^The origin is outside the road network: no drivable road node lies within (\d+(?:\.\d+)?) m \(origin_outside_road_network\)\.$/,
+]
+const numberedTemplates = [
+  'The configured {seconds} s temporal margin is a demonstration assumption without empirical validation.',
+  'Start attached to the nearest road node {seconds} m away; the access leg to it is not evaluated against the hazard.',
+  'The origin is outside the road network: no drivable road node lies within {seconds} m (origin_outside_road_network).',
+]
+
 function routeWarning(warning: string) {
-  const margin = /^The configured (\d+(?:\.\d+)?) s temporal margin is a demonstration assumption without empirical validation\.$/.exec(warning)
-  return margin?.[1] ? tr('The configured {seconds} s temporal margin is a demonstration assumption without empirical validation.',
-    { seconds: margin[1] }) : tr(warning)
+  for (const [index, pattern] of numberedMessages.entries()) {
+    const value = pattern.exec(warning)?.[1]
+    if (value) return tr(numberedTemplates[index]!, { seconds: value })
+  }
+  return tr(warning)
 }
 
 function openHelp() {
@@ -215,7 +237,7 @@ watch(showMap, (visible) => { if (!visible) { mapReady.value = false; selectingS
           :title="tr(copy.title)"
           :duration="tr('{minutes} min {seconds} s', { minutes: Math.floor(routeFound.duration_s / 60), seconds: routeFound.duration_s % 60 })"
           :arrival="localTime(routeFound.estimated_arrival_time)" :confirming="state === 'evacuating'"
-          :warnings="!trainingLabel && Boolean(routeFound.warnings.length)" :guidance="routeGuidance"
+          :warnings="!trainingLabel && Boolean(routeFound.warnings.length)" :guidance="routeGuidance" :attachment="routeFound.origin_attachment_m"
           @steps="setSteps(true)" @close-steps="setSteps(false)" @begin="confirmRouteStart" @arrival="confirmArrival"
           @start="toggleStartOptions" @details="routeDetails?.open()" />
         <div v-if="arrived" class="calm-action-content calm-arrival">
@@ -279,7 +301,7 @@ watch(showMap, (visible) => { if (!visible) { mapReady.value = false; selectingS
             </template>
 
             <template v-if="needsRouteInputs">
-              <p v-if="route && route.status !== 'route_found'">{{ tr(route.reason) }}</p>
+              <p v-if="route && route.status !== 'route_found'">{{ routeWarning(route.reason) }}</p>
               <ul v-if="route && route.status !== 'route_found' && route.warnings.length" class="compact-list">
                 <li v-for="warning in route.warnings" :key="warning">{{ routeWarning(warning) }}</li>
               </ul>
@@ -322,14 +344,14 @@ watch(showMap, (visible) => { if (!visible) { mapReady.value = false; selectingS
             </template>
             <template v-if="needsRouteInputs || (editingStart && routeFound && currentScenario)">
               <p v-if="selectingStart" role="status">{{ tr('Select the starting point on the map.') }}</p>
-              <p v-else-if="currentScenario && manualPosition">{{ tr('Map starting point selected') }}</p>
+              <p v-else-if="manualPosition && (currentScenario || start === 'manual')">{{ tr('Map starting point selected') }}</p>
               <button v-if="currentScenario && canLocate" class="calm-primary" type="button" :disabled="routing || loading"
                 @click="requestRoute(true)">{{ tr(locating ? 'Confirming location…' : 'Use my location and check route') }}</button>
               <button v-if="!currentScenario || manualPosition" class="calm-primary" type="button"
                 :disabled="routing || loading || !canRequestRoute || selectingStart" @click="requestRoute()">
                 {{ tr('Find driving route') }}
               </button>
-              <button v-if="currentScenario && mapReady" ref="choose-start" type="button" :aria-pressed="selectingStart"
+              <button v-if="mapStartAvailable && mapReady" ref="choose-start" type="button" :aria-pressed="selectingStart"
                 @click="selectingStart = !selectingStart">
                 {{ tr(selectingStart ? 'Cancel' : 'Choose start on map') }}
               </button>
@@ -368,7 +390,7 @@ watch(showMap, (visible) => { if (!visible) { mapReady.value = false; selectingS
       <section v-if="showMap" id="citizen-map" class="calm-map-panel" :aria-label="tr('Evacuation map and forecast')">
         <ForecastMap class="calm-map" :label="tr('Evacuation map')" :data="arrived ? undefined : visibleForecast" :bounds="arrived ? undefined : scenario?.bounds"
           :offset="offset" :road-offset="routeRoadOffset" :route="routeFound?.geometry" :destination="arrived ? arrivedDestination : routeFound?.destination"
-          :selecting="selectingStart" @ready="mapReady = true" @select-position="useMapStart" navigation />
+          :access="routeAccess" :selecting="selectingStart" @ready="mapReady = true" @select-position="useMapStart" navigation />
         <p v-if="scenario && !routeFound && !arrived" class="calm-map-name">{{ scenario.name }}</p>
       </section>
       <ScenarioNotice class="calm-notice" :notice-key="showMap && visibleForecast && !arrived ? incidentId : undefined"

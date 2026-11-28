@@ -22,6 +22,8 @@ export function useCitizen(incidentId: Ref<string>, demoAlert = ref(false), demo
   const departure = ref('')
   const destination = ref('')
   const manualPosition = ref<Point>()
+  // The origin sent with the current route request, so the map can show an attached start's access leg.
+  const routeOrigin = ref<Point>()
   const locating = ref(false)
   const locationError = ref('')
   const loading = ref(false)
@@ -56,6 +58,7 @@ export function useCitizen(incidentId: Ref<string>, demoAlert = ref(false), demo
   function cancelRoute() {
     routeRequest?.abort()
     routeDeparture.value = ''
+    routeOrigin.value = undefined
     routeError.value = ''
     routing.value = false
     locating.value = false
@@ -142,6 +145,7 @@ export function useCitizen(incidentId: Ref<string>, demoAlert = ref(false), demo
       checkForecastWindow()
       if (controller.signal.aborted) return
       const departureTime = live ? new Date().toISOString() : fromUtcInput(departure.value)
+      routeOrigin.value = origin
       const result = await api.route({
         incident_id: current.incident_id, forecast_id: current.forecast_id,
         origin, departure_time: departureTime, travel_mode: 'driving',
@@ -337,7 +341,7 @@ export function useCitizen(incidentId: Ref<string>, demoAlert = ref(false), demo
   })
 
   return {
-    incident, scenario, forecast, offset, routeDeparture, verifiedAt, origins, start, departure, destination, destinations,
+    incident, scenario, forecast, offset, routeDeparture, routeOrigin, verifiedAt, origins, start, departure, destination, destinations,
     currentScenario, syntheticScenario, manualPosition, locating, locationError, canLocate, point, route, loading, routing,
     loadError, routeError, state, action, dispatch, refresh, calculate, confirmManual,
   }

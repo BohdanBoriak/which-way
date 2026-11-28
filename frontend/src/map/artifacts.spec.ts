@@ -18,6 +18,7 @@ import packagedManifestSchema from './schemas/forecast-manifest.schema.json?raw'
 import packagedPreviewSchema from './schemas/forecast-manifest-1.1.schema.json?raw'
 import packagedEvacuationSchema from './schemas/evacuation-layers.schema.json?raw'
 import { mapFeatures, roadLegend } from './layers'
+import type { LineString } from '../api/types'
 import { deadlineLegend } from './deadlines'
 
 const expected = { incident_id: 'incident_demo_01', forecast_id: 'forecast_demo_01', scenario_id: 'scenario_demo_01' }
@@ -67,6 +68,15 @@ describe('published forecast', () => {
       type: 'Feature', properties: { role: 'scenario_extent' },
       geometry: { type: 'LineString', coordinates: [[24, 49], [24.04, 49], [24.04, 49.04], [24, 49.04], [24, 49]] },
     }])
+  })
+
+  it('draws an attached start access leg only together with a route', () => {
+    const route: LineString = { type: 'LineString', coordinates: [[24.006, 49.01], [24.012, 49.011]] }
+    const access: LineString = { type: 'LineString', coordinates: [[24.0064, 49.0101], [24.006, 49.01]] }
+    const roles = (features: ReturnType<typeof mapFeatures>) => features.features.map(({ properties }) => properties?.role)
+    expect(roles(mapFeatures(undefined, 0, route, undefined, 10, 0, undefined, undefined, false, access)))
+      .toEqual(['route_access', 'route', 'route_origin'])
+    expect(roles(mapFeatures(undefined, 0, undefined, undefined, 10, 0, undefined, undefined, false, access))).toEqual([])
   })
 
   it('loads the four matching layers and changes hazard and Road Clock at the selected frame', async () => {

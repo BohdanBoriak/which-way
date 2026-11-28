@@ -12,6 +12,17 @@ describe('route response validation', () => {
     expect(parseRouteResult(cases[key].response, cases[key].request).status).toBe(key)
   })
 
+  it('accepts an attached origin distance and rejects an invalid one', () => {
+    const attached = cases.route_found_attached_origin
+    expect(parseRouteResult(attached.response, attached.request)).toMatchObject({ origin_attachment_m: 31.4 })
+    const unavailable = { ...cases.no_route.response, origin_attachment_m: 120 }
+    expect(parseRouteResult(unavailable, cases.no_route.request)).toMatchObject({ origin_attachment_m: 120 })
+    for (const value of [-1, '31', null, Number.NaN]) {
+      expect(() => parseRouteResult({ ...attached.response, origin_attachment_m: value }, attached.request)).toThrow('could not be verified')
+      expect(() => parseRouteResult({ ...unavailable, origin_attachment_m: value }, cases.no_route.request)).toThrow('could not be verified')
+    }
+  })
+
   it.each([
     { status: 'unknown' }, { warnings: [42] }, { geometry: { type: 'LineString', coordinates: [[200, 49], [24, 49]] } },
     { duration_s: -1 }, { estimated_arrival_time: '2026-11-27T12:11:00Z' },

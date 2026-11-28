@@ -37,7 +37,8 @@ export function initialRouteBearing(route?: LineString) {
 }
 
 export function mapFeatures(data: ForecastData | undefined, offset: number, route?: LineString, bounds?: Bounds,
-  bearing?: number, roadOffset = offset, deadlineTime?: string, deadlineNode?: string, futureHazards = false): FeatureCollection {
+  bearing?: number, roadOffset = offset, deadlineTime?: string, deadlineNode?: string, futureHazards = false,
+  access?: LineString): FeatureCollection {
   const collection: FeatureCollection = { type: 'FeatureCollection', features: [] }
   if (bounds) {
     const [west, south, east, north] = bounds
@@ -71,6 +72,8 @@ export function mapFeatures(data: ForecastData | undefined, offset: number, rout
       collection.features.push({ ...feature, properties })
     }
   }
+  // Straight access leg from an off-graph start to the attached road node. It is not part of the evaluated route.
+  if (route && access) collection.features.push({ type: 'Feature', geometry: access, properties: { role: 'route_access' } })
   if (route) {
     collection.features.push({ type: 'Feature', geometry: route, properties: { role: 'route' } })
     const origin = route.coordinates[0]
@@ -162,6 +165,11 @@ export function addForecastLayers(map: MapLibreMap, navigation = false, operator
   map.addLayer({
     id: 'road-clock', type: 'line', source, filter: ['==', ['get', 'role'], 'road_clock'],
     paint: { 'line-color': featureColor, 'line-width': 5 },
+  })
+  map.addLayer({
+    id: 'route-access', type: 'line', source, filter: ['==', ['get', 'role'], 'route_access'],
+    layout: { 'line-cap': 'round' },
+    paint: { 'line-color': navigation ? '#d8e6f2' : '#1468cb', 'line-width': 3, 'line-dasharray': [1.5, 2] },
   })
   map.addLayer({
     id: 'route-outline', type: 'line', source, filter: ['==', ['get', 'role'], 'route'],

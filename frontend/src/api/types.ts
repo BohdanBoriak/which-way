@@ -63,7 +63,9 @@ export type RouteRequest = {
   travel_mode: 'driving'
   destination_id?: string
 }
-export type RouteResult = { forecast_id: string; warnings: string[] } &
+// origin_attachment_m: straight-line metres from the requested origin to the graph node where the route starts.
+// Present only when the backend attached an off-graph origin. That access leg is not evaluated against the hazard.
+export type RouteResult = { forecast_id: string; warnings: string[]; origin_attachment_m?: number } &
   ({
     status: 'route_found'
     geometry: LineString

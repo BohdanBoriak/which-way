@@ -14,10 +14,12 @@ const found = cases.route_found.response as RouteResult
 const destination = cases.route_found.response.destination as Destination
 const citizenApi = vi.hoisted(() => ({
   incident: vi.fn(), scenario: vi.fn(), route: vi.fn(), artifacts: vi.fn(), confirmForecast: vi.fn(),
+  published: { destinations: undefined as Destination[] | undefined },
 }))
 vi.mock('../api/operations', () => ({ api: citizenApi }))
 vi.mock('../map/artifacts', () => ({
-  forecastDestinations: () => [destination], loadForecastData: citizenApi.artifacts, confirmPublishedForecast: citizenApi.confirmForecast,
+  forecastDestinations: () => citizenApi.published.destinations ?? [destination],
+  loadForecastData: citizenApi.artifacts, confirmPublishedForecast: citizenApi.confirmForecast,
 }))
 
 function deferred<T>() {
@@ -30,6 +32,7 @@ const mounted: Array<{ unmount: () => void }> = []
 afterEach(() => {
   for (const wrapper of mounted.splice(0)) wrapper.unmount()
   vi.resetAllMocks()
+  citizenApi.published.destinations = undefined
   vi.unstubAllGlobals()
   vi.useRealTimers()
 })
@@ -50,6 +53,26 @@ async function activeCitizen(published = manifest) {
 }
 
 describe('citizen routing', () => {
+  it('routes a historical replay from a manually chosen point and keeps the requested origin for the access leg', async () => {
+    if (found.status !== 'route_found') throw new Error('Expected a found route fixture')
+    const real = { ...destination, provenance: 'observed', verification_status: 'unverified' } as const
+    citizenApi.published.destinations = [real]
+    const state = await activeCitizen({ ...manifest, scenario_type: 'historical' })
+    state.confirmManual(24.0064, 49.0101)
+    expect(state.start.value).toBe('manual')
+    citizenApi.route.mockResolvedValueOnce({ ...found, destination: real, origin_attachment_m: 31.4 })
+    await state.calculate()
+    expect(citizenApi.route).toHaveBeenCalledWith(expect.objectContaining({
+      origin: { type: 'Point', coordinates: [24.0064, 49.0101] },
+    }), expect.anything())
+    expect(state.routeError.value).toBe('')
+    expect(state.route.value).toMatchObject({ status: 'route_found', origin_attachment_m: 31.4 })
+    expect(state.routeOrigin.value).toEqual({ type: 'Point', coordinates: [24.0064, 49.0101] })
+    state.confirmManual(24.01, 49.02)
+    expect(state.route.value).toBeUndefined()
+    expect(state.routeOrigin.value).toBeUndefined()
+  })
+
   it('refreshes the pinned forecast and ignores a late route from the old forecast', async () => {
     const state = await activeCitizen()
     const first = deferred<RouteResult>()
