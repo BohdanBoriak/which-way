@@ -88,9 +88,12 @@ watch(state, () => title.value?.focus({ preventScroll: true }), { flush: 'post' 
 </script>
 
 <template>
-  <div class="citizen-calm" :class="{ 'citizen-calm--demo': mockMode }">
+  <div class="citizen-calm citizen-calm--app" :class="{ 'citizen-calm--demo': mockMode }">
     <header class="calm-header">
-      <div><strong>WHICH WAY</strong><small>Human-Centered Evacuation Intelligence</small></div>
+      <div class="calm-brand">
+        <strong>WHICH WAY</strong>
+        <small v-if="mockMode || scenario?.scenario_type === 'synthetic'">Training scenario</small>
+      </div>
       <button type="button" @click="openHelp">Emergency help</button>
     </header>
     <ModeStatus v-if="mockMode">
@@ -98,140 +101,141 @@ watch(state, () => title.value?.focus({ preventScroll: true }), { flush: 'post' 
       <RouterLink :to="{ name: 'operator' }">Operator Dashboard</RouterLink>
       <div id="citizen-demo-options" />
     </ModeStatus>
-    <main class="calm-main" :class="{ 'calm-main--navigation': showMap }">
-      <div v-if="!mockMode" class="calm-meta">
-        <ModeStatus @retry="refresh" />
-        <span v-if="scenario?.scenario_type === 'synthetic'" class="demo-label">Synthetic scenario</span>
-      </div>
+    <main class="calm-main" :class="{ 'calm-main--navigation': showMap, 'calm-main--route': routeFound }">
       <section class="calm-card calm-action-card" :data-action-state="state" aria-labelledby="citizen-title">
-        <p v-if="routeFound && forecast" class="calm-hazard-label">Wildfire forecast</p>
-        <h1 id="citizen-title" ref="title" tabindex="-1">{{ copy.title }}</h1>
-        <p v-if="copy.description">{{ copy.description }}</p>
+        <div class="calm-action-content">
+          <p v-if="routeFound && forecast" class="calm-hazard-label"><span aria-hidden="true">⚠</span> Wildfire forecast</p>
+          <h1 id="citizen-title" ref="title" tabindex="-1">{{ copy.title }}</h1>
+          <p v-if="copy.description">{{ copy.description }}</p>
 
-        <template v-if="state === 'assistance_required'">
-          <button v-if="mockMode" class="calm-primary" type="button" @click="simulatedHelp = true">Simulate calling 112</button>
-          <a v-else class="calm-primary" href="tel:112">Call 112 in Ukraine</a>
-          <p v-if="simulatedHelp" role="status">Simulation only. No call was made.</p>
-          <button type="button" @click="dispatch({ type: 'assistance_changed', needed: false })">Return to incident</button>
-        </template>
+          <template v-if="state === 'assistance_required'">
+            <button v-if="mockMode" class="calm-primary" type="button" @click="simulatedHelp = true">Simulate calling 112</button>
+            <a v-else class="calm-primary" href="tel:112">Call 112 in Ukraine</a>
+            <p v-if="simulatedHelp" role="status">Simulation only. No call was made.</p>
+            <button type="button" @click="dispatch({ type: 'assistance_changed', needed: false })">Return to incident</button>
+          </template>
 
-        <template v-else-if="state === 'alert_received' && !linkError">
-          <strong v-if="action.demoAlert && !action.officialInstruction" class="demo-label">Simulated emergency alert</strong>
-          <button v-if="action.demoAlert && !action.officialInstruction" class="calm-primary" type="button"
-            @click="dispatch({ type: 'demo_alert_acknowledged' })">View incident instructions</button>
-        </template>
+          <template v-else-if="state === 'alert_received' && !linkError">
+            <strong v-if="action.demoAlert && !action.officialInstruction" class="demo-label">Simulated emergency alert</strong>
+            <button v-if="action.demoAlert && !action.officialInstruction" class="calm-primary" type="button"
+              @click="dispatch({ type: 'demo_alert_acknowledged' })">View incident instructions</button>
+          </template>
 
-        <template v-else>
-          <StatusMessage :loading="loading && !forecast" :error="linkError || loadError" />
+          <template v-else>
+            <StatusMessage :loading="loading && !forecast" :error="linkError || loadError" />
 
-          <template v-if="routeFound">
-            <dl class="metadata calm-route">
-              <dt>Destination</dt><dd>{{ routeFound.destination.name }} · {{ routeFound.destination.verification_status.replaceAll('_', ' ') }}</dd>
-              <dt>Estimated duration</dt><dd>{{ Math.floor(routeFound.duration_s / 60) }} min {{ routeFound.duration_s % 60 }} s</dd>
-              <dt>Estimated arrival</dt><dd>{{ localTime(routeFound.estimated_arrival_time) }} local time</dd>
-            </dl>
-            <p v-if="forecast && verifiedAt"><small>Experimental model · {{ forecast.manifest.scenario_type }} scenario ·
-              forecast created {{ new Date(forecast.manifest.created_at).toLocaleString() }} · last checked {{ localTime(verifiedAt) }}</small></p>
-            <details v-if="routeDeparture" class="calm-details">
-              <summary>Route data and timestamps</summary>
-              <p>Departure used for this calculation · {{ formatUtc(routeDeparture) }}</p>
-              <p>Estimated arrival · {{ formatUtc(routeFound.estimated_arrival_time) }}</p>
-              <p v-if="forecast">Forecast version <code>{{ forecast.manifest.forecast_id }}</code> · confirmed {{ formatUtc(verifiedAt) }}</p>
-              <ul v-if="forecast" class="compact-list">
-                <li v-for="source in forecast.manifest.sources" :key="source.source_id">
-                  {{ source.name }} · {{ source.provenance }} · observed {{ formatUtc(source.observed_at) }}
+            <template v-if="routeFound">
+              <dl class="calm-route">
+                <div><dt>Driving time</dt><dd>{{ Math.floor(routeFound.duration_s / 60) }} min {{ routeFound.duration_s % 60 }} s</dd></div>
+                <div><dt>Estimated arrival</dt><dd>{{ localTime(routeFound.estimated_arrival_time) }} local</dd></div>
+              </dl>
+              <ul v-if="routeFound.warnings.length" class="compact-list calm-warnings">
+                <li v-for="warning in routeFound.warnings" :key="warning">{{ warning }}</li>
+              </ul>
+              <details v-if="routeDeparture" class="calm-details">
+                <summary>Route and forecast details</summary>
+                <p>Destination · {{ routeFound.destination.name }} · {{ routeFound.destination.verification_status.replaceAll('_', ' ') }}</p>
+                <p>Departure used for this calculation · {{ formatUtc(routeDeparture) }}</p>
+                <p>Estimated arrival · {{ formatUtc(routeFound.estimated_arrival_time) }}</p>
+                <p v-if="forecast">Forecast version <code>{{ forecast.manifest.forecast_id }}</code> · {{ forecast.manifest.scenario_type }}
+                  · created {{ formatUtc(forecast.manifest.created_at) }} · confirmed {{ formatUtc(verifiedAt) }}</p>
+                <ul v-if="forecast" class="compact-list">
+                  <li v-for="source in forecast.manifest.sources" :key="source.source_id">
+                    {{ source.name }} · {{ source.provenance }} · observed {{ formatUtc(source.observed_at) }}
+                  </li>
+                </ul>
+              </details>
+            </template>
+
+            <template v-if="needsRouteInputs">
+              <p v-if="route && route.status !== 'route_found'">{{ route.reason }}</p>
+              <ul v-if="route && route.status !== 'route_found' && route.warnings.length" class="compact-list">
+                <li v-for="warning in route.warnings" :key="warning">{{ warning }}</li>
+              </ul>
+            </template>
+            <Teleport v-if="!currentScenario && (mockMode ? Boolean(forecast) : needsRouteInputs)" to="#citizen-demo-options" :disabled="!mockMode">
+              <details class="calm-details">
+                <summary>Demo and advanced route options</summary>
+                <div class="calm-fields">
+                <label class="field">Starting position
+                  <select v-model="start" required>
+                    <option value="" disabled>Select a starting position</option>
+                    <option v-for="origin in origins" :key="origin.id" :value="origin.id">{{ origin.name }} · synthetic</option>
+                    <option v-if="manualPosition" value="manual">Manually entered coordinates</option>
+                  </select>
+                </label>
+                <label class="field">Departure time (UTC)
+                  <input v-model="departure" type="datetime-local" step="1" required />
+                </label>
+                <small v-if="mockMode">Test departures · 12:05 route found · 12:15 no route · 12:35 insufficient data (UTC).</small>
+                <label class="field">Evacuation point
+                  <select v-model="destination">
+                    <option value="">Let the backend choose</option>
+                    <option v-for="item in destinations" :key="item.destination_id" :value="item.destination_id">
+                      {{ item.name }} · {{ item.verification_status.replaceAll('_', ' ') }}
+                    </option>
+                  </select>
+                </label>
+                </div>
+                <form class="calm-fields" @submit.prevent="confirmManual(Number(longitude), Number(latitude))">
+                  <label class="field">Longitude <input v-model.number="longitude" type="number" min="-180" max="180" step="any" required /></label>
+                  <label class="field">Latitude <input v-model.number="latitude" type="number" min="-90" max="90" step="any" required /></label>
+                  <button type="submit">Confirm coordinates</button>
+                </form>
+                <StatusMessage :error="locationError" />
+              </details>
+            </Teleport>
+            <template v-if="needsRouteInputs">
+              <p v-if="currentScenario"><small>{{ canLocate
+                ? 'Your browser requests location permission. Each route check uses a new position.'
+                : 'Location is unavailable here. Open this page in a secure browser to request a route.' }}</small></p>
+              <button class="calm-primary" type="button" :disabled="routing || loading || !canRequestRoute" @click="calculate">
+                {{ locating ? 'Confirming location…' : currentScenario ? 'Use my location and check route' : 'Find driving route' }}
+              </button>
+              <p><small>Driving only. Follow official instructions from emergency services.</small></p>
+            </template>
+            <StatusMessage :loading="routing" :error="routeError" />
+
+            <button v-if="incidentId && !routeFound && !needsRouteInputs && state !== 'arrived'" class="calm-primary"
+              type="button" :disabled="loading" @click="refresh">{{ loadError ? 'Retry incident' : 'Refresh incident' }}</button>
+          </template>
+          <p v-if="routeFound && verifiedAt" class="calm-freshness">Experimental model · checked {{ localTime(verifiedAt) }}</p>
+          <details v-if="visibleForecast" class="calm-details calm-map-details">
+            <summary>Forecast layers and times</summary>
+            <ForecastDetails v-model="offset" :data="visibleForecast" :lock-frame="Boolean(routeFound)" />
+          </details>
+
+          <details v-if="incident" class="calm-details">
+            <summary>Incident details</summary>
+            <p>Incident <code>{{ incident.incident_id }}</code> · {{ incident.status }}</p>
+            <p v-if="scenario">{{ scenario.name }}</p>
+            <template v-if="scenario && !forecast">
+              <h2>Demonstration starting positions</h2>
+              <ul v-if="origins.length" class="compact-list">
+                <li v-for="origin in origins" :key="origin.id">
+                  {{ origin.name }} · {{ origin.provenance }}<br />
+                  <small>Longitude {{ origin.position.coordinates[0] }}°, latitude {{ origin.position.coordinates[1] }}°</small>
                 </li>
               </ul>
-            </details>
-            <ul v-if="routeFound.warnings.length" class="compact-list">
-              <li v-for="warning in routeFound.warnings" :key="warning">{{ warning }}</li>
-            </ul>
-            <button v-if="state === 'route_available'" class="calm-primary" type="button"
-              @click="dispatch({ type: 'evacuation_started' })">Show route guidance</button>
-            <button v-else class="calm-primary" type="button"
-              @click="dispatch({ type: 'arrival_confirmed' })">Confirm arrival</button>
-          </template>
-
-          <template v-if="needsRouteInputs">
-            <p v-if="route && route.status !== 'route_found'">{{ route.reason }}</p>
-            <ul v-if="route && route.status !== 'route_found' && route.warnings.length" class="compact-list">
-              <li v-for="warning in route.warnings" :key="warning">{{ warning }}</li>
-            </ul>
-          </template>
-          <Teleport v-if="!currentScenario && (mockMode ? Boolean(forecast) : needsRouteInputs)" to="#citizen-demo-options" :disabled="!mockMode">
-            <details class="calm-details">
-              <summary>Demo and advanced route options</summary>
-              <div class="calm-fields">
-              <label class="field">Starting position
-                <select v-model="start" required>
-                  <option value="" disabled>Select a starting position</option>
-                  <option v-for="origin in origins" :key="origin.id" :value="origin.id">{{ origin.name }} · synthetic</option>
-                  <option v-if="manualPosition" value="manual">Manually entered coordinates</option>
-                </select>
-              </label>
-              <label class="field">Departure time (UTC)
-                <input v-model="departure" type="datetime-local" step="1" required />
-              </label>
-              <small v-if="mockMode">Test departures · 12:05 route found · 12:15 no route · 12:35 insufficient data (UTC).</small>
-              <label class="field">Evacuation point
-                <select v-model="destination">
-                  <option value="">Let the backend choose</option>
-                  <option v-for="item in destinations" :key="item.destination_id" :value="item.destination_id">
-                    {{ item.name }} · {{ item.verification_status.replaceAll('_', ' ') }}
-                  </option>
-                </select>
-              </label>
-              </div>
-              <form class="calm-fields" @submit.prevent="confirmManual(Number(longitude), Number(latitude))">
-                <label class="field">Longitude <input v-model.number="longitude" type="number" min="-180" max="180" step="any" required /></label>
-                <label class="field">Latitude <input v-model.number="latitude" type="number" min="-90" max="90" step="any" required /></label>
-                <button type="submit">Confirm coordinates</button>
-              </form>
-              <StatusMessage :error="locationError" />
-            </details>
-          </Teleport>
-          <template v-if="needsRouteInputs">
-            <p v-if="currentScenario"><small>{{ canLocate
-              ? 'Your browser requests location permission. Each route check uses a new position.'
-              : 'Location is unavailable here. Open this page in a secure browser to request a route.' }}</small></p>
-            <button class="calm-primary" type="button" :disabled="routing || loading || !canRequestRoute" @click="calculate">
-              {{ locating ? 'Confirming location…' : currentScenario ? 'Use my location and check route' : 'Find driving route' }}
-            </button>
-            <p><small>Driving only. Follow official instructions from emergency services.</small></p>
-          </template>
-          <StatusMessage :loading="routing" :error="routeError" />
-
-          <button v-if="incidentId && !routeFound && !needsRouteInputs && state !== 'arrived'" class="calm-primary"
-            type="button" :disabled="loading" @click="refresh">{{ loadError ? 'Retry incident' : 'Refresh incident' }}</button>
-        </template>
+              <p v-else>No demonstration starting positions available.</p>
+            </template>
+          </details>
+          <div v-if="!mockMode" class="calm-meta"><ModeStatus @retry="refresh" /></div>
+        </div>
+        <div v-if="routeFound" class="calm-route-actions">
+          <button v-if="state === 'route_available'" class="calm-primary" type="button"
+            @click="dispatch({ type: 'evacuation_started' })">Show route guidance</button>
+          <button v-else class="calm-primary" type="button"
+            @click="dispatch({ type: 'arrival_confirmed' })">Confirm arrival</button>
+        </div>
       </section>
 
       <section v-if="showMap" id="citizen-map" class="calm-map-panel" aria-label="Evacuation map and forecast">
         <ForecastMap class="calm-map" label="Evacuation map" :data="visibleForecast" :bounds="scenario?.bounds"
-          :offset="offset" :road-offset="routeRoadOffset" :route="routeFound?.geometry" navigation />
-        <details v-if="visibleForecast" class="calm-card calm-details calm-map-details">
-          <summary>Forecast layers and times</summary>
-          <ForecastDetails v-model="offset" :data="visibleForecast" :lock-frame="Boolean(routeFound)" />
-        </details>
+          :offset="offset" :road-offset="routeRoadOffset" :route="routeFound?.geometry" :destination="routeFound?.destination" navigation />
       </section>
-
-      <details v-if="incident" class="calm-card calm-details">
-        <summary>Incident details</summary>
-        <p>Incident <code>{{ incident.incident_id }}</code> · {{ incident.status }}</p>
-        <p v-if="scenario">{{ scenario.name }}</p>
-        <template v-if="scenario && !forecast">
-          <h2>Demonstration starting positions</h2>
-          <ul v-if="origins.length" class="compact-list">
-            <li v-for="origin in origins" :key="origin.id">
-              {{ origin.name }} · {{ origin.provenance }}<br />
-              <small>Longitude {{ origin.position.coordinates[0] }}°, latitude {{ origin.position.coordinates[1] }}°</small>
-            </li>
-          </ul>
-          <p v-else>No demonstration starting positions available.</p>
-        </template>
-      </details>
-      <footer>Experimental decision-support prototype. Follow official instructions from emergency services.</footer>
     </main>
+    <footer>Experimental decision-support prototype. Follow official instructions from emergency services.</footer>
   </div>
 </template>
 

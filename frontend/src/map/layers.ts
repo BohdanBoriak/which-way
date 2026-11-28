@@ -4,9 +4,9 @@ import type { Bounds, LineString } from '../api/types'
 import type { ForecastData, ObservationType, RoadProperties, RoadStatus } from './artifacts'
 
 export const roadLegend: Record<RoadStatus, { label: string; color: string }> = {
-  already_affected: { label: 'Affected at selected time', color: '#b42318' },
-  predicted_affected: { label: 'Predicted to be affected later', color: '#b45309' },
-  not_affected_within_horizon: { label: 'No modeled impact within the horizon', color: '#267163' },
+  already_affected: { label: 'Affected at selected time', color: '#ef493f' },
+  predicted_affected: { label: 'Predicted to be affected later', color: '#fa812e' },
+  not_affected_within_horizon: { label: 'No modeled impact within the horizon', color: '#438e7b' },
   unknown: { label: 'Unknown coverage', color: '#586372' },
 }
 
@@ -88,7 +88,11 @@ function addNavigationImages(map: MapLibreMap) {
   brush.lineTo(32, 44)
   brush.lineTo(10, 54)
   brush.closePath()
-  brush.fillStyle = '#287bff'
+  const blue = brush.createLinearGradient(11, 12, 53, 53)
+  blue.addColorStop(0, '#70c9ff')
+  blue.addColorStop(.5, '#238dff')
+  blue.addColorStop(1, '#1552e5')
+  brush.fillStyle = blue
   brush.fill()
   brush.strokeStyle = '#eef5ff'
   brush.lineWidth = 4
@@ -111,6 +115,10 @@ export function addForecastLayers(map: MapLibreMap, navigation = false) {
     map.addLayer({
       id: 'navigation-hazard-hatch', type: 'fill', source, filter: ['==', ['get', 'role'], 'hazard_forecast'],
       paint: { 'fill-pattern': 'navigation-hatch', 'fill-opacity': .65 },
+    })
+    map.addLayer({
+      id: 'navigation-hazard-outline', type: 'line', source, filter: ['==', ['get', 'role'], 'hazard_forecast'],
+      paint: { 'line-color': '#ff5148', 'line-width': 1.5, 'line-opacity': .9 },
     })
   }
   map.addLayer({

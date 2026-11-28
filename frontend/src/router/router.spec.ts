@@ -58,6 +58,25 @@ describe('app routes', () => {
     expect(wrapper.text()).toContain('Backend online')
   })
 
+  it('switches operator workspaces without leaving the dashboard', async () => {
+    const { wrapper, router } = await renderAt('/operator')
+    const hidden = (selector: string) => wrapper.get(selector).attributes('style')?.includes('display: none') ?? false
+    const tabs = wrapper.get('[aria-label="Робочі вкладки"]')
+    const [mapButton, roadsButton] = tabs.findAll('button')
+    expect(hidden('.operator-overview')).toBe(false)
+    await roadsButton.trigger('click')
+    expect(roadsButton.attributes('aria-pressed')).toBe('true')
+    expect(hidden('.operator-timeline')).toBe(false)
+    expect(hidden('.operator-overview')).toBe(true)
+    await tabs.get('select').setValue('scenario')
+    expect(wrapper.get('.operator-tools .panel').isVisible()).toBe(true)
+    expect(hidden('.operator-timeline')).toBe(true)
+    await mapButton.trigger('click')
+    expect(hidden('.operator-overview')).toBe(false)
+    expect(hidden('.operator-tools')).toBe(true)
+    expect(router.currentRoute.value.fullPath).toBe('/operator')
+  })
+
   it('renders the Citizen Interface at /citizen', async () => {
     const { wrapper } = await renderAt('/citizen')
     expect(wrapper.find('[aria-label="Evacuation map"]').exists()).toBe(false)
@@ -198,7 +217,7 @@ describe('app routes', () => {
     expect(wrapper.text()).toContain('Backend unavailable')
     expect(wrapper.get('[role="alert"]').text()).toContain('Backend is unreachable')
     expect(wrapper.text()).not.toContain('ERR_CONNECTION_REFUSED')
-    expect(wrapper.find('select').exists()).toBe(false)
+    expect(wrapper.find('.operator-scenario select').exists()).toBe(false)
     vi.mocked(fetch).mockImplementation(async (path) => reply(String(path)))
     await wrapper.findAll('button').find((button) => button.text() === 'Retry connection')!.trigger('click')
     await flushPromises()

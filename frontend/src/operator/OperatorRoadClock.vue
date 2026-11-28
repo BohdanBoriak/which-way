@@ -8,12 +8,16 @@ const props = defineProps<{ forecast?: ForecastData; offset: number; compact?: b
 const emit = defineEmits<{ 'update:offset': [offset: number] }>()
 const clock = new Intl.DateTimeFormat('uk-UA', { hour: '2-digit', minute: '2-digit', timeZone: 'UTC' })
 const manifest = computed(() => props.forecast?.manifest)
-const visibleCount = ref(10)
-watch(() => manifest.value?.forecast_id, () => { visibleCount.value = 10 })
+const roadsPerPage = 2
+const page = ref(0)
+watch(() => manifest.value?.forecast_id, () => { page.value = 0 })
 const roads = computed(() => props.forecast?.layers.find((layer) => layer.role === 'road_clock')?.features
   .map((feature) => feature.properties)
   .sort((left, right) => (left.seconds_to_hazard ?? Infinity) - (right.seconds_to_hazard ?? Infinity)) ?? [])
-const visibleRoads = computed(() => roads.value.slice(0, props.compact ? 4 : visibleCount.value))
+const firstRoad = computed(() => page.value * roadsPerPage)
+const visibleRoads = computed(() => props.compact
+  ? roads.value.slice(0, 4)
+  : roads.value.slice(firstRoad.value, firstRoad.value + roadsPerPage))
 const ticks = computed(() => {
   if (!manifest.value) return []
   const { forecast_horizon_s: horizon, forecast_step_s: step } = manifest.value
@@ -66,23 +70,29 @@ const arrival = (road: RoadProperties) => road.hazard_arrival_time ? time(road.h
           <strong class="road-time">{{ arrival(road) }}<span v-if="road.hazard_arrival_time" class="sr-road"> UTC</span></strong>
         </li>
       </ul>
-      <p v-if="roads.length > visibleRoads.length" class="road-muted">Показано {{ visibleRoads.length }} з {{ roads.length }} ділянок.</p>
-      <button v-if="!compact && roads.length > visibleRoads.length" type="button" class="road-more" @click="visibleCount += 10">Показати ще</button>
+      <p v-if="compact && roads.length > visibleRoads.length" class="road-muted">Показано {{ visibleRoads.length }} з {{ roads.length }} ділянок.</p>
+      <nav v-if="!compact && roads.length > roadsPerPage" class="road-pages" aria-label="Сторінки Road Clock">
+        <button type="button" :disabled="page === 0" @click="page--">Назад</button>
+        <span role="status">{{ firstRoad + 1 }}–{{ firstRoad + visibleRoads.length }} із {{ roads.length }}</span>
+        <button type="button" :disabled="firstRoad + visibleRoads.length >= roads.length" @click="page++">Далі</button>
+      </nav>
     </template>
   </section>
 </template>
 
 <style scoped>
-.road-console { display: grid; gap: .65rem; }
+.road-console { display: grid; gap: .35rem; }
 .road-console h2, .road-console p { margin: 0; }
 .road-muted, .road-name small { color: #b9c5cc; }
 .roads { list-style: none; margin: 0; padding: 0; border: 1px solid #3d484e; border-radius: .75rem; overflow: hidden; }
-.road-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: .65rem; align-items: center; padding: .65rem .85rem; }
+.road-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: .35rem .65rem; align-items: center; padding: .35rem .7rem; }
 .road-row + .road-row { border-top: 1px solid #3d484e; }
 .road-name { min-width: 0; overflow-wrap: anywhere; }
 .road-name small { display: block; }
 .road-time { color: #ffce32; font-variant-numeric: tabular-nums; white-space: nowrap; }
-.road-more { justify-self: start; min-height: 44px; padding: .4rem .75rem; color: #ffce32; background: #191f23; border: 1px solid #59646b; border-radius: .65rem; font: inherit; cursor: pointer; }
+.road-pages { display: flex; justify-content: end; align-items: center; gap: .65rem; font-size: .875rem; }
+.road-pages button { min-height: 44px; padding: .25rem .65rem; color: #ffce32; background: #191f23; border: 1px solid #59646b; border-radius: .55rem; cursor: pointer; }
+.road-pages button:disabled { opacity: .55; cursor: default; }
 .road-frame { display: grid; grid-template-columns: minmax(10rem, auto) 1fr; gap: 1rem; align-items: center; }
 .road-frame input { width: 100%; min-width: 0; accent-color: #ffce32; min-height: 44px; }
 .road-axis { position: relative; height: 1.4rem; margin-inline: clamp(7rem, 22vw, 16rem) 4.25rem; color: #c2cdd3; font-size: .875rem; }
@@ -90,9 +100,9 @@ const arrival = (road: RoadProperties) => road.hazard_arrival_time ? time(road.h
 .road-axis span:first-child { transform: none; }
 .road-axis span:last-child { transform: translateX(-100%); }
 .roads--timeline .road-row { grid-template-columns: clamp(6.25rem, 21vw, 15rem) minmax(0, 1fr) 3.2rem; }
-.road-track { position: relative; height: .75rem; border-radius: 999px; background: #295851; }
+.road-track { position: relative; height: .75rem; border-radius: 999px; background: #398371; }
 .road-track--already_affected { background: #cb4543; }
-.road-track--predicted_affected { background: linear-gradient(to right, #4dac88 var(--arrival), #d75240 var(--arrival)); }
+.road-track--predicted_affected { background: linear-gradient(to right, #70efab var(--arrival), #ffca32 var(--arrival), #e62743); }
 .road-track--unknown { background: repeating-linear-gradient(135deg, #505d65 0 .3rem, #263037 .3rem .6rem); }
 .road-arrival, .road-frame-marker { position: absolute; z-index: 1; transform: translateX(-50%); }
 .road-arrival { left: var(--arrival); inset-block: -.15rem; aspect-ratio: 1; border: 2px solid #ffce32; border-radius: 50%; background: #fafafa; }
