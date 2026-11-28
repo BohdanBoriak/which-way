@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { tr } from '../shared/locale'
-import { computed, ref } from 'vue'
+import { computed, ref, watch } from 'vue'
 import type { ScenarioDetail, StartForecast } from '../api/types'
 import { ApiError, describeError } from '../api/client'
 import { mockMode } from '../shared/mode'
@@ -11,11 +11,37 @@ const emit = defineEmits<{ start: [request: StartForecast] }>()
 const demoScenario = !mockMode && props.scenario.scenario_id === 'scenario_demo_01'
 const demoObservation = props.scenario.initial_observations.findIndex(({ observation_id, source_id }) =>
   observation_id === 'observation_demo_01' && source_id === 'source_demo_01')
-const observationIndex = ref(props.scenario.initial_observations.length ? String(demoScenario ? Math.max(0, demoObservation) : 0) : 'synthetic')
+const observationIndex = ref(props.scenario.initial_observations.length ? String(demoScenario ? Math.max(0, demoObservation) : 0)
+  : props.scenario.scenario_type === 'synthetic' ? 'synthetic' : '')
 const available = computed(() => props.scenario.initial_observations[Number(observationIndex.value)])
-const reference = ref(utcInput(props.scenario.reference_time))
-const horizon = ref(demoScenario ? 3600 : 1800)
-const step = ref(900)
+const synthetic = props.scenario.scenario_type === 'synthetic'
+const observations = props.scenario.initial_observations
+const presets = [
+  { id: '3600/900', label: '1 h · 15 min frames', horizon: 3600, step: 900 },
+  { id: '10800/1800', label: '3 h · 30 min frames', horizon: 10800, step: 1800 },
+  { id: '21600/1800', label: '6 h · 30 min frames', horizon: 21600, step: 1800 },
+] as const
+const preset = ref(synthetic ? (demoScenario ? '3600/900' : 'custom') : '10800/1800')
+const horizon = ref(demoScenario || !synthetic ? (synthetic ? 3600 : 10800) : 1800)
+const step = ref(synthetic ? 900 : 1800)
+watch(preset, (id) => {
+  const chosen = presets.find((item) => item.id === id)
+  if (chosen) {
+    horizon.value = chosen.horizon
+    step.value = chosen.step
+  }
+})
+/** Earliest reference time a catalog observation supports: both observed and available. */
+function earliestReference(index: string) {
+  const observation = observations[Number(index)]
+  if (!observation) return props.scenario.reference_time
+  return new Date(Math.max(Date.parse(observation.observed_at), Date.parse(observation.received_at))).toISOString()
+}
+const reference = ref(utcInput(synthetic ? props.scenario.reference_time : earliestReference(observationIndex.value)))
+watch(observationIndex, (index) => {
+  if (!synthetic) reference.value = utcInput(earliestReference(index))
+})
+const sourceName = (id: string) => props.scenario.data_sources.find(({ source_id }) => source_id === id)?.name ?? id
 const [west, south, east, north] = props.scenario.bounds
 const longitude = ref(Number(((west + east) / 2).toFixed(5)))
 const latitude = ref(Number(((south + north) / 2).toFixed(5)))
@@ -71,14 +97,16 @@ function submit() {
       <select v-model="observationIndex" required>
         <option v-if="!scenario.initial_observations.length" value="" disabled>{{ tr('No catalog observations') }}</option>
         <option v-for="(observation, index) in scenario.initial_observations" :key="`${observation.source_id}/${observation.observation_id}`" :value="String(index)">
-          {{ observation.observation_id }} · {{ observation.source_id }}
+          {{ observation.observation_id }} · {{ sourceName(observation.source_id) }}
         </option>
-        <option v-if="scenario.scenario_type === 'synthetic'" value="synthetic">{{ tr('Synthetic ignition') }}</option>
+        <option v-if="synthetic" value="synthetic">{{ tr('Synthetic ignition') }}</option>
       </select>
     </label>
     <small v-if="available">
-      Observed {{ formatUtc(available.observed_at) }} · available {{ formatUtc(available.received_at) }}
+      {{ sourceName(available.source_id) }} · {{ tr('observed') }} {{ formatUtc(available.observed_at) }}
+      · {{ tr('available') }} {{ formatUtc(available.received_at) }}
     </small>
+    <small v-if="!synthetic">{{ tr('Recorded observations only. Synthetic ignition and weather override are available in training scenarios.') }}</small>
     <template v-if="observationIndex === 'synthetic' && scenario.scenario_type === 'synthetic'">
       <div class="field-pair">
         <label class="field">{{ tr('Longitude') }} <input v-model.number="longitude" type="number" min="-180" max="180" step="any" required /></label>
@@ -87,7 +115,14 @@ function submit() {
       <label class="field">{{ tr('Ignition time (UTC)') }} <input v-model="ignitionTime" type="datetime-local" step="1" required /></label>
     </template>
     <label class="field">{{ tr('Forecast reference time (UTC)') }} <input v-model="reference" type="datetime-local" step="1" required /></label>
-    <div class="field-pair">
+    <small v-if="available">{{ tr('Earliest allowed: {time}', { time: formatUtc(earliestReference(observationIndex)) }) }}</small>
+    <label class="field">{{ tr('Forecast window') }}
+      <select v-model="preset">
+        <option v-for="item in presets" :key="item.id" :value="item.id">{{ tr(item.label) }}</option>
+        <option value="custom">{{ tr('Custom') }}</option>
+      </select>
+    </label>
+    <div v-if="preset === 'custom'" class="field-pair">
       <label class="field">{{ tr('Horizon (s)') }} <input v-model.number="horizon" type="number" min="1" step="1" required /></label>
       <label class="field">{{ tr('Frame step (s)') }} <input v-model.number="step" type="number" min="1" step="1" required /></label>
     </div>

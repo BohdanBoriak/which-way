@@ -8,6 +8,7 @@ import ForecastMap from '../map/ForecastMap.vue'
 import ForecastDetails from '../map/ForecastDetails.vue'
 import ModeStatus from '../shared/ModeStatus.vue'
 import ScenarioNotice from '../shared/ScenarioNotice.vue'
+import ScenarioProvenance from '../shared/ScenarioProvenance.vue'
 import StatusMessage from '../shared/StatusMessage.vue'
 import { mockMode } from '../shared/mode'
 import { atOffset, formatUtc, fromUtcInput } from '../shared/time'
@@ -129,7 +130,9 @@ function openComparedRoute() {
         </select>
       </label>
       <h1>WHICH WAY <span>/ {{ tr('Operator') }}</span></h1>
-      <p v-if="scenario?.scenario_type === 'synthetic'" class="operator-mode">{{ tr('Training simulation') }}</p>
+      <p v-if="scenario" class="operator-mode" :data-scenario-type="scenario.scenario_type">
+        {{ tr({ synthetic: 'Training simulation', historical: 'Historical replay · observed data', current: 'Current event · live data' }[scenario.scenario_type]) }}
+      </p>
       <nav class="operator-actions" :aria-label="tr('Workspaces')">
         <label class="operator-tool-picker" :class="{ 'operator-tool-picker--active': selectedTool }">
           <span class="operator-sr">{{ tr('Operator tools') }}</span>
@@ -183,7 +186,7 @@ function openComparedRoute() {
             {{ tr(listError ? 'Retry scenarios' : 'Refresh scenarios') }}
           </button>
           <button v-if="scenarioError" type="button" @click="selectScenario">{{ tr('Retry scenario') }}</button>
-          <ScenarioDetails v-if="scenario" :scenario="scenario" />
+          <ScenarioDetails v-if="scenario" :scenario="scenario" :manifest="forecast?.manifest" />
           <button v-if="scenario?.scenario_type === 'synthetic' && !incident" type="button" :disabled="busy || loadingScenario"
             @click="loadTrainingIncident">{{ tr('Load published training forecast') }}</button>
           <StatusMessage v-if="!incident" :loading="busy" :error="actionError" />
@@ -193,6 +196,8 @@ function openComparedRoute() {
           <h2 id="incident-heading" ref="incident-heading" tabindex="-1">{{ tr('Incident') }} {{ incident.status }}</h2>
           <p><code>{{ incident.incident_id }}</code></p>
           <p v-if="incident.forecast_id === null" role="status">{{ tr('No forecast has been published yet.') }}</p>
+          <ScenarioProvenance v-if="forecast" compact :scenario-type="forecast.manifest.scenario_type"
+            :sources="forecast.manifest.sources" :limitations="forecast.manifest.limitations" :model="forecast.manifest.model" />
           <nav class="actions" :aria-label="tr('Incident actions')">
             <RouterLink :to="{ name: 'citizen', query: { incident_id: incident.incident_id } }" target="_blank" rel="noopener">{{ tr('Open Citizen Interface') }}</RouterLink>
             <RouterLink v-if="mockMode" :to="{ name: 'demo-alert', query: { incident_id: incident.incident_id } }">{{ tr('Preview simulated alert') }}</RouterLink>
@@ -228,7 +233,7 @@ function openComparedRoute() {
           :reference-time="forecast?.manifest.forecast_reference_time ?? scenario.reference_time" />
       </div>
     </main>
-    <footer>{{ tr(mockMode ? 'Training scenario · Synthetic test data' : 'Experimental decision-support prototype.') }}</footer>
+    <footer>{{ tr((mockMode && !scenario) || scenario?.scenario_type === 'synthetic' ? 'Training scenario · Synthetic test data' : 'Experimental decision-support prototype.') }}</footer>
   </div>
 </template>
 

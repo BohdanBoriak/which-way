@@ -2,11 +2,13 @@
 import { computed, onBeforeUnmount, ref, shallowRef, watch } from 'vue'
 import { ApiError, describeError } from '../api/client'
 import { api } from '../api/operations'
-import { eligibleDestination, validPosition, verifyRouteDestination } from '../api/routeResult'
+import { validPosition } from '../api/routeResult'
 import type { ComparedRoutes, LineString, RouteRequest, ScenarioDetail } from '../api/types'
 import { forecastDestinations, type ForecastData } from '../map/artifacts'
 import { frameForDeparture } from '../map/forecastFrame'
 import StatusMessage from '../shared/StatusMessage.vue'
+import { tr } from '../shared/locale'
+import { operatorDestinations, verifyOperatorDestination } from './routeDestination'
 import { mockMode } from '../shared/mode'
 import { atOffset, fromUtcInput, utcInput } from '../shared/time'
 
@@ -15,12 +17,19 @@ const emit = defineEmits<{ route: [geometry: LineString | undefined, departure?:
 const manifest = props.forecast.manifest
 const preview = manifest.schema_version === '1.1'
 const publishedDestinations = forecastDestinations(props.forecast)
-const destinations = publishedDestinations.filter((item) => eligibleDestination(item, manifest.scenario_type))
-const start = props.scenario.demonstration_start_positions[0]?.position.coordinates
-const longitude = ref<number | string>(start?.[0] ?? '')
-const latitude = ref<number | string>(start?.[1] ?? '')
-const destination = ref(destinations.find(({ destination_id }) => destination_id === 'destination_demo_01')?.destination_id
-  ?? destinations[0]?.destination_id ?? '')
+const synthetic = manifest.scenario_type === 'synthetic'
+const destinations = operatorDestinations(manifest.scenario_type, props.scenario.evacuation_points, publishedDestinations)
+const starts = props.scenario.demonstration_start_positions
+const startId = ref(starts[0]?.id ?? 'custom')
+const longitude = ref<number | string>(starts[0]?.position.coordinates[0] ?? '')
+const latitude = ref<number | string>(starts[0]?.position.coordinates[1] ?? '')
+watch(startId, (id) => {
+  const chosen = starts.find((item) => item.id === id)
+  if (chosen) [longitude.value, latitude.value] = chosen.position.coordinates
+})
+const destination = ref(synthetic ? destinations.find(({ destination_id }) => destination_id === 'destination_demo_01')?.destination_id
+  ?? destinations[0]?.destination_id ?? '' : '')
+const status = (value: string) => tr(value.replaceAll('_', ' '))
 const departure = ref(utcInput(atOffset(manifest.forecast_reference_time, mockMode ? Math.min(300, manifest.forecast_horizon_s) : 0)))
 const busy = ref(false)
 const error = ref('')
@@ -39,7 +48,7 @@ function clear() {
 }
 
 async function submit() {
-  if (busy.value || !destination.value) return
+  if (busy.value || (synthetic && !destination.value)) return
   clear()
   const controller = pending = new AbortController()
   busy.value = true
@@ -48,13 +57,14 @@ async function submit() {
     if (!validPosition(coordinates)) throw new ApiError('Enter valid origin coordinates.')
     const request: RouteRequest = {
       incident_id: manifest.incident_id, forecast_id: manifest.forecast_id,
-      origin: { type: 'Point', coordinates }, destination_id: destination.value,
+      origin: { type: 'Point', coordinates },
       departure_time: fromUtcInput(departure.value), travel_mode: 'driving',
     }
+    if (destination.value) request.destination_id = destination.value
     const answer = preview ? await api.compareRoutes(request, controller.signal)
       : { route: await api.route(request, controller.signal) }
     if (!controller.signal.aborted) {
-      verifyRouteDestination(answer.route, manifest.scenario_type, publishedDestinations)
+      verifyOperatorDestination(answer.route, destinations)
       if (answer.route.status === 'route_found' && (frameForDeparture(manifest, request.departure_time) === undefined
         || frameForDeparture(manifest, answer.route.estimated_arrival_time) === undefined)) {
         throw new ApiError('The route falls outside the published forecast window.')
@@ -72,7 +82,7 @@ async function submit() {
   }
 }
 
-watch([longitude, latitude, destination, departure], clear, { flush: 'sync' })
+watch([startId, longitude, latitude, destination, departure], clear, { flush: 'sync' })
 onBeforeUnmount(clear)
 </script>
 
@@ -81,16 +91,24 @@ onBeforeUnmount(clear)
     <h2>Route comparison</h2>
     <p>Driving · forecast <code>{{ manifest.forecast_id }}</code> · {{ manifest.scenario_type }}</p>
     <p v-if="!preview">This forecast supports the standard Adaptive result. Comparisons require the Manifest 1.1 preview.</p>
-    <p v-if="!destinations.length" role="status">This forecast has no eligible destination for comparison.</p>
+    <p v-if="synthetic && !destinations.length" role="status">This forecast has no eligible destination for comparison.</p>
     <form v-else class="form-stack" @submit.prevent="submit">
-      <div class="field-pair">
+      <label v-if="starts.length" class="field">{{ tr('Starting point (road graph node)') }}
+        <select v-model="startId">
+          <option v-for="item in starts" :key="item.id" :value="item.id">{{ item.name }}</option>
+          <option value="custom">{{ tr('Custom coordinates') }}</option>
+        </select>
+      </label>
+      <small v-if="startId === 'custom'">{{ tr('Custom origins must match a road graph node exactly.') }}</small>
+      <div v-if="startId === 'custom'" class="field-pair">
         <label class="field">Origin longitude <input v-model.number="longitude" type="number" min="-180" max="180" step="any" required /></label>
         <label class="field">Origin latitude <input v-model.number="latitude" type="number" min="-90" max="90" step="any" required /></label>
       </div>
       <label class="field">Destination
-        <select v-model="destination" required>
+        <select v-model="destination" :required="synthetic">
+          <option v-if="!synthetic" value="">{{ tr('Let the backend choose') }}</option>
           <option v-for="item in destinations" :key="item.destination_id" :value="item.destination_id">
-            {{ item.name }} · {{ item.destination_id }}
+            {{ item.name }} · {{ status(item.verification_status) }}
           </option>
         </select>
       </label>
@@ -101,11 +119,14 @@ onBeforeUnmount(clear)
     <section v-if="result" class="route-result">
       <h3>Adaptive Routing result · {{ result.route.status }}</h3>
       <template v-if="result.route.status === 'route_found'">
+        <p>{{ result.route.destination.name }} ·
+          <span :class="{ 'demo-label': result.route.destination.verification_status !== 'officially_verified' }">{{ status(result.route.destination.verification_status) }}</span></p>
         <p>{{ result.route.distance_m }} m · {{ result.route.duration_s }} s · Estimated arrival {{ result.route.estimated_arrival_time }}</p>
         <button type="button" @click="emit('showMap')">Show Adaptive route on map</button>
       </template>
       <p v-else>{{ result.route.reason }}</p>
-      <ul v-if="result.route.warnings.length" class="compact-list">
+      <h4 v-if="result.route.warnings.length">{{ tr('Warnings') }}</h4>
+      <ul v-if="result.route.warnings.length" class="compact-list route-warnings">
         <li v-for="warning in result.route.warnings" :key="warning">{{ warning }}</li>
       </ul>
       <p v-if="!result.explanation" role="status">Comparison details are unavailable for this response.</p>

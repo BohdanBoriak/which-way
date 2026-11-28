@@ -1,44 +1,46 @@
 <script setup lang="ts">
 import type { ScenarioDetail } from '../api/types'
+import type { Manifest } from '../map/artifacts'
+import ScenarioProvenance from '../shared/ScenarioProvenance.vue'
+import { tr } from '../shared/locale'
 import { formatUtc } from '../shared/time'
 
-defineProps<{ scenario: ScenarioDetail }>()
+defineProps<{ scenario: ScenarioDetail; manifest?: Manifest }>()
+const status = (value: string) => tr(value.replaceAll('_', ' '))
 </script>
 
 <template>
-  <p><strong :class="{ 'demo-label': scenario.scenario_type === 'synthetic' }">
-    {{ { synthetic: 'Synthetic scenario', historical: 'Historical scenario', current: 'Current scenario' }[scenario.scenario_type] }}
-  </strong></p>
+  <ScenarioProvenance :scenario-type="scenario.scenario_type" :sources="manifest?.sources ?? scenario.data_sources"
+    :limitations="manifest?.limitations" :model="manifest ? manifest.model : undefined" />
   <p>{{ scenario.description }}</p>
-  <p>Scenario area (WGS84)<br />
-    Longitude {{ scenario.bounds[0] }} to {{ scenario.bounds[2] }}° · Latitude {{ scenario.bounds[1] }} to {{ scenario.bounds[3] }}°
+  <p>{{ tr('Scenario clock') }} · {{ formatUtc(scenario.reference_time) }}<br />
+    <small>{{ tr('Scenario area (WGS84)') }} · {{ scenario.bounds[0] }}–{{ scenario.bounds[2] }}° E · {{ scenario.bounds[1] }}–{{ scenario.bounds[3] }}° N</small>
   </p>
   <details open>
-    <summary>Configured sources</summary>
-    <ul v-if="scenario.data_sources.length" class="compact-list">
-      <li v-for="source in scenario.data_sources" :key="source.source_id">
-        {{ source.name }} · {{ source.provenance }}<br /><small>{{ source.dataset_reference }}</small>
-      </li>
-    </ul>
-    <p v-else>No configured sources.</p>
-  </details>
-  <details open>
-    <summary>Initial observations</summary>
+    <summary>{{ tr('Initial observations') }} ({{ scenario.initial_observations.length }})</summary>
     <ul v-if="scenario.initial_observations.length" class="compact-list">
       <li v-for="observation in scenario.initial_observations" :key="JSON.stringify([observation.source_id, observation.observation_id])">
         <strong>{{ observation.observation_id }}</strong><br />
-        Source {{ scenario.data_sources.find((source) => source.source_id === observation.source_id)?.name ?? observation.source_id }}<br />
-        Observed {{ formatUtc(observation.observed_at) }}<br />
-        Available {{ formatUtc(observation.received_at) }}
+        {{ scenario.data_sources.find((source) => source.source_id === observation.source_id)?.name ?? observation.source_id }}<br />
+        {{ tr('observed') }} {{ formatUtc(observation.observed_at) }} · {{ tr('available') }} {{ formatUtc(observation.received_at) }}
       </li>
     </ul>
-    <p v-else>No initial observations available.</p>
+    <p v-else>{{ tr('No initial observations available.') }}</p>
+  </details>
+  <details v-if="scenario.demonstration_start_positions.length">
+    <summary>{{ tr('Route starting points') }} ({{ scenario.demonstration_start_positions.length }})</summary>
+    <ul class="compact-list">
+      <li v-for="start in scenario.demonstration_start_positions" :key="start.id">
+        {{ start.name }} · {{ start.position.coordinates.join(', ') }}
+      </li>
+    </ul>
   </details>
   <details v-if="scenario.evacuation_points.length">
-    <summary>Evacuation points</summary>
+    <summary>{{ tr('Evacuation points') }} ({{ scenario.evacuation_points.length }})</summary>
     <ul class="compact-list">
       <li v-for="point in scenario.evacuation_points" :key="point.destination_id">
-        {{ point.name }} · {{ point.verification_status.replaceAll('_', ' ') }}
+        {{ point.name }} · <span :class="{ 'demo-label': point.verification_status !== 'officially_verified' }">{{ status(point.verification_status) }}</span>
+        <br /><small>{{ point.source }} · {{ tr(point.provenance) }}</small>
       </li>
     </ul>
   </details>
