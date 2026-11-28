@@ -1,0 +1,76 @@
+{
+  "scenario_id": "scenario_demo_01",
+  "provenance": "synthetic",
+  "manifest_1_0": {
+    "roles": [
+      "evacuation_points",
+      "hazard_forecast",
+      "observations",
+      "road_clock"
+    ],
+    "opt_in_disabled_by_default": true
+  },
+  "manifest_1_1": {
+    "layer_feature_counts": {
+      "observations": 1,
+      "hazard_forecast": 4,
+      "road_clock": 3,
+      "evacuation_points": 1,
+      "evacuation_deadlines": 3
+    },
+    "latest_departures_utc": {
+      "demo_node_1": "2026-11-27T12:35:10Z",
+      "demo_node_2": "2026-11-27T12:35:55Z",
+      "demo_node_3": "2026-11-27T12:37:21Z"
+    }
+  },
+  "route": {
+    "distance_m": 1315.0,
+    "duration_s": 132,
+    "minimum_time_margin_s": 2170.010429382324,
+    "comparison_outcomes": {
+      "fastest": "route_found",
+      "static": "route_found",
+      "adaptive": "route_found"
+    }
+  },
+  "camf": {
+    "encode_http": 200,
+    "decode_http": 200,
+    "decoded_duration_band": "under_6_hours"
+  },
+  "citizen": {
+    "http": 200,
+    "scope": "SPA entry only"
+  },
+  "restart": "same active forecast, both manifest versions, all artifacts and route comparison",
+  "negative_checks": {
+    "after_deadline": {
+      "http": 200,
+      "status": "no_route",
+      "blocker": "hazard_deadline"
+    },
+    "outside_horizon": {
+      "http": 200,
+      "status": "insufficient_data"
+    },
+    "incident_mismatch": {
+      "http": 409,
+      "code": "forecast_incident_mismatch"
+    },
+    "invalid_camf": {
+      "http": 422,
+      "code": "invalid_camf"
+    },
+    "corrupt_artifact": {
+      "forecast_error": "artifact_integrity_error",
+      "route_status": "insufficient_data",
+      "fallback_verified": true
+    },
+    "remove_artifact": {
+      "forecast_error": "artifact_integrity_error",
+      "route_status": "insufficient_data",
+      "fallback_verified": true
+    }
+  }
+}
