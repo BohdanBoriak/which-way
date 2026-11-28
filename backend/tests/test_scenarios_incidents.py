@@ -16,7 +16,9 @@ def client(tmp_path: Path):
 def test_list_scenarios(client: TestClient) -> None:
     response = client.get("/api/scenarios")
     assert response.status_code == 200
-    scenario, = response.json()
+    listed = {item["scenario_id"]: item for item in response.json()}
+    assert set(listed) == {"scenario_demo_01", "scenario_emsr435"}
+    scenario = listed["scenario_demo_01"]
     assert set(scenario) == {
         "scenario_id", "name", "description", "hazard_type", "scenario_type",
         "bounds", "reference_time", "data_sources",

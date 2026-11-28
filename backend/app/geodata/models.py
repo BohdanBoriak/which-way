@@ -183,6 +183,15 @@ class SpatialLayer(BaseModel):
     format: Literal["geotiff", "geojson"]
 
 
+class SpreadRateAssumption(BaseModel, extra="forbid"):
+    """Scenario-level directional spread rates for non-synthetic experiments, stated as an assumption."""
+
+    head_m_s: Annotated[float, Field(gt=0, le=1000, allow_inf_nan=False)]
+    back_m_s: Annotated[float, Field(gt=0, le=1000, allow_inf_nan=False)]
+    transverse_m_s: Annotated[float, Field(gt=0, le=1000, allow_inf_nan=False)]
+    basis: Text
+
+
 class HazardInputs(BaseModel):
     scenario_id: EntityId
     scenario_type: ScenarioType
@@ -195,6 +204,9 @@ class HazardInputs(BaseModel):
     sources: Annotated[tuple[SourceMetadata, ...], Field(min_length=1)]
     terrain: SpatialLayer | None = None
     land_cover: SpatialLayer | None = None
+    spread_rate_assumption: SpreadRateAssumption | None = None
+    # Coarser map-frame cells for regional scenarios that exceed the frame grid budget at the default size.
+    frame_cell_size_m: Annotated[float, Field(ge=1, le=2000, allow_inf_nan=False)] | None = None
 
     @model_validator(mode="after")
     def check_readiness(self) -> "HazardInputs":

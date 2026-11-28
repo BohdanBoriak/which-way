@@ -43,7 +43,9 @@ def test_incomplete_observed_data_is_not_replaced(tmp_path: Path) -> None:
     prepared = tmp_path / "prepared" / "emsr435"
     prepared.mkdir(parents=True)
     (prepared / "scenario.json").write_text('{"inputs":{"scenario_id":"emsr435"}}', encoding="utf-8")
-    assert list(load_scenarios(tmp_path)) == ["scenario_demo_01"]
+    scenarios = load_scenarios(tmp_path)
+    assert list(scenarios) == ["scenario_demo_01", "scenario_emsr435"]
+    assert scenarios["scenario_emsr435"].inputs.scenario_type == "historical"
     with pytest.raises(FileNotFoundError, match="emsr435"):
         load_hazard_inputs("emsr435", tmp_path)
 
