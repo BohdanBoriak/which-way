@@ -1,6 +1,6 @@
 # WW-11 CI/CD and server provisioning
 
-GitHub Actions tests pull requests and updates to protected `main`. The release workflow reuses CI for the exact requested first-parent main SHA, builds the two Linux AMD64 images on GitHub-hosted runners, and verifies the published digests and OCI source, revision and version. Tags use `sha-FULL_SHA` for discovery. The VPS pulls and starts the digests. Runtime provisioning and the production Environment are separate actions for the owner after review.
+GitHub Actions checks pull requests and updates to protected `main`. Releases validate an exact first-parent main SHA, publish two Linux AMD64 images, and verify their digests and OCI identity. Publish-only records the pair. A second manual dispatch deploys that pair. The VPS rechecks private Git history and image identity before changing service.
 
 ## Before provisioning
 
@@ -12,7 +12,9 @@ GitHub Actions tests pull requests and updates to protected `main`. The release 
 
 ## One-time VPS commands
 
-On a trusted workstation, create a dedicated Ed25519 key for GitHub Actions. Transfer only its public half to the administrator through the approved channel. The existing repo read-only deploy key stays separate. The root deployer fetches the public main history over HTTPS.
+The Actions-to-VPS key and the VPS-to-GitHub repository key serve different purposes. Reuse `/etc/which-way/github_deploy_ed25519` and `/etc/which-way/github_known_hosts` for private Git access. The fixed fetch URL is `git@github.com:BohdanBoriak/which-way.git`. The OCI source label remains `https://github.com/BohdanBoriak/which-way`.
+
+Reuse the separate Actions-to-VPS key if already provisioned. For a new Actions-to-VPS identity, create a distinct Ed25519 key on a trusted workstation and transfer only its public half to the administrator.
 
 ~~~bash
 ssh-keygen -t ed25519 -N '' -C 'which-way GitHub Actions production' -f ./which-way-actions
@@ -55,10 +57,23 @@ read -r -p 'Confirmed UGV HTTPS health URL: ' ugv_health
 printf '%s\n' "$ugv_health" | sudo tee /etc/which-way/ugv-health-url >/dev/null
 sudo chown root:root /etc/which-way/ugv-health-url
 sudo chmod 0600 /etc/which-way/ugv-health-url
-
-sudo /usr/local/sbin/which-way-release register
-sudo cat /opt/which-way/.ww-release/active.json
 ~~~
+
+If the account and paths already exist, install the reviewed `deploy/deploy_release.py` at `/usr/local/sbin/which-way-release` with the same root-owned 0755 mode. Reuse the account, key files and sudoers policy.
+
+### Private Git preflight on the VPS
+
+Run this read-only preflight before registration. Expect one SHA followed by `refs/heads/main`. Both files must be root-owned, nonempty regular files. The key must be mode 0600 or 0400. The known-host file must be readable by root, non-executable and writable only by root, for example mode 0644 or 0600. The deployer repeats the file checks on every fetch.
+
+~~~bash
+sudo stat -c '%a %U:%G %n' /etc/which-way/github_deploy_ed25519 /etc/which-way/github_known_hosts
+sudo env -i PATH=/usr/bin:/bin HOME=/root GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null \
+  GIT_SSH_VARIANT=ssh GIT_TERMINAL_PROMPT=0 \
+  GIT_SSH_COMMAND='/usr/bin/ssh -F /dev/null -i /etc/which-way/github_deploy_ed25519 -o UserKnownHostsFile=/etc/which-way/github_known_hosts -o GlobalKnownHostsFile=/dev/null -o IdentityAgent=none -o IdentitiesOnly=yes -o BatchMode=yes -o StrictHostKeyChecking=yes -o PreferredAuthentications=publickey -o ConnectTimeout=15' \
+  /usr/bin/git ls-remote --exit-code git@github.com:BohdanBoriak/which-way.git refs/heads/main
+~~~
+
+If the preflight fails, check the existing key's read-only grant on this private repository and the verified GitHub host entries. Registration requires a successful preflight. [OpenSSH client settings](https://man.openbsd.org/ssh_config)
 
 Validate the effective SSH configuration with `sudo sshd -t` and `sudo sshd -T -C user=whichway-deploy,host=localhost,addr=127.0.0.1`. The new account uses only its root-owned restricted public key. Verify there is no other authorized-key source for this account, its password stays locked, and `id` shows no Docker or administrative membership. The key's `restrict` option disables forwarding, PTY and user rc. The sudoers empty argument string allows only execution with zero arguments. The wrapper sends a bounded deployment line on stdin. Root administration verbs require an administrator session. [OpenSSH authorized keys](https://man.openbsd.org/sshd#AUTHORIZED_KEYS_FILE_FORMAT) · [sudoers command arguments](https://www.sudo.ws/docs/man/sudoers.man/)
 
@@ -87,16 +102,23 @@ The last command should reach the forced command and exit 2. Verify that `sudo -
 | Scope | Name | Value |
 | --- | --- | --- |
 | Repository variable | `ENABLE_AUTO_DEPLOY` | Set `false` initially. Enable with the literal `true` only after the first accepted manual release. |
-| Environment | `production` | Permit deployment from protected `main`. Enable required reviewers and prevent self-review where the repository plan supports those gates. |
+| Environment | `production` | Permit deployment from protected `main`. Required reviewers and prevention of self-review are optional when supported by the plan. |
 | Environment variable | `VPS_DEPLOY_HOST` | Reachable SSH DNS name or IPv4 address (the same host as the known-host entry). |
 | Environment variable | `VPS_DEPLOY_PORT` | SSH port, for example `22`. |
 | Environment secret | `VPS_DEPLOY_SSH_KEY` | Dedicated key's private half, stored directly in GitHub. |
 | Environment secret | `VPS_DEPLOY_KNOWN_HOSTS` | One independently verified `hostname ssh-ed25519 public-key` line, using the bracketed host form on a non-default port. |
 
-Require the CI jobs on `main` through branch protection. Restrict GHCR package writers to the trusted release automation and authorized maintainers. OCI labels are identity checks on images read from those repositories. They are self-declared metadata, so protected main and trusted package writers are part of the security boundary. The publishing job uses only the built-in `GITHUB_TOKEN`. The deploy job receives the production SSH key. PR jobs receive neither production secrets nor package-write permission. [GitHub Environments](https://docs.github.com/en/actions/deployment/targeting-different-environments/managing-environments-for-deployment) · [GHCR permissions and authentication](https://docs.github.com/en/packages/working-with-a-github-packages-registry/working-with-the-container-registry)
+Require CI on `main` through branch protection. Restrict GHCR package writers to trusted release automation and maintainers. The publish job uses the built-in `GITHUB_TOKEN`. The production job receives the VPS SSH key. The first release uses two explicit manual dispatches and works without an Environment approval feature. [GitHub Environments](https://docs.github.com/en/actions/deployment/targeting-different-environments/managing-environments-for-deployment) · [GHCR authentication](https://docs.github.com/en/packages/working-with-a-github-packages-registry/working-with-the-container-registry)
 
-1. Check that registration recorded the two **currently running** image IDs and set root-owned local rollback tags. It leaves the running services and their volumes in place. Save a separately retained archive of those two local images using the [rollback procedure](ROLLBACK.md).
-2. Confirm GHCR access on the VPS before the first cutover. For public images, check `sudo -H docker --config /etc/which-way/docker pull --platform linux/amd64 ghcr.io/bohdanboriak/which-way-backend@sha256:<published-digest>` and the equivalent frontend command once a reviewed workflow publishes them. For private packages, use a service identity with access to just these packages and a classic token limited to `read:packages`. Stock Docker's credential config can store reversible credentials, so keep it under the protected root-only directory or use an approved root credential helper. Enter the token over the admin session via stdin and do not store it in GitHub workflow secrets.
+1. **Register the running local-image baseline** after the private Git preflight. Check that the receipt captures both running image IDs. Retain the local image archive. [Rollback and retention](ROLLBACK.md)
+
+   ~~~bash
+   sudo /usr/local/sbin/which-way-release register
+   sudo cat /opt/which-way/.ww-release/active.json
+   ~~~
+
+2. **Publish only.** In **Release → Run workflow**, select `main` and enter the approved full `revision`. Set `publish_only=true` and leave both publication fields blank. Wait for the run to succeed. Record its numeric run ID, attempt, revision and both digest references from the summary. The production job is skipped, so this run can proceed before the VPS SSH secrets are configured.
+3. **Configure private GHCR access** on the VPS using a service identity authorized for both packages and a classic token limited to `read:packages`. This scope is for GHCR. Keep Docker's credential store in its root-only directory or use an approved credential helper.
 
 ~~~bash
 read -r -p 'Read-only GHCR account: ' registry_user
@@ -106,9 +128,34 @@ printf '%s\n' "$registry_token" | sudo -H docker --config /etc/which-way/docker 
 unset registry_token
 ~~~
 
-3. Verify compatibility between the registered baseline and the approved first release in both directions. This iteration changes the backend Dockerfile permissions, so the release owner must record that exact pair in `/etc/which-way/rollback-compatible`. Check the difference and both update directions in an isolated environment before recording the pair. The approvals file is root-managed because it controls whether existing state can be shared. [Compatible rollback](ROLLBACK.md#registered-production-rollbacks)
-4. Run **Release → Run workflow** on `main` with the full approved SHA containing WW-11. Keep automatic deployment disabled for this run. Exact-revision CI must succeed before publishing. Inspect the two digest outputs and approve the `production` job when an environment approval is configured. For a private registry verify both digest pulls before releasing the approval.
-5. Confirm the resulting `active.json` and receipt agree with the GitHub evidence. Check the unaffected UGV probe and retained local baseline. Enable the repository flag only after successful manual acceptance and independent review. Subsequent main updates run the same validation and guarded deployment. GitHub serializes production jobs without canceling the running job. Its default queue can replace an older pending job. [GitHub concurrency](https://docs.github.com/en/actions/how-tos/write-workflows/choose-when-workflows-run/control-workflow-concurrency)
+4. **Verify both digest pulls.** Use each role's digest from the run summary. Confirm that both images declare the reviewed revision, OCI source and release version.
+
+   ~~~bash
+   read -r -p 'Backend digest (sha256:...): ' backend_digest
+   read -r -p 'Frontend digest (sha256:...): ' frontend_digest
+   (
+     set -e
+     [[ "$backend_digest" =~ ^sha256:[0-9a-f]{64}$ && "$frontend_digest" =~ ^sha256:[0-9a-f]{64}$ ]]
+     backend_ref="ghcr.io/bohdanboriak/which-way-backend@$backend_digest"
+     frontend_ref="ghcr.io/bohdanboriak/which-way-frontend@$frontend_digest"
+     sudo -H docker --config /etc/which-way/docker pull --platform linux/amd64 "$backend_ref"
+     sudo -H docker --config /etc/which-way/docker pull --platform linux/amd64 "$frontend_ref"
+     sudo -H docker --config /etc/which-way/docker image inspect \
+       --format '{{json .RepoDigests}} {{json .Config.Labels}}' "$backend_ref" "$frontend_ref"
+   )
+   ~~~
+
+5. **Record compatibility.** Verify both update directions between the registered baseline and the approved release. Record the full SHA pair in the root-owned `/etc/which-way/rollback-compatible`. The WW-11 Dockerfile permissions fix changes a file covered by this gate. [Compatibility commands](ROLLBACK.md#registered-production-rollbacks)
+6. **Deploy the validated pair.** Dispatch **Release** on `main` again with the same full `revision`, `publish_only=false`, and the reviewed `publication_run_id` and `publication_run_attempt`. This dispatch skips the build and publish jobs. It reads the record for exactly that successful publish-only attempt. A rerun of the publishing workflow does not change the selection. If the artifact is missing or expired, review a new explicit publish-only run before deploying. Retention is 30 days, subject to repository policy. Keep `ENABLE_AUTO_DEPLOY=false`. [Workflow run attempt API](https://docs.github.com/en/rest/actions/workflow-runs#get-a-workflow-run-attempt) · [GitHub CLI artifact download](https://cli.github.com/manual/gh_run_download)
+7. **Verify health.** Confirm the active receipt matches the reviewed SHA and both digests. The deployer also checks access guards, resource limits and the configured UGV URL. Recheck local and public health as administrator.
+
+   ~~~bash
+   sudo cat /opt/which-way/.ww-release/active.json
+   curl --fail --silent --show-error http://127.0.0.1:12781/api/health
+   curl --fail --silent --show-error https://whichway.worldarchive.uk/api/health
+   ~~~
+
+8. **Enable automatic deployment** by setting `ENABLE_AUTO_DEPLOY=true` after manual acceptance and independent review. Later main updates validate, publish and deploy the verified pair. GitHub serializes production jobs and its default queue can replace an older pending job. [GitHub concurrency](https://docs.github.com/en/actions/how-tos/write-workflows/choose-when-workflows-run/control-workflow-concurrency)
 
 ## Operation and failure diagnosis
 

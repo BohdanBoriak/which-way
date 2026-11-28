@@ -4,7 +4,7 @@ The target is `v0.1.0`. The established production configuration uses Ubuntu 24.
 
 ## Production updates
 
-Use [WW-11 CI/CD](CI_CD.md) for the one-time host setup and migration from local images. After registration, routine production releases use the GitHub **Release** workflow and the exact image digests that passed the release gates. Keep automatic deployment disabled through the first approved manual release. Follow the [rollback runbook](ROLLBACK.md) to operate or recover the registered release. Track verified and pending checks in [release acceptance](RELEASE_CHECKLIST.md).
+Use the [private Git preflight and GHCR migration](CI_CD.md) for the first release. After registering the local-image baseline, publish with `publish_only=true`. Once both digest pulls are verified on the VPS, deploy the retained pair by its publication run ID and reviewed attempt. Keep automatic deployment disabled through first-release acceptance. [Rollback runbook](ROLLBACK.md) · [Release acceptance](RELEASE_CHECKLIST.md)
 
 The existing tunnel, Operator credentials, resource override and named volumes are host configuration. The installed deployer captures release snapshots and does not require a working-tree update, a Docker build on the VPS or changes to the UGV application.
 

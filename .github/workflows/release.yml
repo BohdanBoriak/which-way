@@ -9,6 +9,16 @@ on:
         description: Full SHA of the approved main revision
         type: string
         required: true
+      publish_only:
+        description: Validate and publish images without deploying
+        type: boolean
+        default: true
+      publication_run_id:
+        description: Successful publish-only run ID (required to deploy an existing pair)
+        type: string
+      publication_run_attempt:
+        description: Reviewed attempt number from the publish-only summary
+        type: string
 
 permissions: {}
 
@@ -23,25 +33,33 @@ jobs:
       contents: read
     outputs:
       sha: ${{ steps.approved.outputs.sha }}
+      mode: ${{ steps.approved.outputs.mode }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: refs/heads/main
+          ref: ${{ github.sha }}
           fetch-depth: 0
           persist-credentials: false
       - name: Confirm the exact main revision
         id: approved
         env:
           REVISION: ${{ inputs.revision || github.sha }}
+          PUBLISH_ONLY: ${{ inputs.publish_only }}
+          PUBLICATION_RUN_ID: ${{ inputs.publication_run_id }}
+          PUBLICATION_RUN_ATTEMPT: ${{ inputs.publication_run_attempt }}
         shell: bash
         run: |
           [[ "$REVISION" =~ ^[0-9a-f]{40}$ ]]
           git log --first-parent --format=%H HEAD | grep -Fx "$REVISION" >/dev/null
           git cat-file -e "$REVISION:deploy/deployment_smoke.py"
-          printf 'sha=%s\n' "$REVISION" >> "$GITHUB_OUTPUT"
+          git cat-file -e "$REVISION:deploy/release_binding.py"
+          mode=$(python3 -m deploy.release_binding mode \
+            "$GITHUB_EVENT_NAME" "$PUBLISH_ONLY" "$PUBLICATION_RUN_ID" "$PUBLICATION_RUN_ATTEMPT")
+          printf 'sha=%s\nmode=%s\n' "$REVISION" "$mode" >> "$GITHUB_OUTPUT"
 
   validate:
     needs: revision
+    if: needs.revision.outputs.mode != 'deploy'
     permissions:
       contents: read
     uses: ./.github/workflows/ci.yml
@@ -67,6 +85,7 @@ jobs:
         id: images
         env:
           REVISION: ${{ needs.revision.outputs.sha }}
+          MODE: ${{ needs.revision.outputs.mode }}
           REGISTRY_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         shell: bash
         run: |
@@ -93,11 +112,61 @@ jobs:
               and .Config.Labels["org.opencontainers.image.revision"] == $sha
               and .Config.Labels["org.opencontainers.image.version"] == $version
             ' >/dev/null
+            printf -v "$role"_digest '%s' "$digest"
             printf '%s=%s\n' "$role" "$digest" >> "$GITHUB_OUTPUT"
           done
+          python3 -m deploy.release_binding record "$RUNNER_TEMP/release-image-pair.json" \
+            "$REVISION" "$RELEASE_VERSION" "$MODE" "$backend_digest" "$frontend_digest"
+      - name: Retain the exact publish-only pair
+        if: needs.revision.outputs.mode == 'publish'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-image-pair-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/release-image-pair.json
+          if-no-files-found: error
+          retention-days: 30
+
+  published:
+    needs: revision
+    if: needs.revision.outputs.mode == 'deploy'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      actions: read
+      contents: read
+    outputs:
+      backend: ${{ steps.pair.outputs.backend }}
+      frontend: ${{ steps.pair.outputs.frontend }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Resolve the reviewed publication without rebuilding
+        id: pair
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REVISION: ${{ needs.revision.outputs.sha }}
+          PUBLICATION_RUN_ID: ${{ inputs.publication_run_id }}
+          PUBLICATION_RUN_ATTEMPT: ${{ inputs.publication_run_attempt }}
+        shell: bash
+        run: |
+          [[ "$PUBLICATION_RUN_ID" =~ ^[1-9][0-9]{0,18}$ && "$PUBLICATION_RUN_ATTEMPT" =~ ^[1-9][0-9]{0,18}$ ]]
+          proof=$(mktemp -d)
+          gh api "repos/BohdanBoriak/which-way/actions/runs/$PUBLICATION_RUN_ID/attempts/$PUBLICATION_RUN_ATTEMPT" \
+            > "$proof/run.json"
+          python3 -m deploy.release_binding check-attempt "$proof/run.json" "$PUBLICATION_RUN_ID" "$PUBLICATION_RUN_ATTEMPT"
+          gh run download "$PUBLICATION_RUN_ID" --repo BohdanBoriak/which-way \
+            --name "release-image-pair-$PUBLICATION_RUN_ATTEMPT" --dir "$proof/pair"
+          python3 -m deploy.release_binding verify "$proof/pair/release-image-pair.json" "$proof/run.json" \
+            "$REVISION" "$RELEASE_VERSION" "$PUBLICATION_RUN_ID" "$PUBLICATION_RUN_ATTEMPT"
 
   production:
-    needs: [revision, publish]
+    needs: [revision, publish, published]
+    if: >-
+      ${{ !cancelled() && needs.revision.result == 'success' &&
+        ((needs.revision.outputs.mode == 'auto' && needs.publish.result == 'success') ||
+         (needs.revision.outputs.mode == 'deploy' && needs.published.result == 'success')) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     permissions: {}
@@ -111,8 +180,8 @@ jobs:
       - name: Request digest deployment via restricted SSH
         env:
           REVISION: ${{ needs.revision.outputs.sha }}
-          BACKEND_DIGEST: ${{ needs.publish.outputs.backend }}
-          FRONTEND_DIGEST: ${{ needs.publish.outputs.frontend }}
+          BACKEND_DIGEST: ${{ needs.published.outputs.backend || needs.publish.outputs.backend }}
+          FRONTEND_DIGEST: ${{ needs.published.outputs.frontend || needs.publish.outputs.frontend }}
           VPS_HOST: ${{ vars.VPS_DEPLOY_HOST }}
           VPS_PORT: ${{ vars.VPS_DEPLOY_PORT }}
           VPS_KEY: ${{ secrets.VPS_DEPLOY_SSH_KEY }}

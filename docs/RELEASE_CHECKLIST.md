@@ -36,3 +36,19 @@ Run the local release smoke with `python -m deploy.release_smoke` from the repos
 | NOT RUN | GitHub-hosted CI and release | Workflow definitions were checked locally. No workflow dispatch or registry publication was performed. |
 | NOT RUN | Production SSH, GHCR and HTTPS | No VPS provisioning, digest pulls, deployment, or live WHICH WAY or UGV probes were performed. The existing UGV probe URL must be confirmed by the administrator. |
 | BLOCKED | Automated production activation | Independent review, protected `main`, Environment and host configuration, baseline registration, exact-pair compatibility approval, registry access and the first manual release remain required. Keep `ENABLE_AUTO_DEPLOY=false` through that release. [Provisioning and migration](CI_CD.md) |
+
+## WW-11-R1 private bootstrap verification
+
+R1 starts from `f8a4e6b7d273a3a6041106d98f81e9bb13f93dc9`.
+
+| Status | Check | Evidence or dependency |
+| --- | --- | --- |
+| PASS | Private Git and release binding regressions | Nine offline Linux tests exercised the constructed Git subprocess arguments, first-parent gating, rejection of missing or insecure SSH files, dispatch mode and the exact summary-to-SSH digest pair. A different successful attempt cannot replace the reviewed pair. Git network access was mocked. |
+| PASS | Publish-only production exclusion | GitHub's expression evaluator ran 15 offline gate and structure assertions against the workflow. Publish-only excludes `production`. Manual deployment requires the verified record and the automatic path requires a successful publish. The hosted scheduler was not exercised. |
+| PASS | Release workflow syntax | `actionlint` validated the workflow, and `bash -n` validated the forced-command wrapper. |
+| PASS | Restricted Docker source modes | The local build with 0700 directories and 0600 files started backend as `10001:10001`. Nginx could read the built frontend assets. |
+| PASS | Release and rollback smoke | The isolated Nginx deployment served Manifest 1.0 and 1.1. The 503 case restored both prior image IDs and the original forecast. A compatible manual rollback retained a newly created incident. |
+| PASS | Existing CI checks | 479 Linux backend tests, 78 Node 24 frontend tests, the contract checker, the production build and production npm audit passed. |
+| PASS | Repository diff | `git diff --check` passed. |
+| NOT RUN | Live GitHub, GHCR and VPS acceptance | Hosted dispatch, private Git key access, registry publication, VPS digest pulls and production deployment require operator execution after review. |
+| BLOCKED | First production activation | Run the private Git preflight and staged GHCR bootstrap before enabling automation. [First-release sequence](CI_CD.md#github-configuration-and-ghcr-migration) |

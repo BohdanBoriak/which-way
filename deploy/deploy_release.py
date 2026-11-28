@@ -5,6 +5,7 @@ import copy
 import json
 import os
 import re
+import shlex
 import shutil
 import stat
 import subprocess
@@ -19,6 +20,7 @@ from urllib.request import HTTPRedirectHandler, ProxyHandler, build_opener
 
 
 SOURCE = "https://github.com/BohdanBoriak/which-way"
+GIT_FETCH_URL = "git@github.com:BohdanBoriak/which-way.git"
 BASE = "08e13d31c86b8ef8044f87475ec3d3f5e0d9463b"
 ROLES = ("backend", "frontend")
 REPOS = {role: f"ghcr.io/bohdanboriak/which-way-{role}" for role in ROLES}
@@ -38,8 +40,8 @@ def require(condition, message):
         raise DeploymentError(message)
 
 
-def run(*args, capture=False, timeout=600):
-    result = subprocess.run(args, check=True, stdout=subprocess.PIPE if capture else None, timeout=timeout)
+def run(*args, capture=False, timeout=600, env=None):
+    result = subprocess.run(args, check=True, stdout=subprocess.PIPE if capture else None, timeout=timeout, env=env)
     return result.stdout
 
 
@@ -65,6 +67,28 @@ def read_json(path):
 
 def image_info(ref):
     return json.loads(run("docker", "image", "inspect", ref, capture=True))[0]
+
+
+def git_fetch_environment(config):
+    key = config / "github_deploy_ed25519"
+    hosts = config / "github_known_hosts"
+    for credential, allowed in ((key, 0o600), (hosts, 0o644)):
+        try:
+            info = credential.lstat()
+        except FileNotFoundError as error:
+            raise DeploymentError(f"Missing GitHub SSH file: {credential}") from error
+        mode = stat.S_IMODE(info.st_mode)
+        require(stat.S_ISREG(info.st_mode) and info.st_uid == os.geteuid() and info.st_size > 0
+                and mode & 0o400 and not mode & ~allowed,
+                f"Insecure GitHub SSH file: {credential}. Check ownership, file type and permissions.")
+
+    ssh = shlex.join((
+        "/usr/bin/ssh", "-F", "/dev/null", "-i", str(key),
+        "-o", f"UserKnownHostsFile={hosts}", "-o", "GlobalKnownHostsFile=/dev/null",
+        "-o", "IdentityAgent=none", "-o", "IdentitiesOnly=yes", "-o", "BatchMode=yes",
+        "-o", "StrictHostKeyChecking=yes", "-o", "PreferredAuthentications=publickey", "-o", "ConnectTimeout=15",
+    ))
+    return {**os.environ, "GIT_SSH_COMMAND": ssh, "GIT_SSH_VARIANT": "ssh", "GIT_TERMINAL_PROMPT": "0"}
 
 
 def resource_limits(service):
@@ -134,11 +158,13 @@ class Deployment:
         self.releases = site.control / "releases"
         self.git_dir = site.control / "main.git"
 
-    def git(self, *args):
-        return run("git", f"--git-dir={self.git_dir}", *args, capture=True)
+    def git(self, *args, env=None):
+        return run("git", f"--git-dir={self.git_dir}", *args, capture=True, env=env)
 
     def check_main(self, revision):
-        self.git("fetch", "--no-tags", SOURCE + ".git", "+refs/heads/main:refs/remotes/origin/main")
+        require(re.fullmatch(SHA, revision), "Expected a full Git revision.")
+        self.git("fetch", "--no-tags", GIT_FETCH_URL, "+refs/heads/main:refs/remotes/origin/main",
+                 env=git_fetch_environment(self.site.config))
         history = self.git("log", "--first-parent", "--format=%H", "refs/remotes/origin/main").decode().splitlines()
         require(revision in history, "The requested revision is outside the approved main history.")
 
