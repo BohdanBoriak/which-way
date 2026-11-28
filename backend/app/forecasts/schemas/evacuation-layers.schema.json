@@ -1,0 +1,69 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "WHICH WAY evacuation GeoJSON layers",
+  "oneOf": [{ "$ref": "#/$defs/EvacuationDeadlines" }, { "$ref": "#/$defs/CriticalRoads" }],
+  "$defs": {
+    "EvacuationDeadlines": {
+      "$ref": "./geojson.schema.json#/$defs/FeatureCollection",
+      "properties": {
+        "role": { "const": "evacuation_deadlines" },
+        "features": {
+          "items": {
+            "$ref": "./geojson.schema.json#/$defs/Feature",
+            "properties": {
+              "geometry": { "$ref": "./geojson.schema.json#/$defs/Point" },
+              "properties": { "$ref": "#/$defs/DeadlineProperties" }
+            }
+          }
+        }
+      }
+    },
+    "DeadlineProperties": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["forecast_id", "node_id", "status", "latest_departure_time", "provenance"],
+      "properties": {
+        "forecast_id": { "$ref": "./geojson.schema.json#/$defs/EntityId" },
+        "node_id": { "$ref": "./geojson.schema.json#/$defs/EntityId" },
+        "status": { "enum": ["deadline_known", "no_route", "insufficient_data"] },
+        "latest_departure_time": {
+          "oneOf": [{ "$ref": "./geojson.schema.json#/$defs/UtcTime" }, { "type": "null" }]
+        },
+        "provenance": { "enum": ["modeled", "synthetic"] }
+      },
+      "if": { "properties": { "status": { "const": "deadline_known" } } },
+      "then": { "properties": { "latest_departure_time": { "type": "string", "pattern": ":[0-9]{2}Z$" } } },
+      "else": { "properties": { "latest_departure_time": { "type": "null" } } }
+    },
+    "CriticalRoads": {
+      "$ref": "./geojson.schema.json#/$defs/FeatureCollection",
+      "properties": {
+        "role": { "const": "critical_roads" },
+        "features": {
+          "items": {
+            "$ref": "./geojson.schema.json#/$defs/Feature",
+            "properties": {
+              "geometry": { "$ref": "./geojson.schema.json#/$defs/LineString" },
+              "properties": { "$ref": "#/$defs/CriticalRoadProperties" }
+            }
+          }
+        }
+      }
+    },
+    "CriticalRoadProperties": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "forecast_id", "edge_id", "nodes_losing_connectivity", "nodes_missing_deadline", "nodes_newly_unknown", "provenance"
+      ],
+      "properties": {
+        "forecast_id": { "$ref": "./geojson.schema.json#/$defs/EntityId" },
+        "edge_id": { "$ref": "./geojson.schema.json#/$defs/EntityId" },
+        "nodes_losing_connectivity": { "type": "integer", "minimum": 0 },
+        "nodes_missing_deadline": { "type": "integer", "minimum": 0 },
+        "nodes_newly_unknown": { "type": "integer", "minimum": 0 },
+        "provenance": { "enum": ["modeled", "synthetic"] }
+      }
+    }
+  }
+}

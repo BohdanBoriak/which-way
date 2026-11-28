@@ -3,12 +3,13 @@
 from datetime import datetime, timedelta
 from decimal import Decimal
 from fractions import Fraction
-from math import ceil, nextafter
+from math import ceil, inf, nextafter
 from typing import Annotated, Literal
 
 from pydantic import AfterValidator, BaseModel, Field, TypeAdapter, WithJsonSchema, field_validator
 from pydantic.json_schema import SkipJsonSchema
 
+from app.engines.destinations import bind_destinations, unique_nodes
 from app.engines.routing import earliest_route
 from app.forecasts.models import RequestTime
 from app.forecasts.repository import StoredRoadClock
@@ -96,8 +97,18 @@ def route_warnings(margin_s: float, *, synthetic: bool = False) -> tuple[str, ..
 def _conservative_float(value: Fraction) -> float:
     rounded = float(value)
     if max(Fraction(rounded), Fraction(str(rounded))) > value:
-        return nextafter(rounded, 0.0)
+        return nextafter(rounded, -inf)
     return rounded
+
+
+def route_departure(departure_time: str, reference_time: datetime) -> tuple[datetime, str, Fraction]:
+    whole, point, digits = departure_time.removesuffix("Z").partition(".")
+    departure = datetime.fromisoformat(whole + "Z")
+    offset = departure - reference_time
+    departure_s = Fraction(offset // timedelta(microseconds=1), 1_000_000)
+    if point:
+        departure_s += Fraction(Decimal("0." + digits))
+    return departure, point + digits, departure_s
 
 
 def evaluate_route(command: RouteRequest, clock: StoredRoadClock, margin_s: float) -> RouteFound | RouteUnavailable:
@@ -108,18 +119,11 @@ def evaluate_route(command: RouteRequest, clock: StoredRoadClock, margin_s: floa
     def insufficient(reason: str) -> RouteUnavailable:
         return RouteUnavailable(forecast_id=clock.forecast_id, status="insufficient_data", reason=reason, warnings=warnings)
 
-    whole, point, digits = command.departure_time.removesuffix("Z").partition(".")
-    departure = datetime.fromisoformat(whole + "Z")
-    offset = departure - clock.reference_time
-    departure_s = Fraction(offset // timedelta(microseconds=1), 1_000_000)
-    if point:
-        departure_s += Fraction(Decimal("0." + digits))
+    departure, subsecond, departure_s = route_departure(command.departure_time, clock.reference_time)
     if not 0 <= departure_s <= clock.horizon_s:
         return insufficient("Departure is outside the published forecast horizon.")
 
-    node_at: dict[Position, str | None] = {}
-    for node in clock.graph.nodes:
-        node_at[node.position] = None if node.position in node_at else node.node_id
+    node_at = unique_nodes(clock.graph)
     origin = node_at.get(command.origin.coordinates)
     if origin is None:
         return insufficient("The origin does not identify a unique node in the pinned driving graph.")
@@ -127,21 +131,9 @@ def evaluate_route(command: RouteRequest, clock: StoredRoadClock, margin_s: floa
     destination_ids = {item.destination_id for item in snapshot.destinations}
     if len(destination_ids) != len(snapshot.destinations):
         return insufficient("The pinned forecast contains ambiguous destination identifiers.")
-    eligible = (
-        item for item in snapshot.destinations
-        if (command.destination_id is None or item.destination_id == command.destination_id)
-        and (item.verification_status == "officially_verified" or (
-            synthetic and item.verification_status == "demonstration"
-        ))
+    goals, unmapped = bind_destinations(
+        snapshot.destinations, node_at, snapshot.inputs.scenario_type, command.destination_id,
     )
-    goals: dict[str, Destination] = {}
-    unmapped = False
-    for item in sorted(eligible, key=lambda destination: destination.destination_id):
-        node = node_at.get(item.position.coordinates)
-        if node is None:
-            unmapped = True
-        else:
-            goals.setdefault(node, item)
     if not goals:
         return insufficient("No eligible destination can be attached to a unique node in the pinned driving graph.")
     if origin in goals:
@@ -166,6 +158,6 @@ def evaluate_route(command: RouteRequest, clock: StoredRoadClock, margin_s: floa
         forecast_id=clock.forecast_id, status="route_found", warnings=warnings,
         geometry=RouteLine(type="LineString", coordinates=route.coordinates),
         destination=goals[route.destination_node], distance_m=route.distance_m, duration_s=duration,
-        estimated_arrival_time=arrival.isoformat(timespec="seconds").removesuffix("+00:00") + point + digits + "Z",
+        estimated_arrival_time=arrival.isoformat(timespec="seconds").removesuffix("+00:00") + subsecond + "Z",
         minimum_time_margin_s=_conservative_float(gap) if gap is not None else None,
     )

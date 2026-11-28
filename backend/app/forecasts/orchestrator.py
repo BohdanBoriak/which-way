@@ -1,12 +1,14 @@
 import json
 import logging
 import sqlite3
-from dataclasses import asdict
+from dataclasses import asdict, replace
 from datetime import datetime
 from threading import Event, Lock, Thread
 from uuid import uuid4
 
 from app.engines.contracts import DetectionError, Engines, ForecastConfig, ForecastError
+from app.engines.deadlines import latest_departures
+from app.engines.destinations import bind_destinations, eligible_destination, unique_nodes
 from app.forecasts.artifacts import Publication, build_artifacts, utc
 from app.forecasts.models import (
     ErrorDetail, ForecastAccepted, ForecastCompleted, ForecastFailed, ForecastInProgress, ForecastSnapshot,
@@ -46,10 +48,14 @@ def _retryable(error: sqlite3.Error) -> bool:
 
 
 class ForecastOrchestrator:
-    def __init__(self, repository: ForecastRepository, publisher: ForecastPublisher, engines: Engines) -> None:
+    def __init__(
+        self, repository: ForecastRepository, publisher: ForecastPublisher, engines: Engines, *,
+        evacuation_preview_margin_s: float | None = None,
+    ) -> None:
         self.repository = repository
         self.publisher = publisher
         self.engines = engines
+        self.evacuation_preview_margin_s = evacuation_preview_margin_s
         self._wake = Event()
         self._stop = Event()
         self._worker_failed = Event()
@@ -74,6 +80,8 @@ class ForecastOrchestrator:
     def enqueue(self, incident_id: str, scenario: ScenarioDefinition, request: StartForecast) -> ForecastAccepted:
         forecast_id = f"forecast_{uuid4().hex}"
         snapshot = make_snapshot(scenario, request, forecast_id)
+        if self.evacuation_preview_margin_s is not None:
+            snapshot.evacuation_preview_margin_s = self.evacuation_preview_margin_s
         if self._worker_failed.is_set():
             raise WorkerUnavailable("Forecast processing is unavailable.")
         self.repository.enqueue(forecast_id, incident_id, request, snapshot)
@@ -220,7 +228,11 @@ class ForecastOrchestrator:
             if detect is None or forecast is None or plan is None:
                 return "engine_unavailable", "The mathematical forecast engines are not available yet."
             config = ForecastConfig(request.forecast_reference_time, request.forecast_horizon_s, request.forecast_step_s)
-            publication = Publication(forecast_id, job.incident_id, job.scenario_id, job.created_at, config)
+            preview_margin = snapshot.evacuation_preview_margin_s
+            publication = Publication(
+                forecast_id, job.incident_id, job.scenario_id, job.created_at, config,
+                deadline_snapshot=snapshot if preview_margin is not None else None,
+            )
             stage = "detection"
             try:
                 detection = detect(inputs, snapshot.initial, config.reference_time)
@@ -250,11 +262,7 @@ class ForecastOrchestrator:
 
             stage = "planner"
             self.repository.advance(forecast_id, stage)
-            destinations = tuple(
-                item for item in snapshot.destinations
-                if item.verification_status == "officially_verified"
-                or (inputs.scenario_type == "synthetic" and item.verification_status == "demonstration")
-            )
+            destinations = tuple(item for item in snapshot.destinations if eligible_destination(item, inputs.scenario_type))
             plan_result = plan(modeled, inputs.road_network, destinations, config)
             if plan_result.road_clock_metadata is not None:
                 if modeled.metadata is None:
@@ -262,6 +270,15 @@ class ForecastOrchestrator:
                 self.repository.record_road_clock(forecast_id, RoadClockRecord(
                     modeled.reference_time, modeled.horizon_s, modeled.metadata.model,
                     plan_result.road_clock, plan_result.road_clock_metadata,
+                ))
+            if preview_margin is not None:
+                if plan_result.road_clock_metadata is None:
+                    raise ValueError("Evacuation deadlines require a sealed Road Clock result.")
+                graph = inputs.road_network
+                goals, unresolved = bind_destinations(snapshot.destinations, unique_nodes(graph), inputs.scenario_type)
+                plan_result = replace(plan_result, deadlines=latest_departures(
+                    graph, plan_result.road_clock, set(goals), config.reference_time, config.horizon_s,
+                    preview_margin, unresolved_goals=unresolved,
                 ))
 
             stage = "validation"

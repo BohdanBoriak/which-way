@@ -1,11 +1,12 @@
 from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta
-from typing import Any
+from typing import Any, Literal
 
 from shapely.geometry import shape
 
 from app.engines.contracts import DetectionResult, ForecastConfig, ForecastResult, PlannerResult, UnsupportedManifestSource
+from app.engines.destinations import eligible_destination
 from app.forecasts.models import ForecastSnapshot, experiment_observations
 from app.geodata.models import ObservationGeometry, Point
 
@@ -17,10 +18,15 @@ class Publication:
     scenario_id: str
     created_at: str
     config: ForecastConfig
+    deadline_snapshot: ForecastSnapshot | None = None
 
     @property
     def url_prefix(self) -> str:
         return f"/data/forecasts/{self.forecast_id}/"
+
+    @property
+    def manifest_version(self) -> Literal["1.0", "1.1"]:
+        return "1.1" if self.deadline_snapshot is not None else "1.0"
 
 
 @dataclass(frozen=True)
@@ -82,8 +88,8 @@ def build_artifacts(
     layers: list[dict] = []
 
     def add_layer(role: str, title: str, features: list[dict], source_ids: set[str],
-                  provenance: set[str], temporal: str | None = None) -> None:
-        name = role + ".geojson"
+                  provenance: set[str], temporal: str | None = None, *, filename: str | None = None) -> None:
+        name = filename or role + ".geojson"
         artifacts.append(Artifact(name, {
             "type": "FeatureCollection", "forecast_id": publication.forecast_id,
             "role": role, "features": features,
@@ -121,6 +127,10 @@ def build_artifacts(
     road_graph = {edge.edge_id: edge for edge in inputs.road_network.edges}
     if {edge.edge_id for edge in planner.road_clock} != road_graph.keys():
         raise ValueError("Road Clock must describe every directed edge of the snapshot graph.")
+    road_sources = (
+        set(planner.road_clock_metadata.source_ids) if planner.road_clock_metadata is not None
+        else {*forecast_sources, inputs.road_network.source_id}
+    )
     add_layer(
         "road_clock", "Road Clock",
         [_feature(
@@ -132,8 +142,7 @@ def build_artifacts(
                 "provenance": planner.provenance,
             },
         ) for edge in planner.road_clock],
-        set(planner.road_clock_metadata.source_ids) if planner.road_clock_metadata is not None
-        else {*forecast_sources, inputs.road_network.source_id},
+        road_sources,
         {planner.provenance}, "hazard_arrival",
     )
     if snapshot.destinations:
@@ -144,12 +153,30 @@ def build_artifacts(
             {item.source for item in snapshot.destinations}, {item.provenance for item in snapshot.destinations},
         )
 
+    limitations = (*detection.limitations, *forecast.limitations, *planner.limitations)
+    if publication.deadline_snapshot is not None:
+        by_node = {node.node_id: node.position for node in inputs.road_network.nodes}
+        add_layer(
+            "evacuation_deadlines", "Evacuation deadlines",
+            [_feature({"type": "Point", "coordinates": by_node[item.node_id]}, {
+                "forecast_id": publication.forecast_id, "node_id": item.node_id, "status": item.status,
+                "latest_departure_time": utc(item.latest_departure) if item.latest_departure is not None else None,
+                "provenance": planner.provenance,
+            }) for item in planner.deadlines],
+            road_sources | {item.source for item in snapshot.destinations if eligible_destination(item, inputs.scenario_type)},
+            {planner.provenance}, "latest_departure", filename="evacuation-deadlines.geojson",
+        )
+        limitations += (
+            "Evacuation deadlines are experimental operator planning evidence. Follow current authority instructions.",
+            f"The deadline analysis uses a {snapshot.evacuation_preview_margin_s:g} s demonstration routing margin.",
+        )
+
     used_sources = {source_id for layer in layers for source_id in layer["source_ids"]}
     manifest_sources = tuple(source for source in inputs.sources if source.source_id in used_sources)
     if any(source.provenance == "modeled" for source in manifest_sources):
         raise UnsupportedManifestSource()
     manifest = {
-        "schema_version": "1.0", "forecast_id": publication.forecast_id,
+        "schema_version": publication.manifest_version, "forecast_id": publication.forecast_id,
         "incident_id": publication.incident_id, "scenario_id": publication.scenario_id,
         "scenario_type": inputs.scenario_type, "hazard_type": "wildfire",
         "created_at": publication.created_at, "forecast_reference_time": utc(forecast.reference_time),
@@ -161,7 +188,7 @@ def build_artifacts(
             }), "received_at": utc(source.available_at) if source.available_at else None}
             for source in manifest_sources
         ],
-        "limitations": list(dict.fromkeys((*detection.limitations, *forecast.limitations, *planner.limitations))),
+        "limitations": list(dict.fromkeys(limitations)),
         "layers": layers,
     }
     return (Artifact("manifest.json", manifest), *artifacts)
