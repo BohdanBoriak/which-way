@@ -412,7 +412,7 @@ def build(cache: Path, output: Path) -> dict:
     definition = ScenarioDefinition.model_validate(scenario)
     output.parent.mkdir(parents=True, exist_ok=True)
     text = definition.model_dump_json(exclude_none=True)
-    output.write_text(text + "\n", encoding="utf-8")
+    output.write_text(text + "\n", encoding="utf-8", newline="\n")
     return {
         "output": str(output), "bytes": len(text) + 1, "edges": len(graph.edges), "nodes": len(graph.nodes),
         "repaired": repaired, "clipped": clipped, "wind": wind_value, "snap_distance_m": snaps,
