@@ -118,6 +118,9 @@ def load_demo() -> ScenarioDefinition:
 
 
 HISTORICAL_ID = "scenario_emsr435"
+# Current scenarios built on demand from live detections (app/live_scenarios.py), persisted in private storage.
+LIVE_DIRECTORY = "live_scenarios"
+LIVE_PREFIX = "scenario_live_"
 
 
 def load_bundled_historical() -> ScenarioDefinition | None:
@@ -160,7 +163,28 @@ def load_scenarios(storage: Path) -> dict[str, ScenarioDefinition]:
         pass
     except (OSError, ValueError) as error:
         logger.warning("Skipping incomplete or invalid EMSR435 scenario: %s", error)
+    scenarios.update(load_live_scenarios(storage))
     return scenarios
+
+
+def load_live_scenarios(storage: Path) -> dict[str, ScenarioDefinition]:
+    """Load persisted live scenarios. Files that do not validate or do not match their name are skipped."""
+    found: dict[str, ScenarioDefinition] = {}
+    folder = storage / LIVE_DIRECTORY
+    if not folder.is_dir():
+        return found
+    for path in sorted(folder.glob(f"{LIVE_PREFIX}*.json")):
+        try:
+            scenario = ScenarioDefinition.model_validate_json(path.read_bytes())
+        except (OSError, ValueError) as error:
+            logger.warning("Skipping invalid live scenario %s: %s", path.name, type(error).__name__)
+            continue
+        inputs = scenario.inputs
+        if inputs.scenario_type != "current" or inputs.scenario_id != path.stem or inputs.terrain or inputs.land_cover:
+            logger.warning("Skipping live scenario %s with unexpected identity", path.name)
+            continue
+        found[inputs.scenario_id] = scenario
+    return found
 
 
 def load_hazard_inputs(scenario_id: str, storage: Path) -> HazardInputs:

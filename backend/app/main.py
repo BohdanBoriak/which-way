@@ -33,6 +33,7 @@ from app.geodata.models import EntityId
 from app.incidents import CreateIncident, Incident, IncidentStore
 from app.live_fires import FirmsProvider
 from app.live_layer import LiveFires, disabled_layer, failed_layer, live_layer, parse_bbox
+from app.live_scenarios import CreateLiveScenario, LiveScenarioBuilder, LiveScenarioError, LiveScenarioRegistry
 from app.location import (
     HazardMatch, LocationAssessment, LocationAssessmentRequest, assess, check_request_time, failed_assessment,
     hazard_onset, position_problem, uncertainty_m,
@@ -43,7 +44,7 @@ from app.scenarios import ScenarioDetail, ScenarioSummary, load_scenarios
 
 
 logger = logging.getLogger(__name__)
-NO_STORE_ERRORS = frozenset({"/api/routes", "/api/location/assessment", "/api/live-fires"})
+NO_STORE_ERRORS = frozenset({"/api/routes", "/api/location/assessment", "/api/live-fires", "/api/live-scenarios"})
 LIVE_FIRES_CACHE = "public, max-age=120"
 
 
@@ -71,7 +72,7 @@ def _error_response(request: Request, error: ApiError) -> JSONResponse:
 
 def create_app(
     storage: Path | None = None, *, artifacts: Path | None = None, engines: Engines | None = None,
-    fire_provider: FirmsProvider | None = None,
+    fire_provider: FirmsProvider | None = None, live_builder: LiveScenarioBuilder | None = None,
 ) -> FastAPI:
     if artifacts is None:
         artifacts = (
@@ -120,7 +121,7 @@ def create_app(
 
     @app.get("/api/scenarios", operation_id="listScenarios", tags=["Scenarios"])
     def list_scenarios() -> list[ScenarioSummary]:
-        return [definition.detail() for definition in scenes.values()]
+        return [definition.detail() for definition in list(scenes.values())]
 
     @app.get("/api/scenarios/{scenario_id}", operation_id="getScenario", tags=["Scenarios"], responses=client_errors)
     def get_scenario(scenario_id: EntityId) -> ScenarioDetail:
@@ -326,6 +327,32 @@ def create_app(
         except Exception as error:  # noqa: BLE001 - a provider failure is an explicit unavailable layer
             logger.warning("Live fire layer failed: %s", type(error).__name__)
             return failed_layer()
+
+    live_registry = LiveScenarioRegistry(storage, scenes)
+    live_builder = live_builder or LiveScenarioBuilder()
+
+    @app.post(
+        "/api/live-scenarios", operation_id="createLiveScenario", tags=["Scenarios"], status_code=201,
+        responses={
+            409: {"model": ErrorResponse}, 422: {"model": ErrorResponse}, 502: {"model": ErrorResponse},
+            503: {"model": ErrorResponse},
+        },
+    )
+    def create_live_scenario(command: CreateLiveScenario, response: Response) -> ScenarioDetail:
+        """Build a current scenario from the live FIRMS detection nearest to the position."""
+        response.headers["Cache-Control"] = "no-store"
+        if fire_provider is None:
+            raise ApiError(503, "live_fires_unavailable", "Live satellite fire observations are disabled.")
+        try:
+            snapshots = fire_provider.snapshots()
+            scenario = live_builder.build(snapshots, command.position.coordinates)
+            live_registry.register(scenario)
+        except LiveScenarioError as error:
+            raise ApiError(error.status_code, error.code, error.message) from error
+        except (ValidationError, ValueError) as error:
+            logger.warning("Live scenario inputs failed validation: %s", error)
+            raise ApiError(422, "invalid_live_inputs", "The live inputs for this area did not pass validation.") from error
+        return scenario.detail()
 
     alert_errors = {422: {"model": ErrorResponse}, "default": {"model": ErrorResponse}}
 

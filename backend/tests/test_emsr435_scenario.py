@@ -53,10 +53,10 @@ def test_bundle_is_a_valid_historical_scenario(scenario, tmp_path) -> None:
     assert any(item.observation_id.startswith("emsr435_flame") for item in detail.initial_observations)
 
 
-def test_unverified_destinations_are_eligible_only_for_historical_replays(scenario) -> None:
+def test_unverified_destinations_are_eligible_only_for_real_scenarios(scenario) -> None:
     destination = scenario.evacuation_points[0]
     assert eligible_destination(destination, "historical")
-    assert not eligible_destination(destination, "current")
+    assert eligible_destination(destination, "current")
     assert not eligible_destination(destination, "synthetic")
 
 

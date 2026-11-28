@@ -15,7 +15,6 @@ The output is a package resource, ``app/geodata/emsr435/scenario.json``.
 import argparse
 import hashlib
 import json
-from collections import defaultdict
 from dataclasses import asdict
 from datetime import UTC, datetime
 from pathlib import Path
@@ -27,9 +26,9 @@ from pyproj import Transformer
 from shapely import make_valid
 from shapely.geometry import MultiPolygon as ShapelyMultiPolygon, Polygon as ShapelyPolygon, box, mapping, shape
 
-from app.geodata import copernicus, osm
+from app.geodata import copernicus, overpass
 from app.geodata.cache import Download, fetch, write_json
-from app.geodata.models import RoadEdge, RoadNetwork, RoadNode
+from app.geodata.models import RoadNetwork, RoadNode
 from app.scenarios import ScenarioDefinition
 
 
@@ -41,7 +40,7 @@ REFERENCE_TIME = "2020-04-23T19:00:00Z"
 ASSUMED_AVAILABLE_AT = REFERENCE_TIME
 OVERPASS_URL = "https://overpass-api.de/api/interpreter"
 OPEN_METEO_URL = "https://archive-api.open-meteo.com/v1/archive"
-HIGHWAYS = "|".join(osm.DEFAULT_SPEED_KPH)
+HIGHWAYS = overpass.HIGHWAYS
 # The forecast domain must lie inside one UTM zone. AOI01 starts at 29.970 E, west of the UTM 36N limit (30 E),
 # so the scenario is cropped at 30.0 E; burned polygons are clipped to that edge (recorded as a limitation).
 UTM36_WEST = 30.0
@@ -49,7 +48,6 @@ UTM36_WEST = 30.0
 WIND_POINT = (30.24, 51.415)
 ROAD_SOURCE_ID = "osm_overpass_20200423"
 WIND_SOURCE_ID = "era5_open_meteo_20200423"
-KEPT_TAG_PREFIXES = {*osm.ACCESS_KEYS, "highway", "junction", "oneway", "maxspeed", "area"}
 # Real places (OSM nodes in the same attic snapshot). Coordinates are snapped to the nearest graph node.
 # Chornobyl town itself lies south of the Leliv checkpoint barrier, which the importer treats as impassable,
 # so the checkpoint (the exit of the inner zone toward the town) is the destination.
@@ -105,8 +103,7 @@ def _download_get(url: str, path: Path) -> Download:
     return record
 
 
-def _round(position: tuple[float, float]) -> tuple[float, float]:
-    return (round(position[0], 7), round(position[1], 7))
+_round = overpass.round_position
 
 
 def _polygonal(geometry):
@@ -162,80 +159,8 @@ def observations(archive: Path, download: Download) -> tuple[dict, list[dict], l
 
 def roads(path: Path, download: Download, bounds: tuple[float, float, float, float]) -> tuple[dict, RoadNetwork]:
     data = json.loads(path.read_bytes())
-    transformer = Transformer.from_crs("EPSG:4326", copernicus.METRIC_CRS, always_xy=True)
-    nodes = {item["id"]: item for item in data["elements"] if item["type"] == "node"}
-    ways = [item for item in data["elements"] if item["type"] == "way" and item.get("tags", {}).get("highway") in osm.DEFAULT_SPEED_KPH]
-    west, south, east, north = bounds
-    # Keep the exposure tube of each road comfortably inside the scenario so Road Clock can evaluate it.
-    margin = 0.004
-    inner = (west + margin, south + margin, east - margin, north - margin)
-    passable = {
-        node_id for node_id, node in nodes.items()
-        if osm._node_passable(node.get("tags", {})) and osm.contains(inner, (node["lon"], node["lat"]))
-    }
-    usage: dict[int, int] = defaultdict(int)
-    for way in ways:
-        for index, node_id in enumerate(way["nodes"]):
-            usage[node_id] += 2 if index in (0, len(way["nodes"]) - 1) else 1
-    edges: list[RoadEdge] = []
-    for way in ways:
-        tags = {key: value for key, value in way["tags"].items() if key.split(":")[0] in KEPT_TAG_PREFIXES}
-        highway = tags["highway"]
-        if tags.get("area") == "yes":
-            continue
-        # Split into runs of passable nodes, then at junctions (nodes shared by several ways or way ends).
-        runs, run = [], []
-        for node_id in way["nodes"]:
-            if node_id in passable:
-                run.append(node_id)
-            else:
-                if len(run) > 1:
-                    runs.append(run)
-                run = []
-        if len(run) > 1:
-            runs.append(run)
-        pieces = []
-        for run in runs:
-            piece = [run[0]]
-            for node_id in run[1:]:
-                piece.append(node_id)
-                if usage[node_id] > 1 and node_id != run[-1]:
-                    pieces.append(piece)
-                    piece = [node_id]
-            if len(piece) > 1:
-                pieces.append(piece)
-        for direction in osm._directions(tags):
-            if not osm._allowed(tags, direction):
-                continue
-            class_speed = osm.DEFAULT_SPEED_KPH[highway]
-            maxspeed = osm._maxspeed_kph(tags.get(f"maxspeed:{direction}", tags.get("maxspeed", "")))
-            speed_kph = min(class_speed, maxspeed) if maxspeed is not None else class_speed
-            basis = "osm_maxspeed" if maxspeed is not None and maxspeed <= class_speed else "road_class_assumption"
-            for number, piece in enumerate(pieces):
-                ordered = piece if direction == "forward" else piece[::-1]
-                coordinates = []
-                for node_id in ordered:
-                    position = _round((nodes[node_id]["lon"], nodes[node_id]["lat"]))
-                    if not coordinates or coordinates[-1] != position:
-                        coordinates.append(position)
-                if len(coordinates) < 2 or coordinates[0] == coordinates[-1]:
-                    continue
-                projected = [transformer.transform(*position) for position in coordinates]
-                length = sum(((x2 - x1) ** 2 + (y2 - y1) ** 2) ** 0.5 for (x1, y1), (x2, y2) in zip(projected, projected[1:]))
-                speed = speed_kph / 3.6
-                edges.append(RoadEdge(
-                    edge_id=f"osm_{way['id']}_{number}_{direction}",
-                    from_node_id=f"osm_{ordered[0]}", to_node_id=f"osm_{ordered[-1]}",
-                    coordinates=tuple(coordinates), length_m=round(length, 2), speed_m_s=round(speed, 4),
-                    travel_time_s=round(length / speed, 3), speed_basis=basis, osm_way_id=way["id"], tags=tags,
-                ))
-    edges = _largest_component(edges)
-    node_ids = sorted({node for edge in edges for node in (edge.from_node_id, edge.to_node_id)})
-    graph = RoadNetwork(
-        source_id=ROAD_SOURCE_ID,
-        nodes=tuple(RoadNode(node_id=node_id, position=_round((nodes[int(node_id[4:])]["lon"], nodes[int(node_id[4:])]["lat"]))) for node_id in node_ids),
-        edges=tuple(edges),
-    )
+    edges, nodes = overpass.road_edges(data["elements"], bounds, copernicus.METRIC_CRS)
+    graph = overpass.road_network(edges, nodes, ROAD_SOURCE_ID)
     source = {
         "source_id": ROAD_SOURCE_ID,
         "name": "OpenStreetMap via Overpass API (attic query)",
@@ -261,24 +186,6 @@ def roads(path: Path, download: Download, bounds: tuple[float, float, float, flo
         ],
     }
     return source, graph
-
-
-def _largest_component(edges: list[RoadEdge]) -> list[RoadEdge]:
-    parent: dict[str, str] = {}
-
-    def find(node: str) -> str:
-        while parent.setdefault(node, node) != node:
-            parent[node] = parent[parent[node]]
-            node = parent[node]
-        return node
-
-    for edge in edges:
-        parent[find(edge.from_node_id)] = find(edge.to_node_id)
-    sizes: dict[str, int] = defaultdict(int)
-    for edge in edges:
-        sizes[find(edge.from_node_id)] += 1
-    root = max(sizes, key=sizes.get)
-    return [edge for edge in edges if find(edge.from_node_id) == root]
 
 
 def wind(path: Path, download: Download, bounds: tuple[float, float, float, float]) -> tuple[dict, dict]:
