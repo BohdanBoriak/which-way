@@ -13,6 +13,7 @@ const mounted: Array<{ unmount: () => void }> = []
 // jsdom has no WebGL, so MapLibre is replaced with a minimal test double.
 vi.mock('maplibre-gl', () => {
   class MapLibreMap {
+    touchZoomRotate = { disableRotation() {} }
     addControl() {}
     on() {}
     remove() {}
@@ -77,7 +78,7 @@ describe('app routes', () => {
     expect(wrapper.text()).toContain('Scenario area (WGS84)')
     expect(wrapper.text()).toContain(scenario.data_sources[0].dataset_reference)
     expect(wrapper.text()).not.toContain('Mock mode')
-    await wrapper.findAll('button').find((button) => button.text() === 'Create incident')!.trigger('click')
+    await wrapper.findAll('button').find((button) => button.text() === 'Створити інцидент')!.trigger('click')
     await flushPromises()
     expect(fetch).toHaveBeenCalledWith('/api/incidents', expect.objectContaining({
       method: 'POST', body: JSON.stringify({ scenario_id: scenario.scenario_id }),
@@ -139,7 +140,7 @@ describe('app routes', () => {
       return reply(String(url))
     })
     const { wrapper } = await renderAt('/operator')
-    await wrapper.findAll('button').find((button) => button.text() === 'Create incident')!.trigger('click')
+    await wrapper.findAll('button').find((button) => button.text() === 'Створити інцидент')!.trigger('click')
     await flushPromises()
     expect(wrapper.get('[role="alert"]').text()).toBe('The service could not complete the request. Try again.')
     expect(wrapper.get('a[href^="/citizen"]').attributes('href')).toContain(incident.incident_id)
@@ -166,7 +167,7 @@ describe('app routes', () => {
       return reply(String(url))
     })
     const { wrapper } = await renderAt('/operator')
-    await wrapper.findAll('button').find((button) => button.text() === 'Create incident')!.trigger('click')
+    await wrapper.findAll('button').find((button) => button.text() === 'Створити інцидент')!.trigger('click')
     await flushPromises()
     await wrapper.get('form').trigger('submit')
     await flushPromises()
@@ -184,7 +185,7 @@ describe('app routes', () => {
       ? Response.json({ error: { code: 'invalid_request', message: 'Check the request fields and types.' } }, { status: 422 })
       : reply(String(path)))
     const { wrapper } = await renderAt('/operator')
-    await wrapper.findAll('button').find((button) => button.text() === 'Create incident')!.trigger('click')
+    await wrapper.findAll('button').find((button) => button.text() === 'Створити інцидент')!.trigger('click')
     await flushPromises()
     expect(wrapper.get('[role="alert"]').text()).toBe('Check the request fields and types.')
     expect(wrapper.get('select').element.value).toBe(scenario.scenario_id)

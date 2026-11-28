@@ -7,15 +7,16 @@ import MapView from './MapView.vue'
 import type { ForecastData } from './artifacts'
 import { addForecastLayers, forecastSource, initialRouteBearing, mapFeatures } from './layers'
 
-const props = defineProps<{ data?: ForecastData; bounds?: Bounds; offset: number; roadOffset?: number; route?: LineString; label: string; navigation?: boolean }>()
+const props = defineProps<{ data?: ForecastData; bounds?: Bounds; offset: number; roadOffset?: number; route?: LineString; label: string; navigation?: boolean; dark?: boolean }>()
 const map = shallowRef<MapLibreMap>()
 const routeUp = ref(true)
+const darkMap = computed(() => props.dark || props.navigation)
 const bearing = computed(() => props.navigation ? initialRouteBearing(props.route) : undefined)
 const hasHazard = computed(() => props.data?.layers.some((layer) => layer.role === 'hazard_forecast'
   && layer.features.some((feature) => feature.properties.offset_s === props.offset)))
 
 function ready(instance: MapLibreMap) {
-  addForecastLayers(instance, props.navigation)
+  addForecastLayers(instance, darkMap.value)
   map.value = instance
 }
 
@@ -28,13 +29,18 @@ watch([map, () => props.data, () => props.bounds, () => props.offset, () => prop
 const forecastBounds = computed(() => props.data?.manifest.bounds ?? props.bounds)
 watch([map, forecastBounds, () => props.route, routeUp], ([instance, bounds, route, follow], previous) => {
   if (!instance) return
-  if (props.navigation && route?.coordinates.length) {
-    const routeBounds = new LngLatBounds()
-    for (const position of route.coordinates) routeBounds.extend(position)
-    instance.fitBounds(routeBounds, {
-      bearing: follow ? bearing.value ?? 0 : 0,
-      padding: 58, maxZoom: 15, duration: previous[3] === follow ? 0 : 300,
-    })
+  const origin = route?.coordinates[0]
+  if (props.navigation && route && origin) {
+    const routeBounds = new LngLatBounds(origin, origin)
+    for (const position of route.coordinates) {
+      routeBounds.extend(position)
+      routeBounds.extend([2 * origin[0] - position[0], Math.max(-90, Math.min(90, 2 * origin[1] - position[1]))])
+    }
+    const heading = follow ? bearing.value ?? 0 : 0
+    const rotationChanged = previous[3] !== follow && previous[2] === route
+    const camera = instance.cameraForBounds(routeBounds, { bearing: heading, padding: 40, maxZoom: 15 })
+    instance.easeTo({ center: origin, bearing: heading, zoom: rotationChanged ? instance.getZoom() : camera?.zoom ?? 13,
+      duration: rotationChanged ? 300 : 0 })
   } else if (bounds) {
     instance.fitBounds(bounds, { padding: 32, maxZoom: 14, duration: 0 })
   }
@@ -42,14 +48,14 @@ watch([map, forecastBounds, () => props.route, routeUp], ([instance, bounds, rou
 </script>
 
 <template>
-  <div class="forecast-map" :class="{ 'forecast-map--navigation': navigation }">
-    <MapView :label="label" :offline="mockMode" :dark="navigation" @ready="ready" />
+  <div class="forecast-map" :class="{ 'forecast-map--dark': darkMap }">
+    <MapView :label="label" :offline="mockMode" :dark="darkMap" :centered="navigation && Boolean(route)" @ready="ready" />
     <template v-if="navigation && map">
       <button v-if="bearing !== undefined" type="button" class="route-orientation" :aria-pressed="routeUp" @click="routeUp = !routeUp">
         Route up <span v-if="!routeUp" aria-hidden="true">· North up</span>
       </button>
-      <ul class="route-map-key" aria-label="Map layers">
-        <li><i class="route-swatch" aria-hidden="true" /> Driving route</li>
+      <ul v-if="route || hasHazard" class="route-map-key" aria-label="Map layers">
+        <li v-if="route"><i class="route-swatch" aria-hidden="true" /> Driving route</li>
         <li v-if="hasHazard"><i class="hazard-swatch" aria-hidden="true" /> Forecast hazard</li>
       </ul>
     </template>
@@ -58,7 +64,8 @@ watch([map, forecastBounds, () => props.route, routeUp], ([instance, bounds, rou
 </template>
 
 <style scoped>
-.forecast-map--navigation { position: relative; }
+.forecast-map--dark { position: relative; }
+.forecast-map--dark .scenario-extent-key { background: #142027; color: #eef4f5; border: 1px solid #40525a; border-radius: .5rem; }
 .route-orientation, .route-map-key {
   position: absolute;
   margin: 0;

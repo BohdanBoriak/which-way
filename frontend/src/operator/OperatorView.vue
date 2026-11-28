@@ -3,11 +3,11 @@ import { useTemplateRef, watch } from 'vue'
 import ForecastMap from '../map/ForecastMap.vue'
 import ForecastDetails from '../map/ForecastDetails.vue'
 import ModeStatus from '../shared/ModeStatus.vue'
-import PrototypeNotice from '../shared/PrototypeNotice.vue'
 import StatusMessage from '../shared/StatusMessage.vue'
 import { mockMode } from '../shared/mode'
 import AlertForm from './AlertForm.vue'
 import ForecastForm from './ForecastForm.vue'
+import OperatorRoadClock from './OperatorRoadClock.vue'
 import PlannedAnalysis from './PlannedAnalysis.vue'
 import ScenarioDetails from './ScenarioDetails.vue'
 import { useOperator } from './useOperator'
@@ -24,13 +24,41 @@ watch(() => incident.value?.incident_id, (id) => {
 </script>
 
 <template>
-  <header class="app-header">
-    <h1>WHICH WAY · Operator Dashboard</h1>
-    <ModeStatus @retry="fetchScenarios" />
-  </header>
-  <PrototypeNotice />
-  <main class="workbench operator-workbench">
-    <div class="workbench-controls">
+  <div class="operator-console">
+    <header class="operator-header">
+      <h1>WHICH WAY <span>/ ДСНС</span><span class="operator-sr"> · Operator Dashboard</span></h1>
+      <label v-if="scenarios.length" class="operator-scenario">
+        <span class="operator-sr">Сценарій</span>
+        <select v-model="scenarioId" :disabled="busy">
+          <option v-for="item in scenarios" :key="item.scenario_id" :value="item.scenario_id">
+            {{ item.scenario_type === 'synthetic' ? 'Навчальний сценарій' : item.name }} · {{ item.scenario_id }}
+          </option>
+        </select>
+      </label>
+      <nav class="operator-actions" aria-label="Інструменти оператора">
+        <a href="#operator-tools">Інструменти</a>
+        <a v-if="incident" href="#incident-heading">Дії інциденту</a>
+        <button v-if="scenario && !incident" type="button" class="operator-primary" :disabled="busy" @click="createIncident">Створити інцидент</button>
+      </nav>
+      <ModeStatus @retry="fetchScenarios" />
+    </header>
+
+    <main class="operator-main">
+      <div class="operator-overview">
+        <aside class="operator-sidebar">
+          <div v-if="scenario" class="operator-alert">
+            <strong>Лісова пожежа</strong>
+            <span>{{ scenario.scenario_type === 'synthetic' ? 'Навчальний сценарій · синтетичні дані' : scenario.name }}</span>
+          </div>
+          <OperatorRoadClock :forecast="forecast" :offset="offset" compact />
+        </aside>
+        <ForecastMap class="operator-map" label="Operator map" :bounds="scenario?.bounds" :data="forecast" :offset="offset" dark />
+      </div>
+      <div class="operator-timeline">
+        <OperatorRoadClock :forecast="forecast" v-model:offset="offset" />
+      </div>
+
+      <div id="operator-tools" class="operator-tools">
       <section class="panel">
         <h2>Wildfire scenario</h2>
         <StatusMessage :loading="loadingScenarios || loadingScenario" :error="listError || scenarioError"
@@ -39,15 +67,7 @@ watch(() => incident.value?.incident_id, (id) => {
           {{ listError ? 'Retry scenarios' : 'Refresh scenarios' }}
         </button>
         <button v-if="scenarioError" type="button" @click="selectScenario">Retry scenario</button>
-        <label v-if="scenarios.length" class="field">Scenario
-          <select v-model="scenarioId" :disabled="busy">
-            <option v-for="item in scenarios" :key="item.scenario_id" :value="item.scenario_id">
-              {{ item.name }} · {{ item.scenario_type }}
-            </option>
-          </select>
-        </label>
         <ScenarioDetails v-if="scenario" :scenario="scenario" />
-        <button v-if="scenario && !incident" type="button" :disabled="busy" @click="createIncident">Create incident</button>
         <StatusMessage v-if="!incident" :loading="busy" :error="actionError" />
       </section>
 
@@ -77,12 +97,15 @@ watch(() => incident.value?.incident_id, (id) => {
         <StatusMessage :loading="busy && !polling" :error="actionError"
           :empty="!forecast ? 'No published forecast is displayed.' : ''" />
       </section>
-      <ForecastDetails v-if="forecast" v-model="offset" :data="forecast" />
+      <ForecastDetails v-if="forecast" v-model="offset" :data="forecast" lock-frame frame-label="Вибраний кадр прогнозу" />
       <PlannedAnalysis v-if="incident" />
       <AlertForm v-if="mockMode && scenario" :key="forecast?.manifest.forecast_id ?? scenario.scenario_id"
         :bounds="forecast?.manifest.bounds ?? scenario.bounds"
         :reference-time="forecast?.manifest.forecast_reference_time ?? scenario.reference_time" />
-    </div>
-    <ForecastMap class="workbench-map" label="Operator map" :bounds="scenario?.bounds" :data="forecast" :offset="offset" />
-  </main>
+      </div>
+      <footer>Експериментальний інструмент підтримки рішень. Дотримуйтеся офіційних вказівок ДСНС.</footer>
+    </main>
+  </div>
 </template>
+
+<style scoped src="./operatorConsole.css"></style>

@@ -3,7 +3,7 @@
 import { MapLibreMap, NavigationControl, setWorkerUrl, type LngLatLike, type StyleSpecification } from 'maplibre-gl'
 import 'maplibre-gl/dist/maplibre-gl.css'
 import workerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?url'
-import { onBeforeUnmount, onMounted, ref, shallowRef } from 'vue'
+import { onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
 import { DEFAULT_CENTER, DEFAULT_STYLE_URL, DEFAULT_ZOOM } from './config'
 
 // MapLibre 6 resolves its worker relative to its own module, which breaks after Vite bundling.
@@ -18,6 +18,7 @@ const props = withDefaults(
     label?: string
     offline?: boolean
     dark?: boolean
+    centered?: boolean
   }>(),
   {
     styleUrl: DEFAULT_STYLE_URL,
@@ -33,6 +34,24 @@ const container = ref<HTMLDivElement | null>(null)
 const map = shallowRef<MapLibreMap | null>(null)
 const error = ref<string | null>(null)
 const basemapNotice = ref(false)
+watch(() => props.centered, (centered) => {
+  const instance = map.value
+  if (!instance) return
+  if (centered) {
+    instance.dragPan.disable()
+    instance.doubleClickZoom.disable()
+    instance.keyboard.disable()
+  } else {
+    instance.dragPan.enable()
+    instance.doubleClickZoom.enable()
+    instance.keyboard.enable()
+  }
+  instance.scrollZoom.disable()
+  instance.touchZoomRotate.disable()
+  instance.scrollZoom.enable(centered ? { around: 'center' } : undefined)
+  instance.touchZoomRotate.enable(centered ? { around: 'center' } : undefined)
+  if (props.dark) instance.touchZoomRotate.disableRotation()
+})
 onMounted(() => {
   if (!container.value) return
   const backgroundStyle: StyleSpecification = {
@@ -50,6 +69,11 @@ onMounted(() => {
       zoom: props.zoom,
       dragRotate: !props.dark,
       pitchWithRotate: !props.dark,
+      dragPan: !props.centered,
+      doubleClickZoom: !props.centered,
+      keyboard: !props.centered,
+      scrollZoom: props.centered ? { around: 'center' } : true,
+      touchZoomRotate: props.centered ? { around: 'center' } : true,
     })
     if (props.dark) instance.touchZoomRotate.disableRotation()
     instance.addControl(new NavigationControl({ showCompass: !props.dark }), 'top-right')

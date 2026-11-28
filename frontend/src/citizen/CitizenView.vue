@@ -11,7 +11,7 @@ import { useCitizen } from './useCitizen'
 const ForecastMap = defineAsyncComponent({
   loader: () => import('../map/ForecastMap.vue'),
   errorComponent: defineComponent({
-    render: () => h('p', { role: 'status' }, 'The map could not be loaded. Text instructions are available above.'),
+    render: () => h('p', { role: 'status' }, 'The map could not be loaded. Text instructions remain available.'),
   }),
 })
 const ForecastDetails = defineAsyncComponent(() => import('../map/ForecastDetails.vue'))
@@ -38,13 +38,14 @@ const routeRoadOffset = computed(() => forecast.value && routeDeparture.value
 const title = useTemplateRef('title')
 const longitude = ref<number | ''>('')
 const latitude = ref<number | ''>('')
-const mapOpen = ref(false)
 const simulatedHelp = ref(false)
 const routeFound = computed(() => {
   if (state.value !== 'route_available' && state.value !== 'evacuating') return undefined
   return route.value?.status === 'route_found' ? route.value : undefined
 })
-const showRouteMap = computed(() => Boolean(mapOpen.value && routeFound.value))
+const visibleForecast = computed(() => action.value.forecastReady && action.value.connected && !action.value.stale ? forecast.value : undefined)
+const showMap = computed(() => Boolean(incident.value && (scenario.value || visibleForecast.value)
+  && state.value !== 'assistance_required' && state.value !== 'alert_received'))
 const needsRouteInputs = computed(() =>
   action.value.forecastReady && Boolean(forecast.value)
   && ['location_required', 'route_invalidated', 'no_route', 'insufficient_data'].includes(state.value),
@@ -73,18 +74,32 @@ function openHelp() {
   dispatch({ type: 'assistance_changed', needed: true })
 }
 
-watch(() => routeFound.value?.geometry, (geometry) => { mapOpen.value = Boolean(geometry) })
+const autoDemoReady = computed(() => mockMode && !currentScenario.value && state.value === 'location_required'
+  && needsRouteInputs.value && canRequestRoute.value && !loading.value)
+let autoDemoStarted = false
+watch([incidentId, autoDemoReady], ([id, ready], [previousId]) => {
+  if (id !== previousId) autoDemoStarted = false
+  if (id && ready && !autoDemoStarted) {
+    autoDemoStarted = true
+    void calculate()
+  }
+}, { immediate: true })
 watch(state, () => title.value?.focus({ preventScroll: true }), { flush: 'post' })
 </script>
 
 <template>
-  <div class="citizen-calm">
+  <div class="citizen-calm" :class="{ 'citizen-calm--demo': mockMode }">
     <header class="calm-header">
       <div><strong>WHICH WAY</strong><small>Human-Centered Evacuation Intelligence</small></div>
       <button type="button" @click="openHelp">Emergency help</button>
     </header>
-    <main class="calm-main" :class="{ 'calm-main--navigation': showRouteMap }">
-      <div class="calm-meta">
+    <ModeStatus v-if="mockMode">
+      <RouterLink v-if="incidentId" :to="{ name: 'demo-alert', query: { incident_id: incidentId } }">Simulated alert</RouterLink>
+      <RouterLink :to="{ name: 'operator' }">Operator Dashboard</RouterLink>
+      <div id="citizen-demo-options" />
+    </ModeStatus>
+    <main class="calm-main" :class="{ 'calm-main--navigation': showMap }">
+      <div v-if="!mockMode" class="calm-meta">
         <ModeStatus @retry="refresh" />
         <span v-if="scenario?.scenario_type === 'synthetic'" class="demo-label">Synthetic scenario</span>
       </div>
@@ -135,9 +150,6 @@ watch(state, () => title.value?.focus({ preventScroll: true }), { flush: 'post' 
               @click="dispatch({ type: 'evacuation_started' })">Show route guidance</button>
             <button v-else class="calm-primary" type="button"
               @click="dispatch({ type: 'arrival_confirmed' })">Confirm arrival</button>
-            <button type="button" class="calm-text-button" :aria-expanded="mapOpen" aria-controls="citizen-map" @click="mapOpen = !mapOpen">
-              {{ mapOpen ? 'Hide map' : 'Show map' }}
-            </button>
           </template>
 
           <template v-if="needsRouteInputs">
@@ -145,7 +157,9 @@ watch(state, () => title.value?.focus({ preventScroll: true }), { flush: 'post' 
             <ul v-if="route && route.status !== 'route_found' && route.warnings.length" class="compact-list">
               <li v-for="warning in route.warnings" :key="warning">{{ warning }}</li>
             </ul>
-            <details v-if="!currentScenario" class="calm-details">
+          </template>
+          <Teleport v-if="!currentScenario && (mockMode ? Boolean(forecast) : needsRouteInputs)" to="#citizen-demo-options" :disabled="!mockMode">
+            <details class="calm-details">
               <summary>Demo and advanced route options</summary>
               <div class="calm-fields">
               <label class="field">Starting position
@@ -175,6 +189,8 @@ watch(state, () => title.value?.focus({ preventScroll: true }), { flush: 'post' 
               </form>
               <StatusMessage :error="locationError" />
             </details>
+          </Teleport>
+          <template v-if="needsRouteInputs">
             <p v-if="currentScenario"><small>{{ canLocate
               ? 'Your browser requests location permission. Each route check uses a new position.'
               : 'Location is unavailable here. Open this page in a secure browser to request a route.' }}</small></p>
@@ -190,12 +206,12 @@ watch(state, () => title.value?.focus({ preventScroll: true }), { flush: 'post' 
         </template>
       </section>
 
-      <section v-if="showRouteMap && routeFound" id="citizen-map" class="calm-map-panel" aria-label="Optional route map">
-        <ForecastMap class="calm-map" label="Evacuation map" :data="forecast" :bounds="scenario?.bounds"
-          :offset="offset" :road-offset="routeRoadOffset" :route="routeFound.geometry" navigation />
-        <details v-if="forecast" class="calm-card calm-details calm-map-details">
+      <section v-if="showMap" id="citizen-map" class="calm-map-panel" aria-label="Evacuation map and forecast">
+        <ForecastMap class="calm-map" label="Evacuation map" :data="visibleForecast" :bounds="scenario?.bounds"
+          :offset="offset" :road-offset="routeRoadOffset" :route="routeFound?.geometry" navigation />
+        <details v-if="visibleForecast" class="calm-card calm-details calm-map-details">
           <summary>Forecast layers and times</summary>
-          <ForecastDetails v-model="offset" :data="forecast" lock-frame />
+          <ForecastDetails v-model="offset" :data="visibleForecast" :lock-frame="Boolean(routeFound)" />
         </details>
       </section>
 

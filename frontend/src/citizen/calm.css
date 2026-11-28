@@ -41,6 +41,19 @@
 .calm-meta { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
 .calm-meta .demo-label, .calm-card .demo-label { color: #ffd597; }
 .calm-meta :deep(.backend-status) { color: var(--calm-muted); }
+.citizen-calm--demo { padding-bottom: 3.75rem; }
+.citizen-calm :deep(.demo-menu__panel a) { color: var(--calm-action); }
+.citizen-calm :deep(.demo-menu__panel :is(select, input, button)) {
+  width: 100%;
+  min-height: 44px;
+  color-scheme: dark;
+  color: var(--calm-ink);
+  background: #101b20;
+  border: 1px solid var(--calm-border);
+  border-radius: .55rem;
+  font: inherit;
+  padding: .45rem .55rem;
+}
 .calm-card {
   display: grid;
   gap: var(--space-4);
@@ -82,7 +95,6 @@ footer { font-size: var(--font-size-sm); }
   text-align: center;
   text-decoration: none;
 }
-.calm-card .calm-text-button { border: 0; background: transparent; color: var(--calm-muted); text-decoration: underline; }
 .calm-card .calm-hazard-label {
   padding: .55rem .75rem;
   border: 1px solid #ab4b45;
@@ -106,6 +118,7 @@ footer { font-size: var(--font-size-sm); }
 .citizen-calm :focus-visible { outline-color: var(--calm-action); }
 .calm-main--navigation { width: min(100%, 96rem); }
 .calm-main--navigation .calm-map-panel { grid-row: 2; }
+.citizen-calm--demo .calm-map-panel { grid-row: 1; }
 
 @media (min-width: 800px) {
   .calm-main--navigation {
