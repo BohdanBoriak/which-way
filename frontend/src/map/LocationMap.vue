@@ -61,7 +61,7 @@ function ready(instance: MapLibreMap) {
     id: liveSource, type: 'circle', source: liveSource,
     paint: {
       'circle-color': ['match', ['get', 'confidence'], 'high', '#e0402a', 'nominal', '#f08c2e', '#e8c547'],
-      'circle-radius': ['interpolate', ['linear'], ['get', 'frp_mw'], 0, 3, 10, 4.5, 100, 7, 1000, 11],
+      'circle-radius': ['interpolate', ['linear'], ['get', 'frp_mw'], 0, 4, 10, 5.5, 100, 8, 1000, 12],
       'circle-opacity': .85,
       'circle-stroke-color': '#2a1206',
       'circle-stroke-width': 1,

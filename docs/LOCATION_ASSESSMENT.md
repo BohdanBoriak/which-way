@@ -42,6 +42,9 @@ Any technical failure yields `unavailable` / `assessment_failed`. Missing eviden
 | `WHICH_WAY_LIVE_FIRES` | `1` | `0` turns off FIRMS retrieval. |
 | `WHICH_WAY_LOCATION_SEARCH_RADIUS_M` | `20000` | Observation search radius in meters, 1000 to 100000. |
 
+The release compose file defaults the radius to 100000. The same provider feeds the public map layer described in
+[LIVE_FIRES_LAYER.md](LIVE_FIRES_LAYER.md).
+
 ## Limitations
 
 - Service bounds are a conservative box `[-10, 34.5, 45, 71]` (west, south, east, north). FIRMS does not publish its region extents. The box lies inside the detections seen in the 7-day Europe and Russia_Asia files on 2026-11-28: Europe lon -21.8 to 35 and lat 34.2 to 71.3; Russia_Asia lon 26 to 161 and lat 9 to 71.3. Iceland and the Atlantic islands are excluded.
