@@ -1,11 +1,12 @@
 import { flushPromises, mount, RouterLinkStub } from '@vue/test-utils'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import apiFixtures from '../../../contracts/examples/api.json?raw'
 import CitizenHome from './CitizenHome.vue'
 
 vi.mock('../map/LocationMap.vue', async () => {
   const { defineComponent, h, onMounted } = await import('vue')
   return { __esModule: true, default: defineComponent({
-    props: ['location', 'selecting'],
+    props: ['location', 'selecting', 'observations'],
     emits: ['ready', 'selected'],
     setup(props, { emit }) {
       onMounted(() => emit('ready'))
@@ -15,6 +16,7 @@ vi.mock('../map/LocationMap.vue', async () => {
 })
 
 const mounted: Array<{ unmount: () => void }> = []
+const { cases } = JSON.parse(apiFixtures)
 const sample = (accuracy: number) => ({
   coords: { longitude: 24.006, latitude: 49.01, accuracy }, timestamp: Date.UTC(2026, 10, 27, 12),
 })
@@ -140,6 +142,51 @@ describe('Citizen location screen', () => {
     await flushPromises()
     expect(wrapper.text()).toContain('Map point selected')
     expect(wrapper.text()).toContain('49.02600°, 24.01800°')
+  })
+
+  it('aborts an older assessment and ignores its late result after changing positions', async () => {
+    const { wrapper, fetch } = await renderHome('denied', vi.fn())
+    let finishFirst!: (reply: Response) => void
+    fetch.mockImplementationOnce(() => new Promise((resolve) => { finishFirst = resolve }))
+      .mockResolvedValueOnce(Response.json({ ...cases.location_coverage_unverified.response, position_source: 'manual' }))
+    for (let selection = 0; selection < 2; selection++) {
+      await wrapper.findAll('button').find((button) => button.text() === 'Choose on map')!.trigger('click')
+      await wrapper.findAll('button').find((button) => button.text() === 'Tap map')!.trigger('click')
+      if (selection === 0) expect(wrapper.text()).toContain('Checking your location')
+    }
+    expect(fetch.mock.calls[0]?.[1]?.signal?.aborted).toBe(true)
+    finishFirst(Response.json({ ...cases.location_active_hazard.response, position_source: 'manual' }))
+    await flushPromises()
+    expect(wrapper.text()).toContain('Coverage is unconfirmed, so hazards may still be present.')
+    expect(wrapper.findAllComponents(RouterLinkStub).some((item) => item.text() === 'Open incident')).toBe(false)
+  })
+
+  it('shows the backend incident link exclusively for a validated active hazard', async () => {
+    const { wrapper, fetch } = await renderHome('denied', vi.fn())
+    const response = cases.location_active_hazard.response
+    fetch.mockResolvedValueOnce(Response.json({ ...response, position_source: 'manual' }))
+    await wrapper.findAll('button').find((button) => button.text() === 'Choose on map')!.trigger('click')
+    await wrapper.findAll('button').find((button) => button.text() === 'Tap map')!.trigger('click')
+    await flushPromises()
+    const link = wrapper.findAllComponents(RouterLinkStub).find((item) => item.text() === 'Open incident')
+    expect(link?.props('to')).toEqual({ name: 'citizen', query: { incident_id: response.incident_id } })
+  })
+
+  it('describes returned thermal observations, attribution and the marker limit without offering an incident', async () => {
+    const { wrapper, fetch } = await renderHome('denied', vi.fn())
+    const response = cases.location_nearby_observations.response
+    fetch.mockResolvedValueOnce(Response.json({ ...response, position_source: 'manual', observation_count: 12 }))
+    await wrapper.findAll('button').find((button) => button.text() === 'Choose on map')!.trigger('click')
+    await wrapper.findAll('button').find((button) => button.text() === 'Tap map')!.trigger('click')
+    await flushPromises()
+    expect(wrapper.text()).toContain('Satellite thermal anomalies found nearby: 12')
+    expect(wrapper.text()).toContain('The list and map include the 2 nearest anomalies out of 12 found.')
+    expect(wrapper.text()).toContain('from your selected location')
+    expect(wrapper.text()).toContain('Source: NASA FIRMS VIIRS NOAA-20 NRT')
+    expect(wrapper.text()).toContain('Satellite detection confidence: nominal')
+    expect(wrapper.text()).toContain(response.observation_data.attribution)
+    expect(wrapper.get('time').attributes('datetime')).toBe(response.observations[0].observed_at)
+    expect(wrapper.text()).not.toContain('Open incident')
   })
 
   it.each([

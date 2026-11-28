@@ -222,7 +222,7 @@ watch(showMap, (visible) => { if (!visible) { mapReady.value = false; selectingS
             <button v-if="demonstration && linkError && navigation.query.incident_id === undefined" type="button"
               class="calm-primary" @click="demoRetry++">{{ tr('Retry demonstration') }}</button>
             <RouterLink v-if="demonstration && !routeFound" to="/">{{ tr(demoCopy.home) }}</RouterLink>
-            <p v-if="demoRoutingUnavailable">{{ tr('This training forecast has no published driving-route data.') }}</p>
+            <p v-if="demoRoutingUnavailable" role="status">{{ tr(demoCopy.noRoutes) }}</p>
 
             <template v-if="routeFound">
               <MapDialog ref="steps" :title="tr('Route guidance')">

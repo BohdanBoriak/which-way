@@ -4,7 +4,7 @@ info:
   version: 0.1.0
   description: |
     Target contract for the experimental wildfire decision-support prototype.
-    Only GET /api/health is implemented at WW-00.2. SOS is P1. All other operations are P0.
+    The backend publishes its implemented operations at /openapi.json. SOS is P1. All other operations are P0.
 servers:
   - url: /
 tags:
@@ -13,6 +13,8 @@ tags:
   - name: Incidents
   - name: Forecasts
   - name: Routing
+  - name: Location
+  - name: Demonstration
   - name: Galileo EWSS
   - name: SOS (P1)
 paths:
@@ -171,6 +173,56 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/Error' }
         '422': { $ref: '#/components/responses/InvalidRequest' }
+        default: { $ref: '#/components/responses/Error' }
+  /api/location/assessment:
+    post:
+      tags: [Location]
+      operationId: assessLocation
+      summary: Assess a position against current forecasts and live satellite fire observations
+      description: |
+        Combines published forecasts of active current incidents with NASA FIRMS near-real-time VIIRS
+        thermal anomalies within the configured search radius. The search radius bounds the observation
+        search only. It is not a hazard zone and not a safe distance. A satellite thermal anomaly is not
+        confirmation of a wildfire. Absence of hotspots is never reported as no_known_hazards: unverified coverage, missing, stale or
+        failed data yields insufficient_coverage or unavailable with a reason. Technical failures return 200
+        with status unavailable and reason assessment_failed. Positions are used in memory only and are not
+        stored or logged. The observation provider never receives the position.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/LocationAssessmentRequest' }
+      responses:
+        '200':
+          description: Assessment result, including explicit insufficient_coverage and unavailable outcomes.
+          headers:
+            Cache-Control: { $ref: '#/components/headers/NoStore' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/LocationAssessment' }
+        '422': { $ref: '#/components/responses/InvalidRequest' }
+        default: { $ref: '#/components/responses/Error' }
+  /api/demo:
+    get:
+      tags: [Demonstration]
+      operationId: getDemo
+      summary: Discover the published training incident for the demonstration interface
+      description: |
+        Read-only discovery of a training incident for the demonstration interface. Only incidents of
+        synthetic (training) scenarios qualify; current and historical scenarios are never selected. A public
+        GET never creates incidents or starts forecasts. When the server sets WHICH_WAY_DEMO_INCIDENT_ID, that
+        incident is pinned (selection configured). Otherwise the newest active synthetic incident whose
+        forecast completed and passed artifact integrity checks is selected (selection latest_completed).
+        Absence of a usable incident returns 200 with status unavailable and a reason. Training data must never
+        be presented as live hazard information.
+      responses:
+        '200':
+          description: Demonstration availability, including an explicit unavailable outcome with a reason.
+          headers:
+            Cache-Control: { $ref: '#/components/headers/NoStore' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/DemoConfiguration' }
         default: { $ref: '#/components/responses/Error' }
   /api/alerts/encode:
     post:
@@ -578,6 +630,356 @@ components:
               enum: [no_route, insufficient_data]
             reason: { type: string, minLength: 1 }
       unevaluatedProperties: false
+    LocationAssessmentRequest:
+      type: object
+      additionalProperties: false
+      required: [position, source]
+      properties:
+        position:
+          $ref: '#/components/schemas/Point'
+          description: Position to assess as [longitude, latitude]. Used in memory only; never stored or logged.
+        source:
+          type: string
+          enum: [geolocation, manual]
+          description: geolocation for a device fix, manual for a position chosen on the map.
+        accuracy_m:
+          type: [number, 'null']
+          minimum: 0
+          maximum: 1000000
+          description: |
+            Horizontal accuracy radius in meters. A geolocation fix without accuracy, or with accuracy
+            above 5000 m, yields insufficient_coverage with reason position_too_uncertain.
+        observed_at:
+          description: |
+            Time of the position fix. A geolocation fix without this time, or older than 15 minutes,
+            yields position_stale.
+            A time more than 5 minutes in the future is rejected with 422.
+          oneOf:
+            - $ref: '#/components/schemas/UtcTime'
+            - type: 'null'
+    LocationAssessmentStatus:
+      type: string
+      enum: [active_hazard, nearby_observations, no_known_hazards, insufficient_coverage, unavailable]
+      description: |
+        active_hazard: the position uncertainty area intersects modeled hazard in a published, unexpired
+        forecast of an active current incident. nearby_observations: live thermal anomalies lie within the
+        effective search radius; this is not a confirmed wildfire or threat. no_known_hazards: reserved for a
+        source with independently confirmed spatial and temporal coverage of the search area; the NASA FIRMS
+        adapter never produces it, and it is not a safety guarantee. insufficient_coverage and unavailable: the
+        position or the data cannot support an assessment. insufficient_coverage with coverage_unverified means
+        no valid recent hotspot was found in the available data, but coverage of the search area is unconfirmed.
+    LocationAssessmentReason:
+      type: string
+      enum:
+        - position_too_uncertain
+        - position_stale
+        - outside_coverage
+        - observations_stale
+        - coverage_unverified
+        - provider_unavailable
+        - live_observations_disabled
+        - assessment_failed
+      description: |
+        insufficient_coverage uses position_too_uncertain, position_stale, outside_coverage,
+        observations_stale or coverage_unverified. unavailable uses provider_unavailable, live_observations_disabled or
+        assessment_failed.
+    LiveObservationSource:
+      type: object
+      required: [source_id, name, status, updated_at, dataset_reference]
+      properties:
+        source_id: { $ref: '#/components/schemas/EntityId' }
+        name: { type: string, minLength: 1 }
+        status:
+          type: string
+          enum: [current, stale, failed]
+          description: |
+            current when every regional file was retrieved and the provider modification time is at most
+            3 hours old. Only current sources contribute observations.
+        updated_at:
+          description: Oldest provider modification time across regional files. Null when unknown or failed.
+          oneOf:
+            - $ref: '#/components/schemas/UtcTime'
+            - type: 'null'
+        dataset_reference: { type: string, minLength: 1 }
+    LiveObservationData:
+      type: object
+      required: [provider, sources, max_observation_age_s, latest_observation_at, attribution]
+      properties:
+        provider: { type: string, const: nasa_firms }
+        sources:
+          type: array
+          items: { $ref: '#/components/schemas/LiveObservationSource' }
+        max_observation_age_s:
+          type: integer
+          minimum: 1
+          description: Observations older than this are not considered.
+        latest_observation_at:
+          description: Latest acquisition time across current sources, regardless of position. Null when none.
+          oneOf:
+            - $ref: '#/components/schemas/UtcTime'
+            - type: 'null'
+        attribution:
+          type: string
+          minLength: 1
+          description: Data acknowledgement to display with observations.
+    NearbyObservation:
+      type: object
+      required: [observation_id, observation_type, provenance, source_id, position, observed_at, distance_m, confidence, frp_mw]
+      properties:
+        observation_id: { $ref: '#/components/schemas/EntityId' }
+        observation_type:
+          type: string
+          const: thermal_anomaly
+          description: A satellite thermal anomaly. It is not confirmation of a wildfire.
+        provenance: { type: string, const: observed }
+        source_id: { $ref: '#/components/schemas/EntityId' }
+        position:
+          $ref: '#/components/schemas/Point'
+          description: Pixel centre reported by the provider.
+        observed_at:
+          $ref: '#/components/schemas/UtcTime'
+          description: Satellite acquisition time.
+        distance_m:
+          type: number
+          minimum: 0
+          description: Geodesic distance from the assessed position, rounded to 0.1 m.
+        confidence: { type: string, enum: [low, nominal, high] }
+        frp_mw:
+          type: [number, 'null']
+          minimum: 0
+          description: Fire radiative power in megawatts. Null when not reported.
+    LocationAssessment:
+      type: object
+      required:
+        - status
+        - reason
+        - assessed_at
+        - position_source
+        - search_radius_m
+        - effective_search_radius_m
+        - observation_data
+        - observation_count
+        - observations
+        - incident_id
+        - forecast_id
+        - first_hazard_at
+        - limitations
+      properties:
+        status: { $ref: '#/components/schemas/LocationAssessmentStatus' }
+        reason:
+          description: Null for active_hazard, nearby_observations and no_known_hazards.
+          oneOf:
+            - $ref: '#/components/schemas/LocationAssessmentReason'
+            - type: 'null'
+        assessed_at: { $ref: '#/components/schemas/UtcTime' }
+        position_source: { type: string, enum: [geolocation, manual] }
+        search_radius_m:
+          type: number
+          exclusiveMinimum: 0
+          description: Configured observation search radius. It is not a hazard zone or a safe distance.
+        effective_search_radius_m:
+          type: number
+          exclusiveMinimum: 0
+          description: search_radius_m plus the position accuracy, counting at most 5000 m of accuracy.
+        observation_data:
+          description: Live source state. Null when live observations were not queried.
+          oneOf:
+            - $ref: '#/components/schemas/LiveObservationData'
+            - type: 'null'
+        observation_count:
+          type: integer
+          minimum: 0
+          description: Number of current thermal anomalies within the effective search radius.
+        observations:
+          type: array
+          maxItems: 10
+          description: Nearest observations first, at most 10.
+          items: { $ref: '#/components/schemas/NearbyObservation' }
+        incident_id:
+          description: |
+            Set only for active_hazard, from a published forecast of a current incident.
+            Synthetic and historical scenarios never produce it.
+          oneOf:
+            - $ref: '#/components/schemas/EntityId'
+            - type: 'null'
+        forecast_id:
+          description: Published forecast that produced active_hazard. Null otherwise.
+          oneOf:
+            - $ref: '#/components/schemas/EntityId'
+            - type: 'null'
+        first_hazard_at:
+          description: Earliest forecast frame intersecting the position uncertainty area. Null unless active_hazard.
+          oneOf:
+            - $ref: '#/components/schemas/UtcTime'
+            - type: 'null'
+        limitations:
+          type: array
+          minItems: 1
+          items: { type: string, minLength: 1 }
+      allOf:
+        - if:
+            properties:
+              status: { const: active_hazard }
+          then:
+            properties:
+              reason: { type: 'null' }
+              incident_id: { type: string }
+              forecast_id: { type: string }
+              first_hazard_at: { type: string }
+          else:
+            properties:
+              incident_id: { type: 'null' }
+              forecast_id: { type: 'null' }
+              first_hazard_at: { type: 'null' }
+        - if:
+            properties:
+              status: { enum: [nearby_observations, no_known_hazards] }
+          then:
+            properties:
+              reason: { type: 'null' }
+              observation_data: { type: object }
+        - if:
+            properties:
+              status: { const: nearby_observations }
+          then:
+            properties:
+              observation_count: { minimum: 1 }
+              observations: { minItems: 1 }
+        - if:
+            properties:
+              status: { const: no_known_hazards }
+          then:
+            properties:
+              observation_count: { const: 0 }
+              observations: { maxItems: 0 }
+        - if:
+            properties:
+              status: { const: insufficient_coverage }
+          then:
+            properties:
+              reason: { enum: [position_too_uncertain, position_stale, outside_coverage, observations_stale, coverage_unverified] }
+        - if:
+            properties:
+              reason: { const: coverage_unverified }
+          then:
+            properties:
+              status: { const: insufficient_coverage }
+              observation_data: { type: object }
+              observation_count: { const: 0 }
+              observations: { maxItems: 0 }
+        - if:
+            properties:
+              status: { const: unavailable }
+          then:
+            properties:
+              reason: { enum: [provider_unavailable, live_observations_disabled, assessment_failed] }
+    DemoReason:
+      type: string
+      enum:
+        - not_configured
+        - configured_id_invalid
+        - configured_incident_not_found
+        - configured_incident_not_synthetic
+        - forecast_not_completed
+      description: |
+        not_configured: no incident is pinned and no active synthetic incident has a completed,
+        integrity-checked forecast. configured_id_invalid: WHICH_WAY_DEMO_INCIDENT_ID is not a valid
+        identifier. configured_incident_not_found: the pinned incident does not exist.
+        configured_incident_not_synthetic: the pinned incident does not belong to a synthetic scenario.
+        forecast_not_completed: the pinned incident has no completed, integrity-checked forecast.
+    DemoConfiguration:
+      type: object
+      description: |
+        Training incident for the demonstration interface. Only synthetic (training) scenarios qualify.
+        Training data must never be presented as live hazard information.
+      required:
+        - status
+        - reason
+        - demonstration_only
+        - selection
+        - scenario_id
+        - incident_id
+        - forecast_id
+        - manifest_url
+        - route_data_available
+      properties:
+        status:
+          type: string
+          enum: [available, unavailable]
+          description: available when a synthetic incident with a completed, integrity-checked forecast was found.
+        reason:
+          description: Null when available.
+          oneOf:
+            - $ref: '#/components/schemas/DemoReason'
+            - type: 'null'
+        demonstration_only: { type: boolean, const: true }
+        selection:
+          type: string
+          enum: [configured, latest_completed]
+          description: |
+            configured: the incident is pinned by the server environment variable WHICH_WAY_DEMO_INCIDENT_ID.
+            latest_completed: the newest active synthetic incident whose forecast completed and passed artifact
+            integrity checks.
+        scenario_id:
+          description: Synthetic scenario of the selected incident. Null when unavailable.
+          oneOf:
+            - $ref: '#/components/schemas/EntityId'
+            - type: 'null'
+        incident_id:
+          description: Selected training incident. Null when unavailable.
+          oneOf:
+            - $ref: '#/components/schemas/EntityId'
+            - type: 'null'
+        forecast_id:
+          description: Completed forecast of the selected incident. Null when unavailable.
+          oneOf:
+            - $ref: '#/components/schemas/EntityId'
+            - type: 'null'
+        manifest_url:
+          description: Same-origin manifest URL of forecast_id. Null when unavailable.
+          oneOf:
+            - type: string
+              pattern: '^/data/forecasts/[A-Za-z0-9_-]+/manifest\.json$'
+            - type: 'null'
+        route_data_available:
+          type: boolean
+          description: True when the forecast has stored road-clock data for route calculation. False when unavailable.
+      allOf:
+        - if:
+            properties:
+              status: { const: available }
+          then:
+            properties:
+              reason: { type: 'null' }
+              scenario_id: { type: string }
+              incident_id: { type: string }
+              forecast_id: { type: string }
+              manifest_url: { type: string }
+          else:
+            properties:
+              reason: { type: string }
+              scenario_id: { type: 'null' }
+              incident_id: { type: 'null' }
+              forecast_id: { type: 'null' }
+              manifest_url: { type: 'null' }
+              route_data_available: { const: false }
+        - if:
+            properties:
+              reason: { const: not_configured }
+          then:
+            properties:
+              selection: { const: latest_completed }
+        - if:
+            properties:
+              reason:
+                enum:
+                  - configured_id_invalid
+                  - configured_incident_not_found
+                  - configured_incident_not_synthetic
+                  - forecast_not_completed
+          then:
+            properties:
+              selection: { const: configured }
     AlertFields:
       type: object
       required: [hazard_type, area, onset_time, recommended_action]

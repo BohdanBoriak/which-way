@@ -66,6 +66,15 @@ export const demoCopy = {
   unavailable: 'Demonstration unavailable',
   noIncident: 'No published training incident is available. Retry or open a demonstration link shared by an operator.',
   noForecast: 'This training incident has no published forecast yet.',
+  noRoutes: 'Routing data is unavailable for this training incident.',
   syntheticOnly: 'This demonstration requires a synthetic training scenario.',
   home: 'Return to the location map',
+} as const
+
+export const observationCopy = {
+  total: 'Satellite thermal anomalies found nearby: {count}',
+  distance: '{distance} from your selected location',
+  confidence: 'Satellite detection confidence: {confidence}',
+  listLimit: 'The list and map include the {shown} nearest anomalies out of {count} found.',
+  source: 'Source: {source}',
 } as const

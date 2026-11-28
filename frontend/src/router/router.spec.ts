@@ -175,6 +175,52 @@ describe('app routes', () => {
     expect(getCurrentPosition).not.toHaveBeenCalled()
   })
 
+  it.each([true, false])('opens a runtime training exercise with route data available = %s', async (routeDataAvailable) => {
+    const exercise = cases.demo_available.response
+    const files = import.meta.glob<string>('../../../contracts/examples/forecasts/forecast_demo_01/*', {
+      eager: true, query: '?raw', import: 'default',
+    })
+    vi.mocked(fetch).mockImplementation(async (path) => {
+      if (path === '/api/demo') return Response.json({ ...exercise, route_data_available: routeDataAvailable })
+      if (path === `/api/incidents/${exercise.incident_id}`) return Response.json(cases.incident_active.response)
+      if (path === `/api/forecasts/${exercise.forecast_id}`) return Response.json(cases.forecast_completed.response)
+      if (path === '/api/routes') return Response.json(cases.no_route.response)
+      const raw = files[String(path).replace(/^\/data\//, '../../../contracts/examples/')]
+      return raw ? new Response(raw) : reply(String(path))
+    })
+    const { wrapper } = await renderAt('/demo')
+    await vi.waitFor(() => expect(wrapper.find('#citizen-map').exists()).toBe(true))
+    expect(wrapper.text()).toContain('Training scenario')
+    expect(wrapper.text().includes('Routing data is unavailable for this training incident.')).toBe(!routeDataAvailable)
+    expect(wrapper.text().includes('Find driving route')).toBe(routeDataAvailable)
+    const posts = vi.mocked(fetch).mock.calls.flatMap(([path, options]) => options?.method === 'POST' ? [path] : [])
+    expect(posts).toEqual(routeDataAvailable ? ['/api/routes'] : [])
+  })
+
+  it.each([
+    { status: 'unexpected' },
+    { demonstration_only: false },
+    { selection: 'manual' },
+    { incident_id: '../bad' },
+    { manifest_url: '/data/forecasts/different/manifest.json' },
+    { route_data_available: null },
+  ])('rejects incompatible discovery response %# without opening an incident', async (override) => {
+    vi.mocked(fetch).mockImplementation(async (path) => path === '/api/demo'
+      ? Response.json({ ...cases.demo_available.response, ...override }) : reply(String(path)))
+    const { wrapper } = await renderAt('/demo')
+    expect(wrapper.get('h1').text()).toBe('Demonstration unavailable')
+    expect(vi.mocked(fetch).mock.calls.map(([path]) => path).sort()).toEqual(['/api/demo', '/api/health'])
+  })
+
+  it('keeps the demo fallback after a discovery network error', async () => {
+    vi.mocked(fetch).mockImplementation(async (path) => {
+      if (path === '/api/demo') throw new Error('Network disconnected')
+      return reply(String(path))
+    })
+    const { wrapper } = await renderAt('/demo')
+    expect(wrapper.get('h1').text()).toBe('Demonstration unavailable')
+  })
+
   it('rejects a current incident passed to the demonstration before loading its forecast', async () => {
     const getCurrentPosition = vi.fn()
     vi.stubGlobal('isSecureContext', true)

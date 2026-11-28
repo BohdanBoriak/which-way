@@ -10,7 +10,7 @@ import {
   type BrowserLocationIssue, type LocationSelection,
 } from './browserLocation'
 import { assessLocation, type LocationAssessment } from './locationAssessment'
-import { assessmentCopy, assessmentReasons, homeCopy, locationIssues } from './locationCopy'
+import { assessmentCopy, assessmentReasons, homeCopy, locationIssues, observationCopy } from './locationCopy'
 
 const notice = (text: string) => defineComponent({ render: () => h('p', { role: 'status' }, tr(text)) })
 const LocationMap = defineAsyncComponent({
@@ -48,6 +48,9 @@ const assessmentReason = computed(() => {
 const lowAccuracy = computed(() => (location.value?.accuracy ?? 0) > preferredMapAccuracy)
 const captureTime = computed(() => new Intl.DateTimeFormat(language.value === 'uk' ? 'uk-UA' : 'en-GB', {
   dateStyle: 'medium', timeStyle: 'short',
+}))
+const observationDistance = computed(() => new Intl.NumberFormat(language.value === 'uk' ? 'uk-UA' : 'en-GB', {
+  style: 'unit', unit: 'meter', maximumFractionDigits: 1,
 }))
 let request = 0
 let mounted = true
@@ -179,14 +182,17 @@ onBeforeUnmount(() => {
               <p>{{ tr('First modeled impact') }} · {{ captureTime.format(new Date(activeHazard.firstHazardAt)) }}</p>
             </template>
             <template v-if="nearby">
-              <p>{{ tr('Reported anomalies: {count} within {radius} km', { count: nearby.count, radius: nearby.radiusM / 1000 }) }}</p>
+              <p>{{ tr(observationCopy.total, { count: nearby.count }) }} · {{ tr('Search radius') }} {{ nearby.radiusM / 1000 }} km</p>
+              <p v-if="nearby.count > nearby.observations.length">
+                {{ tr(observationCopy.listLimit, { shown: nearby.observations.length, count: nearby.count }) }}
+              </p>
               <details>
                 <summary>{{ tr('Satellite observations') }}</summary>
                 <ul>
                   <li v-for="item in nearby.observations" :key="item.id">
-                    {{ tr('Thermal anomaly') }} · {{ (item.distanceM / 1000).toFixed(1) }} km ·
+                    {{ tr(observationCopy.distance, { distance: observationDistance.format(item.distanceM) }) }} ·
                     <time :datetime="item.observedAt">{{ captureTime.format(new Date(item.observedAt)) }}</time><br />
-                    {{ item.source }} · {{ tr('Satellite detection confidence: {confidence}', { confidence: tr(item.confidence) }) }}
+                    {{ tr(observationCopy.source, { source: item.source }) }} · {{ tr(observationCopy.confidence, { confidence: tr(item.confidence) }) }}
                   </li>
                 </ul>
               </details>
