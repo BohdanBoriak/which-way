@@ -5,10 +5,14 @@ import { ApiError, describeError } from '../api/client'
 import { api } from '../api/operations'
 import { validPosition } from '../api/routeResult'
 import type { Bounds, DecodeAlertResult, EncodeAlertResult } from '../api/types'
+import type { ForecastData } from '../map/artifacts'
+import { alertDuration, alertFrameOffset, fitEllipse, hazardVertices, minuteOnset } from './alertEllipse'
 import { mockMode } from '../shared/mode'
 import { atOffset, formatUtc, fromUtcInput, utcInput } from '../shared/time'
 
-const props = defineProps<{ bounds: Bounds; referenceTime: string; scenarioId: string; incidentId?: string }>()
+const props = defineProps<{
+  bounds: Bounds; referenceTime: string; scenarioId: string; incidentId?: string; forecast?: ForecastData; offset?: number
+}>()
 const [west, south, east, north] = props.bounds
 const demoScenario = props.scenarioId === 'scenario_demo_01'
 const reference = ref(utcInput(props.referenceTime))
@@ -30,6 +34,7 @@ const router = useRouter()
 const decodePanel = useTemplateRef('decode-panel')
 const linkField = useTemplateRef('citizen-link')
 const copyMessage = ref('')
+const prefillMessage = ref('')
 const citizenTo = computed(() => props.incidentId && /^[A-Za-z0-9_-]+$/.test(props.incidentId)
   ? { name: 'citizen', query: { incident_id: props.incidentId } } : undefined)
 const citizenUrl = computed(() => citizenTo.value
@@ -140,6 +145,27 @@ function decodeEncoded() {
   void run('decode')
 }
 
+function prefillFromForecast() {
+  const data = props.forecast
+  if (!data) return
+  const manifest = data.manifest
+  const through = alertFrameOffset(data, props.offset ?? 0)
+  const ellipse = fitEllipse(hazardVertices(data, through))
+  if (!ellipse) {
+    prefillMessage.value = 'The forecast has no hazard polygons up to this frame.'
+    return
+  }
+  reference.value = utcInput(manifest.forecast_reference_time)
+  onset.value = utcInput(minuteOnset(manifest.forecast_reference_time)).slice(0, 16)
+  longitude.value = ellipse.center[0]
+  latitude.value = ellipse.center[1]
+  major.value = ellipse.semi_major_axis_m
+  minor.value = ellipse.semi_minor_axis_m
+  azimuth.value = ellipse.azimuth_deg
+  duration.value = alertDuration(manifest.forecast_horizon_s)
+  prefillMessage.value = `Ellipse covers forecast polygons through ${formatUtc(atOffset(manifest.forecast_reference_time, through))}. Check before encoding.`
+}
+
 async function copyCitizenLink() {
   const verified = decoded.value
   if (!verified?.matchesEncoded || !citizenUrl.value) return
@@ -181,6 +207,10 @@ onBeforeUnmount(cancel)
     </label>
     <details>
       <summary>Encode demonstration message</summary>
+      <div v-if="forecast" class="actions">
+        <button type="button" class="secondary" :disabled="busy" @click="prefillFromForecast">Prefill from current forecast</button>
+      </div>
+      <p v-if="prefillMessage" role="status">{{ prefillMessage }}</p>
       <form id="encode-alert" class="form-stack" @submit.prevent="run('encode')">
         <div class="field-pair">
           <label class="field">Center longitude <input v-model.number="longitude" type="number" min="-180" max="180" step="any" required /></label>

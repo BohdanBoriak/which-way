@@ -99,3 +99,38 @@ it('displays a valid unrelated decode without confirming a round trip', async ()
   expect(wrapper.text()).toContain('under 6 hours')
   expect(wrapper.find('[aria-label="Citizen handoff"]').exists()).toBe(false)
 })
+
+it('prefills the encode request from the forecast hazard polygons', async () => {
+  alerts.encodeAlert.mockResolvedValue({ ...profile, encoded_message: payload })
+  const component = { template: '<div />' }
+  const router = createRouter({ history: createMemoryHistory(), routes: [{ path: '/', component }, { path: '/citizen', name: 'citizen', component }] })
+  await router.push('/')
+  const forecastReference = '2020-04-05T09:17:42Z'
+  const ring = (offset: number, coordinates: number[][]) => ({
+    type: 'Feature', properties: { offset_s: offset }, geometry: { type: 'Polygon', coordinates: [coordinates] },
+  })
+  const forecast = {
+    manifest: { forecast_reference_time: forecastReference, forecast_horizon_s: 10800, forecast_step_s: 1800, bounds: [29.9, 51.3, 30.1, 51.5] },
+    layers: [{ role: 'hazard_forecast', features: [
+      ring(0, [[29.99, 51.39], [30.01, 51.39], [30.01, 51.41], [29.99, 51.41], [29.99, 51.39]]),
+      ring(10800, [[29.95, 51.38], [30.05, 51.38], [30.05, 51.42], [29.95, 51.42], [29.95, 51.38]]),
+    ] }],
+  }
+  const wrapper = mount(AlertForm, {
+    props: { bounds: [29.9, 51.3, 30.1, 51.5], scenarioId: 'scenario_emsr435', referenceTime: forecastReference, incidentId: 'h', forecast, offset: 0 } as never,
+    global: { plugins: [router] },
+  })
+  wrappers.push(wrapper)
+  await wrapper.findAll('button').find((button) => button.text() === 'Prefill from current forecast')!.trigger('click')
+  expect(wrapper.text()).toContain('Ellipse covers forecast polygons')
+  await wrapper.get('#encode-alert').trigger('submit')
+  await flushPromises()
+  const body = alerts.encodeAlert.mock.calls[0]![0]
+  expect(body.reference_time).toBe(forecastReference)
+  expect(body.alert.onset_time).toBe('2020-04-05T09:17:00Z')
+  expect(body.alert.duration_s).toBe(10800)
+  expect(body.alert.area.azimuth_deg).toBe(0)
+  expect(body.alert.area.center.coordinates[0]).toBeCloseTo(30, 4)
+  expect(body.alert.area.center.coordinates[1]).toBeCloseTo(51.4, 4)
+  expect(body.alert.area.semi_major_axis_m).toBeGreaterThan(body.alert.area.semi_minor_axis_m)
+})

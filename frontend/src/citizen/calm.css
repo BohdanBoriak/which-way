@@ -125,3 +125,9 @@
   .calm-brand small { border: 0; padding: 0; }
   .calm-header .calm-help span, .calm-brand strong span { display: none; }
 }
+.calm-help-call { color: var(--calm-action); font-weight: 700; text-underline-offset: .2em; }
+.calm-help-links { display: flex; flex-wrap: wrap; gap: .4rem 1rem; }
+.calm-provenance { color: var(--calm-muted); font-size: .9rem; }
+.calm-provenance summary { cursor: pointer; text-decoration: underline; text-underline-offset: .2em; }
+.calm-provenance[open] summary { margin-bottom: .4rem; }
+.calm-provenance :deep(a) { color: inherit; }
