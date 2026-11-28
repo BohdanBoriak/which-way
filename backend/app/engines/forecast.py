@@ -148,6 +148,11 @@ def _rates(parameters: ForecastParameters, inputs: HazardInputs) -> tuple[Spread
     if explicit is not None:
         validate_rates(explicit)
         return explicit, "explicit_experiment", base, None
+    assumption = inputs.spread_rate_assumption
+    if not synthetic and assumption is not None:
+        rates = SpreadRates(float(assumption.head_m_s), float(assumption.back_m_s), float(assumption.transverse_m_s))
+        validate_rates(rates)
+        return rates, "scenario_assumption", base, None
     if not synthetic:
         raise UnconfiguredSpreadRates("The anisotropic observed experiment requires explicit directional rates.")
     gain = parameters.synthetic_wind_gain_s_per_m
@@ -199,7 +204,8 @@ def forecast(
         heading = domain.wind_heading(wind.wind_from_deg) if parameters.model == "M1" and wind.wind_speed_m_s else (1.0, 0.0)
         seeds = project_seeds(domain, detection.spread_seeds)
         field = MetricArrivalField(seeds, domain.coverage, horizon, rates, heading, domain.geographic_mask)
-        grid = make_grid(domain, parameters.frame_cell_size_m, len(offsets), field.work_per_sample)
+        cell_size = max(parameters.frame_cell_size_m, inputs.frame_cell_size_m or 0.0)
+        grid = make_grid(domain, cell_size, len(offsets), field.work_per_sample)
         frames = forecast_frames(field, domain, grid, offsets)
     except (ProjError, GEOSException) as error:
         raise InvalidForecastProjection("Metric transformation or geometry evaluation failed.") from error
@@ -210,6 +216,8 @@ def forecast(
         "The field uses no terrain, fuel, slope, dynamic moisture, or changes in wind.",
         "Map frames approximate cumulative model arrival using cell centers. Use the continuous field for exposure calculations.",
     ]
+    if basis == "scenario_assumption" and inputs.spread_rate_assumption is not None:
+        limits.append(f"Spread rates are a scenario assumption: {inputs.spread_rate_assumption.basis}")
     limits.extend(
         f"[{source.source_id}] {limitation}"
         for source in inputs.sources if source.source_id in source_ids for limitation in source.limitations

@@ -82,7 +82,7 @@ class RouteUnavailable(RouteOutcome):
 RouteResult = Annotated[RouteFound | RouteUnavailable, Field(discriminator="status")]
 
 
-def route_warnings(margin_s: float, *, synthetic: bool = False) -> tuple[str, ...]:
+def route_warnings(margin_s: float, *, synthetic: bool = False, historical: bool = False) -> tuple[str, ...]:
     warnings = (
         "WHICH WAY is an experimental decision-support prototype. Follow current instructions from authorities.",
         f"The configured {margin_s:g} s temporal margin is a demonstration assumption without empirical validation.",
@@ -91,6 +91,11 @@ def route_warnings(margin_s: float, *, synthetic: bool = False) -> tuple[str, ..
     )
     if synthetic:
         return (*warnings, "The forecast and routes are for a synthetic demonstration.")
+    if historical:
+        return (
+            *warnings,
+            "Historical replay: destinations are real places that are not officially verified as safe or open.",
+        )
     return warnings
 
 
@@ -114,7 +119,9 @@ def route_departure(departure_time: str, reference_time: datetime) -> tuple[date
 def evaluate_route(command: RouteRequest, clock: StoredRoadClock, margin_s: float) -> RouteFound | RouteUnavailable:
     snapshot = clock.snapshot
     synthetic = snapshot.inputs.scenario_type == "synthetic"
-    warnings = route_warnings(margin_s, synthetic=synthetic)
+    warnings = route_warnings(
+        margin_s, synthetic=synthetic, historical=snapshot.inputs.scenario_type == "historical",
+    )
 
     def insufficient(reason: str) -> RouteUnavailable:
         return RouteUnavailable(forecast_id=clock.forecast_id, status="insufficient_data", reason=reason, warnings=warnings)

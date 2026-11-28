@@ -1,7 +1,11 @@
 """Create the synthetic training incident on a fresh local stack so GET /api/demo returns "available".
 
-Idempotent: exits without changes when the demo is already available. Uses only the standard library, so it runs in the
-backend image. Usage: python seed_demo.py [base_url]   (default http://backend:8000)
+After the synthetic demo it also creates an active incident for the bundled historical replay scenario_emsr435
+(Copernicus EMSR435, Chornobyl 2020) with a completed forecast, when the backend lists that scenario.
+
+Idempotent: exits without changes when the demo is already available (the historical incident is seeded together with
+it on the first run). Uses only the standard library, so it runs in the backend image.
+Usage: python seed_demo.py [base_url] [--historical]   (default http://backend:8000; --historical seeds only EMSR435)
 """
 
 import json
@@ -10,7 +14,10 @@ import time
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
-BASE = (sys.argv[1] if len(sys.argv) > 1 else "http://backend:8000").rstrip("/")
+ARGS = [item for item in sys.argv[1:] if not item.startswith("--")]
+HISTORICAL_ONLY = "--historical" in sys.argv[1:]
+BASE = (ARGS[0] if ARGS else "http://backend:8000").rstrip("/")
+HISTORICAL_ID = "scenario_emsr435"
 FORECAST = {
     "initial_observation": {
         "kind": "catalog_observation", "source_id": "source_demo_01", "observation_id": "observation_demo_01",
@@ -44,21 +51,15 @@ def wait_healthy(timeout_s: float = 120) -> None:
         time.sleep(2)
 
 
-def main() -> int:
-    wait_healthy()
-    status, demo = call("GET", "/api/demo")
-    if status == 200 and demo.get("status") == "available":
-        print(f"demo already available: incident={demo['incident_id']} forecast={demo['forecast_id']}")
-        return 0
-
-    status, incident = call("POST", "/api/incidents", {"scenario_id": "scenario_demo_01"})
+def run_forecast(scenario_id: str, command: dict) -> tuple[str, str]:
+    status, incident = call("POST", "/api/incidents", {"scenario_id": scenario_id})
     if status != 201:
-        raise SystemExit(f"createIncident failed: {status} {incident}")
-    print(f"incident: {incident['incident_id']}")
+        raise SystemExit(f"createIncident failed for {scenario_id}: {status} {incident}")
+    print(f"incident: {incident['incident_id']} ({scenario_id})")
 
-    status, accepted = call("POST", f"/api/incidents/{incident['incident_id']}/forecasts", FORECAST)
+    status, accepted = call("POST", f"/api/incidents/{incident['incident_id']}/forecasts", command)
     if status != 202:
-        raise SystemExit(f"startForecast failed: {status} {accepted}")
+        raise SystemExit(f"startForecast failed for {scenario_id}: {status} {accepted}")
     print(f"forecast: {accepted['forecast_id']} accepted")
 
     deadline = time.monotonic() + 600
@@ -68,11 +69,49 @@ def main() -> int:
             break
         time.sleep(2)
     if forecast.get("status") != "completed":
-        raise SystemExit(f"forecast did not complete: {forecast}")
+        raise SystemExit(f"forecast did not complete for {scenario_id}: {forecast}")
+    return incident["incident_id"], accepted["forecast_id"]
 
+
+def seed_historical() -> int:
+    status, scenario = call("GET", f"/api/scenarios/{HISTORICAL_ID}")
+    if status != 200:
+        print(f"historical scenario {HISTORICAL_ID} is not listed; skipped")
+        return 0
+    observation = next(
+        (item for item in scenario["initial_observations"] if item["observation_id"].startswith("emsr435_flame")), None,
+    )
+    if observation is None:
+        print(f"historical scenario {HISTORICAL_ID} has no active-flame observation; skipped")
+        return 1
+    incident_id, forecast_id = run_forecast(HISTORICAL_ID, {
+        "initial_observation": {
+            "kind": "catalog_observation", "source_id": observation["source_id"],
+            "observation_id": observation["observation_id"],
+        },
+        "forecast_reference_time": scenario["reference_time"],
+        "forecast_horizon_s": 21600,
+        "forecast_step_s": 1800,
+    })
+    print(f"historical: incident={incident_id} forecast={forecast_id} completed")
+    return 0
+
+
+def main() -> int:
+    wait_healthy()
+    if HISTORICAL_ONLY:
+        return seed_historical()
+    status, demo = call("GET", "/api/demo")
+    if status == 200 and demo.get("status") == "available":
+        print(f"demo already available: incident={demo['incident_id']} forecast={demo['forecast_id']}")
+        return 0
+
+    run_forecast("scenario_demo_01", FORECAST)
     status, demo = call("GET", "/api/demo")
     print(f"demo: {demo.get('status')} incident={demo.get('incident_id')} forecast={demo.get('forecast_id')}")
-    return 0 if demo.get("status") == "available" else 1
+    if demo.get("status") != "available":
+        return 1
+    return seed_historical()
 
 
 if __name__ == "__main__":

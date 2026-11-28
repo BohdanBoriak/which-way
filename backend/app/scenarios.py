@@ -117,13 +117,37 @@ def load_demo() -> ScenarioDefinition:
     return ScenarioDefinition.model_validate_json(files("app.geodata").joinpath("demo.json").read_bytes())
 
 
+HISTORICAL_ID = "scenario_emsr435"
+
+
+def load_bundled_historical() -> ScenarioDefinition | None:
+    """Load the bundled EMSR435 replay that ships as a package resource (see scripts/build_emsr435.py)."""
+    try:
+        scenario = ScenarioDefinition.model_validate_json(
+            files("app.geodata").joinpath("emsr435", "scenario.json").read_bytes()
+        )
+    except FileNotFoundError:
+        return None
+    except (OSError, ValueError) as error:
+        logger.warning("Skipping invalid bundled EMSR435 scenario: %s", error)
+        return None
+    if scenario.inputs.scenario_id != HISTORICAL_ID or scenario.inputs.scenario_type != "historical":
+        logger.warning("Skipping bundled EMSR435 scenario with unexpected identity")
+        return None
+    return scenario
+
+
 def load_scenarios(storage: Path) -> dict[str, ScenarioDefinition]:
     demo = load_demo()
     scenarios = {demo.inputs.scenario_id: demo}
+    bundled = load_bundled_historical()
+    if bundled is not None:
+        scenarios[HISTORICAL_ID] = bundled
+    # A privately prepared bundle overrides the packaged one when it validates.
     historical_path = storage / "prepared" / "emsr435" / "scenario.json"
     try:
         historical = ScenarioDefinition.model_validate_json(historical_path.read_bytes())
-        if historical.inputs.scenario_id != "emsr435" or historical.inputs.scenario_type != "historical":
+        if historical.inputs.scenario_id != HISTORICAL_ID or historical.inputs.scenario_type != "historical":
             raise ValueError("Expected the historical EMSR435 scenario")
         for layer in (historical.inputs.terrain, historical.inputs.land_cover):
             if layer is not None:

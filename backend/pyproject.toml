@@ -17,7 +17,7 @@ include = ["app", "app.*"]
 
 [tool.setuptools.package-data]
 "app.forecasts" = ["schemas/*.json"]
-"app.geodata" = ["demo.json"]
+"app.geodata" = ["demo.json", "emsr435/scenario.json"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
