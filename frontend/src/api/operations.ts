@@ -1,4 +1,5 @@
 import { apiGet, apiPost } from './client'
+import { parseLiveFires, type Bbox } from './liveFires'
 import { parseComparedRoutes, parseRouteResult } from './routeResult'
 import type {
   DecodeAlertRequest, DecodeAlertResult, EncodeAlertRequest, EncodeAlertResult, Forecast, Incident,
@@ -9,6 +10,8 @@ export const api = {
   assessLocation: (body: { position: Point; source: 'geolocation' | 'manual'; accuracy_m: number | null; observed_at: string }, signal: AbortSignal) =>
     apiPost<unknown>('/api/location/assessment', body, signal),
   demo: (signal: AbortSignal) => apiGet<unknown>('/api/demo', signal),
+  liveFires: async (bbox: Bbox, signal: AbortSignal) =>
+    parseLiveFires(await apiGet<unknown>(`/api/live-fires?bbox=${bbox.join(',')}`, signal)),
   scenarios: (signal?: AbortSignal) => apiGet<Scenario[]>('/api/scenarios', signal),
   scenario: (id: string, signal?: AbortSignal) =>
     apiGet<ScenarioDetail>(`/api/scenarios/${encodeURIComponent(id)}`, signal),

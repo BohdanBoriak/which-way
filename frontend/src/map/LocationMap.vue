@@ -1,12 +1,16 @@
 <script setup lang="ts">
-import { tr } from '../shared/locale'
-import { shallowRef, watch } from 'vue'
+import { language, tr } from '../shared/locale'
+import { computed, onBeforeUnmount, shallowRef, watch } from 'vue'
 import type { FeatureCollection, Point } from 'geojson'
 import { LngLatBounds, type GeoJSONSource, type MapLibreMap } from 'maplibre-gl'
 import type { Position } from '../api/types'
 import type { LocationSelection } from '../citizen/browserLocation'
 import type { ThermalObservation } from '../citizen/locationAssessment'
 import { homeCopy } from '../citizen/locationCopy'
+import { api } from '../api/operations'
+import { layerUpdatedAt, type Bbox } from '../api/liveFires'
+import { liveFiresText } from '../citizen/liveFiresCopy'
+import { liveFiresGeometry, liveFiresLoader, type LiveFiresResult } from './liveFires'
 import { locationGeometry } from './locationGeometry'
 import MapView from './MapView.vue'
 
@@ -15,6 +19,27 @@ const emit = defineEmits<{ ready: []; selected: [coordinates: Position] }>()
 const map = shallowRef<MapLibreMap>()
 const source = 'citizen-position'
 const thermalSource = 'satellite-thermal-anomalies'
+const liveSource = 'live-fire-hotspots'
+const LIVE_REFRESH_MS = 5 * 60_000
+const liveFires = shallowRef<LiveFiresResult>()
+const liveLoader = liveFiresLoader(api.liveFires, (result) => { liveFires.value = result })
+let liveRefresh: ReturnType<typeof setInterval> | undefined
+const liveAvailable = computed(() => liveFires.value?.status === 'available' ? liveFires.value : undefined)
+const liveUpdated = computed(() => {
+  const value = liveAvailable.value && layerUpdatedAt(liveAvailable.value)
+  return value ? new Intl.DateTimeFormat(language.value === 'uk' ? 'uk-UA' : 'en-GB', { timeStyle: 'short' }).format(new Date(value)) : undefined
+})
+const liveStatus = computed(() => {
+  const result = liveFires.value
+  if (!result) return liveFiresText('loading')
+  if (result.status === 'available') return undefined
+  return liveFiresText(result.reason === 'live_observations_disabled' ? 'disabled' : 'unavailable')
+})
+
+function viewport(instance: MapLibreMap): Bbox {
+  const bounds = instance.getBounds()
+  return [bounds.getWest(), bounds.getSouth(), bounds.getEast(), bounds.getNorth()]
+}
 
 function thermalGeometry(observations: readonly ThermalObservation[] = []): FeatureCollection<Point> {
   return {
@@ -31,6 +56,17 @@ function ready(instance: MapLibreMap) {
     id: 'citizen-accuracy', type: 'fill', source, filter: ['==', ['geometry-type'], 'Polygon'],
     paint: { 'fill-color': '#40b6ff', 'fill-opacity': .2, 'fill-outline-color': '#6cd4ff' },
   })
+  instance.addSource(liveSource, { type: 'geojson', data: liveFiresGeometry() })
+  instance.addLayer({
+    id: liveSource, type: 'circle', source: liveSource,
+    paint: {
+      'circle-color': ['match', ['get', 'confidence'], 'high', '#e0402a', 'nominal', '#f08c2e', '#e8c547'],
+      'circle-radius': ['interpolate', ['linear'], ['get', 'frp_mw'], 0, 3, 10, 4.5, 100, 7, 1000, 11],
+      'circle-opacity': .85,
+      'circle-stroke-color': '#2a1206',
+      'circle-stroke-width': 1,
+    },
+  })
   instance.addSource(thermalSource, { type: 'geojson', data: thermalGeometry(props.observations) })
   instance.addLayer({
     id: thermalSource, type: 'circle', source: thermalSource,
@@ -43,9 +79,21 @@ function ready(instance: MapLibreMap) {
   instance.on('click', ({ lngLat }) => {
     if (props.selecting) emit('selected', [lngLat.wrap().lng, lngLat.lat])
   })
+  instance.on('moveend', () => liveLoader.request(viewport(instance)))
+  liveLoader.request(viewport(instance), { immediate: true })
+  liveRefresh = setInterval(() => liveLoader.request(viewport(instance), { immediate: true, force: true }), LIVE_REFRESH_MS)
   map.value = instance
   emit('ready')
 }
+
+watch(liveFires, (result) => {
+  map.value?.getSource<GeoJSONSource>(liveSource)?.setData(liveFiresGeometry(result))
+})
+
+onBeforeUnmount(() => {
+  liveLoader.dispose()
+  if (liveRefresh !== undefined) clearInterval(liveRefresh)
+})
 
 function selectCenter() {
   const center = map.value?.getCenter().wrap()
@@ -89,6 +137,25 @@ watch([map, () => props.location], ([instance, location]) => {
       <span class="location-map__thermal-marker" aria-hidden="true"></span>
       {{ tr('Show satellite thermal anomalies on the map') }}
     </button>
+    <div v-if="map" class="location-map__live" role="status">
+      <template v-if="liveAvailable">
+        <p>
+          <span class="location-map__legend" aria-hidden="true"
+            :title="`${liveFiresText('legend')}: ${liveFiresText('high')}, ${liveFiresText('nominal')}, ${liveFiresText('low')}`">
+            <span v-for="level in (['high', 'nominal', 'low'] as const)" :key="level" :class="`location-map__dot location-map__dot--${level}`"></span>
+          </span>
+          {{ liveFiresText('caption') }}<template v-if="liveUpdated"> · {{ liveFiresText('updated', { time: liveUpdated }) }}</template>
+          <template v-if="liveAvailable.reason === 'observations_stale'"> · {{ liveFiresText('stale') }}</template>
+        </p>
+        <p v-if="liveAvailable.truncated">{{ liveFiresText('truncated', { shown: liveAvailable.hotspots.length, count: liveAvailable.count }) }}</p>
+        <p>{{ liveFiresText('noGuarantee') }}</p>
+        <details>
+          <summary>{{ liveFiresText('source') }}</summary>
+          <small>{{ liveAvailable.attribution }}</small>
+        </details>
+      </template>
+      <p v-else>{{ liveStatus }}</p>
+    </div>
   </div>
 </template>
 
@@ -115,4 +182,25 @@ watch([map, () => props.location], ([instance, location]) => {
   border-radius: 50%;
   background: #ffbd59;
 }
+.location-map__live {
+  position: absolute;
+  left: .5rem;
+  bottom: 1.9rem;
+  max-width: min(22rem, calc(100% - 1rem));
+  padding: .35rem .55rem;
+  color: #d5e1ea;
+  font-size: .75rem;
+  line-height: 1.35;
+  background: #0a1c2acc;
+  border: 1px solid #38576b;
+  border-radius: .5rem;
+}
+.location-map__live p { margin: 0; }
+.location-map__live summary { cursor: pointer; color: #a9c0cf; }
+.location-map__live small { display: block; margin-top: .2rem; color: #a9c0cf; }
+.location-map__legend { display: inline-flex; gap: .15rem; margin-inline-end: .25rem; vertical-align: middle; }
+.location-map__dot { display: inline-block; width: .55rem; height: .55rem; border-radius: 50%; }
+.location-map__dot--high { background: #e0402a; }
+.location-map__dot--nominal { background: #f08c2e; }
+.location-map__dot--low { background: #e8c547; }
 </style>

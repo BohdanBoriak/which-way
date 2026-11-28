@@ -1,12 +1,24 @@
 import { mount } from '@vue/test-utils'
 import { expect, it, vi } from 'vitest'
 import type { ThermalObservation } from '../citizen/locationAssessment'
+import type { LiveFires } from '../api/liveFires'
 import LocationMap from './LocationMap.vue'
+
+const liveLayer: LiveFires = {
+  status: 'available', reason: null, attribution: 'NASA FIRMS acknowledgement', latestObservationAt: '2026-11-27T11:00:00Z',
+  sources: [{ id: 'firms_viirs_noaa20_nrt', name: 'NASA FIRMS VIIRS NOAA-20 NRT', status: 'current', updatedAt: '2026-11-27T11:20:00Z' }],
+  count: 1, truncated: false,
+  hotspots: [{ coordinates: [24.5, 49.1], sourceId: 'firms_viirs_noaa20_nrt', observedAt: '2026-11-27T11:00:00Z', confidence: 'high', frpMw: 12 }],
+}
 
 const fakeMap = vi.hoisted(() => ({
   addSource: vi.fn(), addLayer: vi.fn(), on: vi.fn(), getSource: vi.fn(), fitBounds: vi.fn(),
   jumpTo: vi.fn(), getZoom: vi.fn(),
+  getBounds: vi.fn((): Record<string, () => number> => ({ getWest: () => 24, getSouth: () => 48, getEast: () => 26, getNorth: () => 50 })),
 }))
+const liveFires = vi.hoisted(() => vi.fn())
+
+vi.mock('../api/operations', () => ({ api: { liveFires } }))
 
 vi.mock('./MapView.vue', async () => {
   const { defineComponent, onMounted } = await import('vue')
@@ -20,6 +32,7 @@ vi.mock('./MapView.vue', async () => {
 })
 
 it('updates and clears a dedicated point layer using the backend coordinates', async () => {
+  liveFires.mockResolvedValue({ ...liveLayer, status: 'unavailable', reason: 'provider_unavailable', hotspots: [], count: 0 })
   const sourceId = 'satellite-thermal-anomalies'
   const setData = vi.fn()
   fakeMap.getSource.mockImplementation((id: string) => id === sourceId ? { setData } : undefined)
@@ -48,5 +61,44 @@ it('updates and clears a dedicated point layer using the backend coordinates', a
     expect(wrapper.find('button').exists()).toBe(false)
   } finally {
     wrapper.unmount()
+  }
+})
+
+it('loads live hotspots for the visible map area and shows an honest caption', async () => {
+  vi.useFakeTimers()
+  const setData = vi.fn()
+  fakeMap.getSource.mockImplementation((id: string) => id === 'live-fire-hotspots' ? { setData } : undefined)
+  fakeMap.on.mockClear()
+  liveFires.mockReset()
+  liveFires.mockResolvedValue(liveLayer)
+  const wrapper = mount(LocationMap, { props: { selecting: false } })
+  try {
+    expect(liveFires).toHaveBeenCalledOnce()
+    expect(liveFires.mock.calls[0]?.[0]).toEqual([24, 48, 26, 50])
+    await vi.advanceTimersByTimeAsync(0)
+    expect(setData).toHaveBeenLastCalledWith({
+      type: 'FeatureCollection',
+      features: [{ type: 'Feature', geometry: { type: 'Point', coordinates: [24.5, 49.1] },
+        properties: { confidence: 'high', frp_mw: 12, observed_at: '2026-11-27T11:00:00Z' } }],
+    })
+    const text = wrapper.get('.location-map__live').text()
+    expect(text).toContain('NASA FIRMS VIIRS')
+    expect(text).toContain('No points does not mean no fire.')
+    expect(text).toContain('NASA FIRMS acknowledgement')
+
+    const moveend = fakeMap.on.mock.calls.find(([event]) => event === 'moveend')?.[1] as () => void
+    fakeMap.getBounds.mockReturnValue({ getWest: () => 30, getSouth: () => 48, getEast: () => 32, getNorth: () => 50 })
+    liveFires.mockRejectedValue(new Error('offline'))
+    moveend()
+    moveend()
+    vi.advanceTimersByTime(599)
+    expect(liveFires).toHaveBeenCalledOnce()
+    await vi.advanceTimersByTimeAsync(1)
+    expect(liveFires).toHaveBeenCalledTimes(2)
+    await vi.advanceTimersByTimeAsync(0)
+    expect(wrapper.get('.location-map__live').text()).toBe('Satellite fire data is unavailable right now.')
+  } finally {
+    wrapper.unmount()
+    vi.useRealTimers()
   }
 })

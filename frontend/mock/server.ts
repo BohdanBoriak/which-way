@@ -8,7 +8,7 @@ import type { RouteRequest } from '../src/api/types'
 type Reply<Body = unknown> = { status: number; response: Body; request?: unknown }
 type ForecastReply = Reply<{ forecast_id: string }>
 type DemoCases = Record<'health' | 'scenario_list' | 'incident_active' | 'ewss_decode_invalid'
-  | 'not_found' | 'route_found' | 'no_route' | 'insufficient_data', Reply> & {
+  | 'not_found' | 'route_found' | 'no_route' | 'insufficient_data' | 'live_fires_available', Reply> & {
     scenario_detail: Reply<{ scenario_id: string }>
     incident_created: Reply<{ incident_id: string }>
     forecast_accepted: ForecastReply
@@ -53,6 +53,7 @@ export function mockApi() {
     }
     if (method === 'GET') {
       if (path === '/api/health') return cases.health
+      if (path === '/api/live-fires') return cases.live_fires_available
       if (path === '/api/demo') return { status: 200, response: {
         status: activeForecast ? 'available' : 'unavailable',
         reason: activeForecast ? null : 'not_configured',
