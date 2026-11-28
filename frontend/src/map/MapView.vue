@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { tr } from '../shared/locale'
 // Shared MapLibre map. Operator and Citizen views add their own layers via the `ready` event.
 import { MapLibreMap, NavigationControl, setWorkerUrl, type LngLatLike, type StyleSpecification } from 'maplibre-gl'
 import 'maplibre-gl/dist/maplibre-gl.css'
@@ -119,8 +120,8 @@ defineExpose({ map })
 <template>
   <div class="map-view" :class="{ 'map-view--dark': dark }">
     <div ref="container" class="map-view__canvas" role="region" :aria-label="label" />
-    <p v-if="error" class="map-view__error" role="alert">{{ error }}</p>
-    <p v-else-if="basemapNotice" class="map-view__notice" role="status">Basemap unavailable</p>
+    <p v-if="error" class="map-view__error" role="alert">{{ tr(error) }}</p>
+    <p v-else-if="basemapNotice" class="map-view__notice" role="status">{{ tr('Basemap unavailable') }}</p>
   </div>
 </template>
 

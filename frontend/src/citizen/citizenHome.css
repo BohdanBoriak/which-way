@@ -17,6 +17,7 @@
   border-bottom: 1px solid #3c4e56;
 }
 .citizen-home__header > strong { font-size: clamp(1.15rem, 3vw, 1.6rem); letter-spacing: .04em; }
+.citizen-home__header-actions { display: flex; align-items: center; gap: .45rem; }
 .citizen-home__help { position: relative; z-index: 3; }
 .citizen-home__help > div {
   position: absolute;
@@ -59,7 +60,6 @@
   border-radius: .7rem;
   padding: .7rem .8rem;
 }
-.citizen-home__assessment { margin-top: .7rem; }
 .citizen-home__position dl { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: .15rem .6rem; }
 .citizen-home__position dd { overflow-wrap: anywhere; }
 .citizen-home__map { min-width: 0; min-height: 0; overflow: hidden; border-inline-start: 1px solid #3c4e56; background: #15242b; }
@@ -69,8 +69,11 @@
 .citizen-home a { color: #89f5d6; padding-block: .35rem; }
 .citizen-home :focus-visible { outline-color: #89f5d6; }
 @media (max-width: 740px) {
-  .citizen-home__main { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, auto) minmax(0, 1fr); }
-  .citizen-home__content { max-height: 52dvh; }
-  .citizen-home__map { border-inline-start: 0; border-top: 1px solid #3c4e56; }
+  .citizen-home__main { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr) minmax(0, auto); }
+  .citizen-home__header { padding-inline: .65rem; gap: .35rem; }
+  .citizen-home__help summary { padding-inline: .5rem; }
+  .citizen-home__content { grid-row: 2; max-height: 47dvh; border-top: 1px solid #526a75; border-radius: 1rem 1rem 0 0; }
+  .citizen-home__map { grid-row: 1; border-inline-start: 0; }
+  .citizen-home__location { gap: .5rem; }
   .citizen-home__position { font-size: .875rem; }
 }

@@ -39,11 +39,11 @@ afterEach(() => {
 })
 
 describe('Citizen location screen', () => {
-  it.each(['granted', 'prompt'] as const)('requests a fresh position on %s and makes no assessment request', async (state) => {
+  it.each(['granted', 'prompt'] as const)('requests a quick position on %s and makes no assessment request', async (state) => {
     const getPosition = vi.fn((success) => success(sample(18)))
     const { wrapper, fetch } = await renderHome(state, getPosition)
     expect(getPosition).toHaveBeenCalledWith(expect.any(Function), expect.any(Function),
-      expect.objectContaining({ maximumAge: 0, enableHighAccuracy: true }))
+      { maximumAge: 30_000, timeout: 5_000, enableHighAccuracy: false })
     expect(wrapper.text()).toContain('Current location available')
     expect(wrapper.text()).toContain('49.01000°, 24.00600°')
     expect(wrapper.text()).toContain('±18 m')
@@ -56,6 +56,7 @@ describe('Citizen location screen', () => {
     const getPosition = vi.fn()
     const { wrapper, fetch } = await renderHome('denied', getPosition)
     expect(wrapper.text()).toContain('Location permission was denied')
+    expect(wrapper.text()).toContain('Waiting for a location')
     expect(getPosition).not.toHaveBeenCalled()
     await wrapper.findAll('button').find((button) => button.text() === 'Choose on map')!.trigger('click')
     await wrapper.findAll('button').find((button) => button.text() === 'Tap map')!.trigger('click')
@@ -69,17 +70,35 @@ describe('Citizen location screen', () => {
 
   it('supports an explicit location request and reports low accuracy and refresh', async () => {
     const getPosition = vi.fn().mockImplementationOnce((success) => success(sample(480)))
+      .mockImplementationOnce((_, fail) => fail({ code: 3 }))
       .mockImplementationOnce((success) => success(sample(15)))
     const { wrapper } = await renderHome(undefined, getPosition)
     expect(getPosition).not.toHaveBeenCalled()
     await wrapper.get('.citizen-home__primary').trigger('click')
     await flushPromises()
+    expect(getPosition).toHaveBeenNthCalledWith(2, expect.any(Function), expect.any(Function),
+      { maximumAge: 0, timeout: 10_000, enableHighAccuracy: true })
     expect(wrapper.text()).toContain('Location accuracy is low')
     expect(wrapper.get('.citizen-home__primary').text()).toBe('Update my location')
     await wrapper.get('.citizen-home__primary').trigger('click')
     await flushPromises()
     expect(wrapper.text()).toContain('±15 m')
     expect(wrapper.text()).not.toContain('Location accuracy is low')
+  })
+
+  it('keeps a manually selected point when a precise position arrives late', async () => {
+    let refine!: PositionCallback
+    const getPosition = vi.fn()
+      .mockImplementationOnce((success) => success(sample(480)))
+      .mockImplementationOnce((success) => { refine = success })
+    const { wrapper } = await renderHome('granted', getPosition)
+    expect(wrapper.text()).toContain('Improving location accuracy')
+    await wrapper.findAll('button').find((button) => button.text() === 'Choose on map')!.trigger('click')
+    await wrapper.findAll('button').find((button) => button.text() === 'Tap map')!.trigger('click')
+    refine(sample(15) as GeolocationPosition)
+    await flushPromises()
+    expect(wrapper.text()).toContain('Map point selected')
+    expect(wrapper.text()).toContain('49.02600°, 24.01800°')
   })
 
   it.each([
@@ -92,8 +111,10 @@ describe('Citizen location screen', () => {
     expect(wrapper.text()).toContain('Obtaining your location')
     fail?.({ code } as GeolocationPositionError)
     await flushPromises()
+    if (code !== 1) fail?.({ code } as GeolocationPositionError)
+    await flushPromises()
     expect(wrapper.text()).toContain(message)
-    expect(wrapper.text()).toContain('Location assessment unavailable')
+    expect(wrapper.text()).toContain('Waiting for a location')
   })
 
   it.each([

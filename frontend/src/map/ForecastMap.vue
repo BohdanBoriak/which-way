@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { tr } from '../shared/locale'
 import { computed, ref, shallowRef, watch } from 'vue'
 import { LngLatBounds, Marker, type GeoJSONSource, type MapLibreMap } from 'maplibre-gl'
 import type { Bounds, Destination, LineString } from '../api/types'
@@ -96,16 +97,16 @@ watch([map, () => props.data, () => props.destination], ([instance, data, destin
     <MapView :label="label" :offline="mockMode" :dark="darkMap" :centered="navigation && Boolean(route)" @ready="ready" />
     <template v-if="map && darkMap">
       <button v-if="navigation && bearing !== undefined" type="button" class="route-orientation"
-        aria-label="Orient to the initial route segment" :aria-pressed="routeUp" @click="routeUp = !routeUp">
-        {{ routeUp ? 'Route start up' : 'North up' }}
+        :aria-label="tr('Orient to the initial route segment')" :aria-pressed="routeUp" @click="routeUp = !routeUp">
+        {{ tr(routeUp ? 'Route start up' : 'North up') }}
       </button>
-      <span v-if="navigation && bearing !== undefined" class="map-origin-tag">Start</span>
-      <ul v-if="route || hasHazard" class="route-map-key" aria-label="Map layers">
-        <li v-if="route"><i class="route-swatch" aria-hidden="true" /> Driving route</li>
-        <li v-if="hasHazard"><i class="hazard-swatch" aria-hidden="true" /> {{ navigation ? 'Forecast hazard' : 'Прогнозована зона пожежі' }}</li>
+      <span v-if="navigation && bearing !== undefined" class="map-origin-tag">{{ tr('Start') }}</span>
+      <ul v-if="route || hasHazard" class="route-map-key" :aria-label="tr('Map layers')">
+        <li v-if="route"><i class="route-swatch" aria-hidden="true" /> {{ tr('Driving route') }}</li>
+        <li v-if="hasHazard"><i class="hazard-swatch" aria-hidden="true" /> {{ tr('Forecast hazard') }}</li>
       </ul>
     </template>
-    <p v-if="bounds && map && !hasHazard && !route" class="scenario-extent-key">Scenario area</p>
+    <p v-if="bounds && map && !hasHazard && !route" class="scenario-extent-key">{{ tr('Scenario area') }}</p>
   </div>
 </template>
 
