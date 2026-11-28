@@ -110,6 +110,13 @@ def test_prefers_a_node_whose_access_is_not_affected_at_departure(live):
     command = RouteRequest.model_validate(request_for(incident_id, forecast_id, origin=point(NEAR)))
     assert evaluate_route(command, replace(clock, edges=edges), 60, 100).status == "no_route"
 
+    burned = tuple(replace(edge, burned_area_restricted=True) if edge.edge_id == "demo_edge_1_2" else edge for edge in clock.edges)
+    attached = attach_origin(clock.graph, burned, clock.snapshot.inputs.metric_crs, tuple(NEAR), Fraction(0), 1500)
+    assert attached is not None and attached.node_id == "demo_node_2"
+    # A start inside the burned area still attaches, so the outcome names the hazard, not the road coverage.
+    result = evaluate_route(command, replace(clock, edges=burned), 60, 100)
+    assert result.status == "no_route" and result.origin_attachment_m is not None
+
 
 def _symmetric_graph(order):
     nodes = {

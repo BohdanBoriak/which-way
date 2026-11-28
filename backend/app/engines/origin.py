@@ -37,6 +37,8 @@ def _project(transformer: Transformer, position: Position) -> tuple[float, float
 
 
 def _clear_at_departure(exposure: RoadClockEdge, departure_s: Fraction) -> bool:
+    if exposure.burned_area_restricted:
+        return False
     if exposure.availability_status == "not_affected_within_horizon":
         return True
     if exposure.availability_status == "predicted_affected" and exposure.lower_bound_s is not None:
@@ -50,8 +52,10 @@ def attach_origin(
 ) -> OriginAttachment | None:
     """Return the nearest unique-position node with an outgoing drivable edge within the distance.
 
-    Nodes with an outgoing edge that is not affected by the hazard at departure are preferred over
-    nearer nodes whose every outgoing edge is already affected. Distances compare at millimetre
+    Nodes with an outgoing edge that is not affected by the hazard at departure (nor burned-restricted)
+    are preferred over nearer nodes whose every outgoing edge is affected. A start in the fire area
+    therefore still attaches, and the Road Clock search reports the hazard outcome instead of a
+    misleading "outside the road network". Distances compare at millimetre
     resolution, so projection rounding noise cannot decide; remaining ties break on the node ID.
     """
     if not isfinite(max_distance_m) or max_distance_m <= 0:
@@ -60,7 +64,7 @@ def attach_origin(
     usable: dict[str, bool] = {}
     for edge in graph.edges:
         exposure = clock.get(edge.edge_id)
-        if exposure is None or exposure.burned_area_restricted or not allows_driving(edge):
+        if exposure is None or not allows_driving(edge):
             continue
         clear = _clear_at_departure(exposure, departure_s)
         usable[edge.from_node_id] = usable.get(edge.from_node_id, False) or clear

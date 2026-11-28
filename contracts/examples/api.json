@@ -347,7 +347,7 @@
         "duration_s": 300,
         "estimated_arrival_time": "2026-11-27T12:10:00Z",
         "minimum_time_margin_s": 120,
-        "origin_attachment_m": 31.4,
+        "origin_attachment_m": 31.3,
         "warnings": [
           "Synthetic test route for UI development.",
           "Start attached to the nearest road node 31 m away; the access leg to it is not evaluated against the hazard."

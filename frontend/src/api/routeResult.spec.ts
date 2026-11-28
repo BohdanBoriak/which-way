@@ -14,7 +14,7 @@ describe('route response validation', () => {
 
   it('accepts an attached origin distance and rejects an invalid one', () => {
     const attached = cases.route_found_attached_origin
-    expect(parseRouteResult(attached.response, attached.request)).toMatchObject({ origin_attachment_m: 31.4 })
+    expect(parseRouteResult(attached.response, attached.request)).toMatchObject({ origin_attachment_m: 31.3 })
     const unavailable = { ...cases.no_route.response, origin_attachment_m: 120 }
     expect(parseRouteResult(unavailable, cases.no_route.request)).toMatchObject({ origin_attachment_m: 120 })
     for (const value of [-1, '31', null, Number.NaN]) {

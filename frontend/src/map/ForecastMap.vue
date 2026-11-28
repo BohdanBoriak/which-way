@@ -126,6 +126,7 @@ watch([map, () => props.active, forecastBounds, () => props.route, routeUp, visi
   if (props.navigation && route && origin) {
     const routeBounds = new LngLatBounds(origin, origin)
     for (const position of route.coordinates) routeBounds.extend(position)
+    for (const position of props.access?.coordinates ?? []) routeBounds.extend(position)
     if (mockMode) {
       for (const { geometry } of currentHazards.value) {
         const positions = geometry.type === 'Polygon' ? geometry.coordinates.flat() : geometry.coordinates.flat(2)
