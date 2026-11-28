@@ -1,19 +1,20 @@
 import vue from '@vitejs/plugin-vue'
 import { defineConfig } from 'vitest/config'
+import { mockServer } from './mock/server.ts'
 
-// Backend URL for the dev server proxy. Override when BACKEND_PORT differs from 8000.
 const apiTarget = process.env.WHICH_WAY_API_TARGET ?? 'http://127.0.0.1:8000'
+const dataTarget = process.env.WHICH_WAY_DATA_TARGET ?? apiTarget
 
-export default defineConfig({
-  plugins: [vue()],
+export default defineConfig(({ mode }) => ({
+  plugins: [vue(), ...(mode === 'mock' ? [mockServer()] : [])],
   server: {
-    proxy: {
-      // The path is forwarded unchanged: /api/health -> {apiTarget}/api/health.
-      '/api': { target: apiTarget, changeOrigin: true },
+    proxy: mode === 'mock' ? undefined : {
+      '/api/': { target: apiTarget, changeOrigin: true },
+      '/data/': { target: dataTarget, changeOrigin: true },
     },
   },
   test: {
     environment: 'jsdom',
     include: ['src/**/*.spec.ts'],
   },
-})
+}))
