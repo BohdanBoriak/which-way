@@ -35,7 +35,7 @@ The live catalog includes `scenario_demo_01` with synthetic provenance. A newly 
 
 Frontend integration for `frontend/src/citizen/locationAssessment.ts`:
 
-- Build the request from `LocationSelection`: `position: { type: 'Point', coordinates }` in `[longitude, latitude]` order, `source` unchanged, `accuracy_m: accuracy ?? null`, and `observed_at: new Date(timestamp).toISOString()` (UTC with `Z`). Staleness (older than 15 minutes) and accuracy (missing or above 5000 m) checks apply only to `geolocation`.
+- Build the request from `LocationSelection`: `position: { type: 'Point', coordinates }` in `[longitude, latitude]` order, `source` unchanged, `accuracy_m: accuracy ?? null`, and `observed_at: new Date(timestamp).toISOString()` (UTC with `Z`). Staleness (missing `observed_at` or older than 15 minutes) and accuracy (missing or above 5000 m) checks apply only to `geolocation`.
 - Keep the snake_case `status` values of the current TypeScript union and add `'nearby_observations'`. Map `incident_id` to `incidentId` for `active_hazard`. Carry `reason`, `observations`, `observation_count`, `search_radius_m` and `observation_data.attribution` where the screen shows them.
 - Treat an HTTP error, a network failure or an unknown status as `unavailable`. Never infer `no_known_hazards` on the client.
 

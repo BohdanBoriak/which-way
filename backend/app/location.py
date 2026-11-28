@@ -22,7 +22,10 @@ from app.live_fires import FIRMS_ATTRIBUTION, FIRMS_REFERENCE, Hotspot, SourceSn
 
 
 GEOD = Geod(ellps="WGS84")
-SERVICE_BOUNDS: Bounds = (-25.0, 34.0, 45.0, 72.0)
+# Inside the union of the FIRMS Europe and Russia_Asia regional files. FIRMS does not publish region extents,
+# so the box follows detections observed in both 7-day files on 2026-11-28 (Europe lon -21.8..35, lat 34.2..71.3;
+# Russia_Asia lon 26..161, lat 9..71.3) with margins.
+SERVICE_BOUNDS: Bounds = (-10.0, 34.5, 45.0, 71.0)
 MAX_OBSERVATION_AGE = timedelta(hours=24)
 MAX_POSITION_AGE = timedelta(minutes=15)
 MAX_FUTURE_SKEW = timedelta(minutes=5)
@@ -112,7 +115,8 @@ def check_request_time(command: LocationAssessmentRequest, now: datetime) -> Non
 
 
 def uncertainty_m(command: LocationAssessmentRequest) -> float:
-    return command.accuracy_m or 0.0
+    """Position uncertainty used for spatial matching, capped so that a coarse fix cannot match distant hazards."""
+    return min(command.accuracy_m or 0.0, MAX_ACCURACY_M)
 
 
 def position_problem(command: LocationAssessmentRequest, now: datetime) -> AssessmentReason | None:
@@ -122,7 +126,7 @@ def position_problem(command: LocationAssessmentRequest, now: datetime) -> Asses
         return None
     if command.accuracy_m is None or command.accuracy_m > MAX_ACCURACY_M:
         return "position_too_uncertain"
-    if command.observed_at is not None and command.observed_at < now - MAX_POSITION_AGE:
+    if command.observed_at is None or command.observed_at < now - MAX_POSITION_AGE:
         return "position_stale"
     return None
 
@@ -190,11 +194,11 @@ def observation_data(snapshots: tuple[SourceSnapshot, ...]) -> ObservationData:
 
 def assess(
     command: LocationAssessmentRequest, now: datetime, radius_m: float, *,
-    hazard: HazardMatch | None, snapshots: tuple[SourceSnapshot, ...] | None,
+    hazard: HazardMatch | None, snapshots: tuple[SourceSnapshot, ...] | None, hazard_check_failed: bool = False,
 ) -> LocationAssessment:
     """Combine the hazard match and live observations. Missing evidence never becomes a no-hazard result."""
     buffer_m = uncertainty_m(command)
-    effective = radius_m + min(buffer_m, MAX_ACCURACY_M)
+    effective = radius_m + buffer_m
     lon, lat = command.position.coordinates
     base = {
         "assessed_at": now, "position_source": command.source, "search_radius_m": radius_m,
@@ -220,6 +224,8 @@ def assess(
         return LocationAssessment(**{**base, "status": "nearby_observations"})
     if problem is not None:
         return LocationAssessment(**{**base, "status": "insufficient_coverage", "reason": problem})
+    if hazard_check_failed:
+        return LocationAssessment(**{**base, "status": "unavailable", "reason": "assessment_failed"})
     if snapshots is None:
         return LocationAssessment(**{**base, "status": "unavailable", "reason": "live_observations_disabled"})
     states = {snapshot.state for snapshot in snapshots}
@@ -233,7 +239,7 @@ def assess(
 def failed_assessment(command: LocationAssessmentRequest, now: datetime, radius_m: float) -> LocationAssessment:
     return LocationAssessment(
         status="unavailable", reason="assessment_failed", assessed_at=now, position_source=command.source,
-        search_radius_m=radius_m, effective_search_radius_m=radius_m + min(uncertainty_m(command), MAX_ACCURACY_M),
+        search_radius_m=radius_m, effective_search_radius_m=radius_m + uncertainty_m(command),
         observation_data=None, observation_count=0, observations=(), incident_id=None, forecast_id=None,
         first_hazard_at=None, limitations=LIMITATIONS,
     )

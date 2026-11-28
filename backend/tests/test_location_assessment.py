@@ -13,7 +13,10 @@ from shapely.geometry import shape
 
 from app import live_fires, main
 from app.live_fires import Download, FirmsProvider, Hotspot, SourceSnapshot
-from app.location import SERVICE_BOUNDS, HazardMatch, LocationAssessmentRequest, assess, hazard_onset, position_problem
+from app.location import (
+    MAX_ACCURACY_M, SERVICE_BOUNDS, HazardMatch, LocationAssessmentRequest, assess, hazard_onset, position_problem,
+    uncertainty_m,
+)
 from app.scenarios import load_demo
 from test_forecast_inputs import incident
 from test_road_clock_integration import submit, terminal  # noqa: F401 - pytest fixture
@@ -177,10 +180,48 @@ def test_position_time_within_clock_skew_is_accepted(client_for):
     ({"accuracy_m": 5001.0}, "position_too_uncertain"),
     ({"accuracy_m": None}, "position_too_uncertain"),
     ({"observed_at": iso(now() - timedelta(hours=1))}, "position_stale"),
+    ({"observed_at": None}, "position_stale"),
+    ({"accuracy_m": None, "observed_at": None}, "position_too_uncertain"),
 ])
 def test_uncertain_or_stale_geolocation_is_insufficient_coverage(client_for, changes, reason):
     result = assessed(client_for, snapshot(), **changes)
     assert (result["status"], result["reason"]) == ("insufficient_coverage", reason)
+
+
+def test_geolocation_without_position_time_is_stale(client_for):
+    command = body()
+    del command["observed_at"]
+    response = post(client_for(FakeProvider(snapshot())), command)
+    assert (response.json()["status"], response.json()["reason"]) == ("insufficient_coverage", "position_stale")
+
+
+@pytest.mark.parametrize("changes", [{}, {"accuracy_m": None}, {"observed_at": None}, {"accuracy_m": 9000.0}])
+def test_position_problem_rules(changes):
+    moment = now()
+    geolocation = LocationAssessmentRequest.model_validate(body() | changes)
+    manual = LocationAssessmentRequest.model_validate(body("manual") | changes)
+    expected = (None if not changes else "position_stale" if changes == {"observed_at": None}
+                else "position_too_uncertain")
+    assert position_problem(geolocation, moment) == expected
+    assert position_problem(manual, moment) is None  # manual positions are not judged by accuracy or time
+
+
+@pytest.mark.parametrize(("accuracy", "expected"), [
+    (None, 0.0), (0.0, 0.0), (30.0, 30.0), (MAX_ACCURACY_M, MAX_ACCURACY_M), (MAX_ACCURACY_M + 1, MAX_ACCURACY_M),
+    (200_000.0, MAX_ACCURACY_M), (1_000_000.0, MAX_ACCURACY_M),
+])
+@pytest.mark.parametrize("source", ["geolocation", "manual"])
+def test_uncertainty_is_capped(source, accuracy, expected):
+    command = LocationAssessmentRequest.model_validate(body(source) | {"accuracy_m": accuracy})
+    assert MAX_ACCURACY_M == 5000
+    assert uncertainty_m(command) == expected
+
+
+@pytest.mark.parametrize("source", ["geolocation", "manual"])
+def test_coarse_accuracy_does_not_widen_the_search_beyond_the_cap(client_for, source):
+    result = assessed(client_for, snapshot(hotspots=[hotspot(RADIUS + 6000)]), source=source, accuracy_m=200_000.0)
+    assert result["effective_search_radius_m"] == RADIUS + MAX_ACCURACY_M
+    assert result["observation_count"] == 0
 
 
 def test_geolocation_accuracy_at_limit_is_accepted(client_for):
@@ -442,6 +483,31 @@ def test_active_hazard_takes_precedence_and_keeps_observations():
     assert position_problem(outside, moment) == "outside_coverage"
 
 
+@pytest.mark.parametrize(("source", "changes", "snapshots", "status", "reason"), [
+    ("manual", {}, (snapshot(hotspots=[hotspot(1000)]),), "nearby_observations", None),
+    ("geolocation", {}, (snapshot(hotspots=[hotspot(1000)]),), "nearby_observations", None),
+    ("geolocation", {"accuracy_m": 9000.0}, (snapshot(hotspots=[hotspot(1000)]),), "nearby_observations", None),
+    ("manual", {}, (snapshot(),), "unavailable", "assessment_failed"),
+    ("manual", {}, (snapshot("stale"), snapshot("failed")), "unavailable", "assessment_failed"),
+    ("manual", {}, None, "unavailable", "assessment_failed"),
+    ("geolocation", {}, (snapshot(),), "unavailable", "assessment_failed"),
+    ("geolocation", {"accuracy_m": 9000.0}, (snapshot(),), "insufficient_coverage", "position_too_uncertain"),
+    ("geolocation", {"observed_at": None}, (snapshot(),), "insufficient_coverage", "position_stale"),
+    ("manual", {"lon": -100.0, "lat": 40.0}, None, "insufficient_coverage", "outside_coverage"),
+])
+def test_failed_hazard_check_never_reports_no_known_hazards(source, changes, snapshots, status, reason):
+    command = LocationAssessmentRequest.model_validate(body(source, **changes))
+    result = assess(command, now(), RADIUS, hazard=None, snapshots=snapshots, hazard_check_failed=True)
+    assert (result.status, result.reason) == (status, reason)
+
+
+def test_hazard_match_wins_even_when_another_hazard_check_failed():
+    command = LocationAssessmentRequest.model_validate(body("manual"))
+    match = HazardMatch("incident_x", "forecast_x", now())
+    result = assess(command, now(), RADIUS, hazard=match, snapshots=(snapshot(),), hazard_check_failed=True)
+    assert (result.status, result.incident_id) == ("active_hazard", "incident_x")
+
+
 def published_hazard(public, forecast_id):
     folder = public / "forecasts" / forecast_id
     manifest = json.loads((folder / "manifest.json").read_bytes())
@@ -517,6 +583,179 @@ def test_current_incident_forecast_is_an_active_hazard(tmp_path, terminal, monke
         assert expired["status"] != "active_hazard" and expired["incident_id"] is None
     finally:
         client.__exit__(None, None, None)
+
+
+@pytest.fixture
+def current_incidents(tmp_path, terminal, monkeypatch):
+    """Completed forecasts for current incidents, with the app clock frozen 10 minutes after the forecast start."""
+    clients = []
+
+    def make(count=1, provider=None):
+        demo = load_demo()
+        scenes = {demo.inputs.scenario_id: demo}
+        provider = provider or FakeProvider(snapshot())
+        client, incident_id, forecast_id, public = completed_demo(tmp_path, terminal, monkeypatch, scenes, provider)
+        clients.append(client)
+        pairs = [(incident_id, forecast_id)]
+        for _ in range(count - 1):
+            other = incident(client)
+            completed = submit(client, other, terminal).json()
+            assert completed["status"] == "completed", completed
+            pairs.append((other, completed["forecast_id"]))
+        manifest, point, valid_at = published_hazard(public, forecast_id)
+        scenes[demo.inputs.scenario_id] = demo.model_copy(
+            update={"inputs": demo.inputs.model_copy(update={"scenario_type": "current"})})
+        reference = datetime.fromisoformat(manifest["forecast_reference_time"].replace("Z", "+00:00"))
+        frozen = reference + timedelta(minutes=10)
+
+        class FrozenDatetime(datetime):
+            @classmethod
+            def now(cls, tz=None):
+                return frozen
+
+        monkeypatch.setattr(main, "datetime", FrozenDatetime)
+        folder = public / "forecasts" / forecast_id
+        layer = next(item for item in manifest["layers"] if item["role"] == "hazard_forecast")
+        collection = json.loads((folder / layer["url"].rsplit("/", 1)[-1]).read_bytes())
+        return {"client": client, "pairs": pairs, "point": point, "valid_at": valid_at, "now": frozen,
+                "provider": provider, "public": public, "collection": collection, "folder": folder, "layer": layer}
+
+    yield make
+    for client in clients:
+        client.__exit__(None, None, None)
+
+
+def frozen_geolocation(setup, lon, lat, **changes):
+    return {"position": {"type": "Point", "coordinates": [lon, lat]}, "source": "geolocation", "accuracy_m": 30.0,
+            "observed_at": iso(setup["now"] - timedelta(seconds=20))} | changes
+
+
+@pytest.mark.parametrize("source", ["geolocation", "manual"])
+def test_coarse_accuracy_cannot_match_a_distant_hazard(current_incidents, source):
+    setup = current_incidents()
+    lon, lat = setup["point"]
+    far_lon, far_lat, _ = GEOD.fwd(lon, lat, 90.0, 100_000.0)
+    assert contains_point(far_lon, far_lat)
+    # Uncapped, the 200 km uncertainty would reach the hazard; capped at 5 km it does not.
+    assert hazard_onset(setup["collection"], far_lon, far_lat, 200_000.0) is not None
+    assert hazard_onset(setup["collection"], far_lon, far_lat, MAX_ACCURACY_M) is None
+    command = frozen_geolocation(setup, far_lon, far_lat, accuracy_m=200_000.0)
+    if source == "manual":
+        command = {key: command[key] for key in ("position", "accuracy_m")} | {"source": "manual"}
+    result = post(setup["client"], command).json()
+    assert result["status"] != "active_hazard" and result["incident_id"] is None, result
+    assert result["effective_search_radius_m"] == RADIUS + MAX_ACCURACY_M
+    if source == "geolocation":
+        assert (result["status"], result["reason"]) == ("insufficient_coverage", "position_too_uncertain")
+    else:
+        assert (result["status"], result["reason"]) == ("no_known_hazards", None)
+    # A good fix at the hazard itself still matches.
+    near = post(setup["client"], frozen_geolocation(setup, lon, lat)).json()
+    assert near["status"] == "active_hazard", near
+
+
+def contains_point(lon, lat):
+    west, south, east, north = SERVICE_BOUNDS
+    return west <= lon <= east and south <= lat <= north
+
+
+def raising_hazard_onset(fail_calls):
+    """Raise on the given call numbers (1-based), delegating otherwise. The message carries coordinates on purpose."""
+    calls = []
+
+    def fake(collection, lon, lat, buffer_m):
+        calls.append(len(calls) + 1)
+        if calls[-1] in fail_calls:
+            raise KeyError(f"damaged at {lon} {lat}")
+        return hazard_onset(collection, lon, lat, buffer_m)
+
+    return fake, calls
+
+
+@pytest.mark.parametrize("source", ["geolocation", "manual"])
+def test_damaged_current_forecast_without_nearby_hotspots_is_assessment_failed(
+        current_incidents, monkeypatch, caplog, source):
+    setup = current_incidents()
+    fake, calls = raising_hazard_onset({1, 2, 3})
+    monkeypatch.setattr(main, "hazard_onset", fake)
+    lon, lat = at(60_000)  # no hazard and no hotspots near this position; FIRMS is current
+    command = frozen_geolocation(setup, lon, lat) if source == "geolocation" else body("manual", lon=lon, lat=lat)
+    caplog.set_level(logging.DEBUG)
+    result = post(setup["client"], command).json()
+    assert calls == [1]
+    assert (result["status"], result["reason"]) == ("unavailable", "assessment_failed"), result
+    assert result["observation_data"] is not None  # the live data was still retrieved
+    warnings = [record for record in caplog.records if "Hazard check skipped" in record.getMessage()]
+    assert len(warnings) == 1 and warnings[0].levelno == logging.WARNING
+    assert warnings[0].getMessage().endswith("KeyError")
+    for value in (lon, lat):
+        assert str(value) not in caplog.text and f"{value:.4f}" not in caplog.text and f"{value:.2f}" not in caplog.text
+
+
+def test_damaged_current_forecast_still_shows_nearby_hotspots(current_incidents, monkeypatch):
+    setup = current_incidents()
+    monkeypatch.setattr(main, "hazard_onset", raising_hazard_onset({1})[0])
+    lon, lat = at(60_000)
+    spot_lon, spot_lat, _ = GEOD.fwd(lon, lat, 10.0, 800.0)
+    spot = Hotspot("firms_viirs_noaa20_nrt", spot_lon, spot_lat, setup["now"] - timedelta(hours=1), "high", 9.0)
+    updated = setup["now"] - timedelta(minutes=30)
+    setup["provider"].value = (SourceSnapshot("firms_viirs_noaa20_nrt", "Test", "current", updated, setup["now"], (spot,)),)
+    result = post(setup["client"], frozen_geolocation(setup, lon, lat)).json()
+    assert (result["status"], result["reason"]) == ("nearby_observations", None), result
+    assert result["observation_count"] == 1 and result["incident_id"] is None
+
+
+@pytest.mark.parametrize(("changes", "reason"), [
+    ({"accuracy_m": 9000.0}, "position_too_uncertain"), ({"observed_at": None}, "position_stale"),
+])
+def test_damaged_current_forecast_with_poor_position_is_insufficient_coverage(
+        current_incidents, monkeypatch, changes, reason):
+    setup = current_incidents()
+    monkeypatch.setattr(main, "hazard_onset", raising_hazard_onset({1})[0])
+    lon, lat = at(60_000)
+    result = post(setup["client"], frozen_geolocation(setup, lon, lat, **changes)).json()
+    assert (result["status"], result["reason"]) == ("insufficient_coverage", reason), result
+
+
+@pytest.mark.parametrize("failing_call", [1, 2])
+def test_healthy_current_incident_still_matches_when_another_is_damaged(current_incidents, monkeypatch, failing_call):
+    setup = current_incidents(count=2)
+    fake, calls = raising_hazard_onset({failing_call})
+    monkeypatch.setattr(main, "hazard_onset", fake)
+    lon, lat = setup["point"]
+    result = post(setup["client"], frozen_geolocation(setup, lon, lat)).json()
+    assert result["status"] == "active_hazard", result
+    assert (result["incident_id"], result["forecast_id"]) in setup["pairs"]
+    assert result["first_hazard_at"] == setup["valid_at"].replace("+00:00", "Z")
+    # Incidents are checked newest first; the match stops the loop.
+    assert calls == ([1, 2] if failing_call == 1 else [1])
+
+
+def test_damaged_manifest_is_assessment_failed_not_no_known_hazards(current_incidents, monkeypatch):
+    """A manifest missing a key raises inside the per-incident check, which the endpoint must not read as no hazard."""
+    setup = current_incidents()
+    real_loads = json.loads
+
+    def loads(data, *args, **kwargs):
+        value = real_loads(data, *args, **kwargs)
+        if isinstance(value, dict) and "forecast_horizon_s" in value:
+            value = {key: item for key, item in value.items() if key != "forecast_horizon_s"}
+        return value
+
+    monkeypatch.setattr(main.json, "loads", loads)
+    lon, lat = at(60_000)
+    result = post(setup["client"], body("manual", lon=lon, lat=lat)).json()
+    assert (result["status"], result["reason"]) == ("unavailable", "assessment_failed"), result
+
+
+def test_corrupt_published_hazard_layer_is_never_an_active_hazard(current_incidents):
+    """The integrity check rejects the tampered forecast before matching, so the request still succeeds."""
+    setup = current_incidents()
+    (setup["folder"] / setup["layer"]["url"].rsplit("/", 1)[-1]).write_bytes(b"{not json")
+    lon, lat = setup["point"]
+    response = post(setup["client"], body("manual", lon=lon, lat=lat))
+    assert response.status_code == 200
+    assert response.json()["status"] != "active_hazard" and response.json()["incident_id"] is None
 
 
 # 14. Privacy

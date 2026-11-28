@@ -1,8 +1,11 @@
 """NASA FIRMS adapter tests. All coordinates are synthetic test data; no test performs network I/O."""
 
+import io
 import socket
+import threading
 from datetime import UTC, datetime, timedelta
 from email.utils import format_datetime
+from http.client import IncompleteRead, RemoteDisconnected
 from types import SimpleNamespace
 from urllib.error import HTTPError, URLError
 
@@ -123,7 +126,7 @@ def test_missing_modification_time_in_one_region_makes_that_satellite_stale():
 @pytest.mark.parametrize("error", [
     HTTPError("https://firms.invalid", 500, "Server Error", None, None),
     URLError("unreachable"), TimeoutError("timed out"), socket.timeout("timed out"), ConnectionResetError(),
-    ProviderDataError("too large"),
+    ProviderDataError("too large"), IncompleteRead(b"partial", 100), RemoteDisconnected("closed"),
 ])
 def test_one_failing_region_fails_only_that_satellite(error, caplog):
     fetch = FakeFetch(Download(csv(row()), NOW), J1_VIIRS_C2_Russia_Asia=error)
@@ -151,9 +154,16 @@ def ticks(monkeypatch):
     return clock
 
 
-@pytest.mark.parametrize(("error", "ttl"), [(None, live_fires.CACHE_TTL_S), (URLError("down"), live_fires.FAILURE_TTL_S)])
-def test_cache_keeps_results_for_ttl_and_failures_only_briefly(ticks, error, ttl):
-    fetch = FakeFetch(error) if error else FakeFetch()
+@pytest.mark.parametrize(("fetch_factory", "ttl"), [
+    (lambda: FakeFetch(), live_fires.CACHE_TTL_S),
+    (lambda: FakeFetch(URLError("down")), live_fires.FAILURE_TTL_S),
+    # One failed satellite is enough for the short failure TTL, so a recovered source is retried soon.
+    (lambda: FakeFetch(J1_VIIRS_C2_Europe=URLError("down")), live_fires.FAILURE_TTL_S),
+    # Stale (not failed) sources keep the normal TTL.
+    (lambda: FakeFetch(Download(csv(), None)), live_fires.CACHE_TTL_S),
+])
+def test_cache_keeps_results_for_ttl_and_failures_only_briefly(ticks, fetch_factory, ttl):
+    fetch = fetch_factory()
     source = provider(fetch)
     first = source.snapshots()
     calls = len(fetch.calls)
@@ -164,14 +174,101 @@ def test_cache_keeps_results_for_ttl_and_failures_only_briefly(ticks, error, ttl
     assert len(fetch.calls) == 2 * calls
 
 
+def test_partial_failure_result_is_cached_with_failed_and_current_sources(ticks):
+    fetch = FakeFetch(Download(csv(row()), NOW), J2_VIIRS_C2_Europe=IncompleteRead(b"x", 10))
+    source = provider(fetch)
+    noaa20, noaa21 = source.snapshots()
+    assert (noaa20.state, noaa21.state) == ("current", "failed")
+    calls = len(fetch.calls)
+    ticks[0] += live_fires.FAILURE_TTL_S - 1
+    assert source.snapshots() == (noaa20, noaa21) and len(fetch.calls) == calls
+
+
+def test_busy_refresh_serves_a_recent_expired_cache_without_waiting(ticks):
+    fetch = FakeFetch()
+    source = provider(fetch)
+    value = source.snapshots()
+    calls = len(fetch.calls)
+    ticks[0] += live_fires.CACHE_TTL_S + 10  # expired, but younger than STALE_SERVE_S
+    assert live_fires.CACHE_TTL_S + 10 < live_fires.STALE_SERVE_S
+    assert source._lock.acquire(blocking=False)
+    try:
+        assert source.snapshots() is value
+        assert len(fetch.calls) == calls
+    finally:
+        source._lock.release()
+
+
+def test_busy_refresh_without_recent_cache_gives_failed_sources_after_lock_wait(ticks, monkeypatch):
+    monkeypatch.setattr(live_fires, "LOCK_WAIT_S", 0.05)
+    fetch = FakeFetch()
+    source = provider(fetch)
+    source.snapshots()
+    calls = len(fetch.calls)
+    ticks[0] += live_fires.STALE_SERVE_S + 1  # cache too old to serve
+    assert source._lock.acquire(blocking=False)
+    try:
+        result = source.snapshots()
+    finally:
+        source._lock.release()
+    assert len(fetch.calls) == calls
+    assert [item.source_id for item in result] == [feed.source_id for feed in FEEDS]
+    assert all((item.state, item.hotspots, item.updated_at, item.retrieved_at) == ("failed", (), None, NOW)
+               for item in result)
+
+
+def test_busy_refresh_with_no_cache_at_all_gives_failed_sources(monkeypatch):
+    monkeypatch.setattr(live_fires, "LOCK_WAIT_S", 0.05)
+    fetch = FakeFetch()
+    source = provider(fetch)
+    assert source._lock.acquire(blocking=False)
+    try:
+        result = source.snapshots()
+    finally:
+        source._lock.release()
+    assert fetch.calls == []
+    assert {item.state for item in result} == {"failed"} and len(result) == len(FEEDS)
+    # The unavailable result is not cached: the next caller refreshes.
+    assert {item.state for item in source.snapshots()} == {"current"} and fetch.calls
+
+
+def test_waiting_caller_reuses_the_result_of_the_refresh_it_waited_for():
+    started, release = threading.Event(), threading.Event()
+    calls = []
+
+    def slow_fetch(url, timeout_s):
+        calls.append(url)
+        started.set()
+        assert release.wait(5)
+        return Download(csv(row()), NOW - timedelta(minutes=5))
+
+    source = provider(slow_fetch)
+    results = {}
+    first = threading.Thread(target=lambda: results.setdefault("first", source.snapshots()))
+    first.start()
+    assert started.wait(5)
+    second = threading.Thread(target=lambda: results.setdefault("second", source.snapshots()))
+    second.start()
+    second.join(0.1)
+    assert second.is_alive()  # no cache yet, so it waits for the lock
+    release.set()
+    first.join(5)
+    second.join(5)
+    assert results["first"] is results["second"]
+    assert len(calls) == len(FEEDS) * len(REGIONS)
+
+
 def test_cache_ttl_values():
     assert live_fires.CACHE_TTL_S == 600 and live_fires.FAILURE_TTL_S == 60
     assert live_fires.STALE_AFTER == timedelta(hours=3)
 
 
 class FakeResponse:
-    def __init__(self, body, headers):
-        self.body, self.headers = body, headers
+    """A stateful response: read() consumes the body and returns b"" at the end."""
+
+    def __init__(self, body, headers, on_read=None):
+        self.stream, self.headers, self.on_read = io.BytesIO(body), headers, on_read
+        self.reads: list[int] = []
 
     def __enter__(self):
         return self
@@ -180,7 +277,10 @@ class FakeResponse:
         return False
 
     def read(self, limit):
-        return self.body[:limit]
+        self.reads.append(limit)
+        if self.on_read is not None:
+            self.on_read()
+        return self.stream.read(limit)
 
 
 @pytest.mark.parametrize(("header", "expected"), [
@@ -206,3 +306,54 @@ def test_http_fetch_rejects_oversized_files(monkeypatch):
     monkeypatch.setattr(live_fires, "urlopen", lambda request, timeout: FakeResponse(big, {}))
     with pytest.raises(ProviderDataError):
         http_fetch("https://firms.invalid/file.csv", 1.0)
+
+
+def test_http_fetch_assembles_a_multi_chunk_body(monkeypatch):
+    payload = bytes(range(256)) * ((3 * live_fires.READ_CHUNK_BYTES) // 256) + b"tail!"
+    response = FakeResponse(payload, {})
+    monkeypatch.setattr(live_fires, "urlopen", lambda request, timeout: response)
+    result = http_fetch("https://firms.invalid/file.csv", 1.0)
+    assert result.body == payload and result.last_modified is None
+    assert len(response.reads) == 5  # 3 full chunks, the tail, and the final empty read
+    assert set(response.reads) == {live_fires.READ_CHUNK_BYTES}
+
+
+def test_http_fetch_accepts_a_file_at_the_size_limit(monkeypatch):
+    payload = b"x" * live_fires.MAX_FILE_BYTES
+    monkeypatch.setattr(live_fires, "urlopen", lambda request, timeout: FakeResponse(payload, {}))
+    assert len(http_fetch("https://firms.invalid/file.csv", 1.0).body) == live_fires.MAX_FILE_BYTES
+
+
+def test_http_fetch_raises_timeout_past_the_overall_deadline(ticks, monkeypatch):
+    payload = b"y" * (10 * live_fires.READ_CHUNK_BYTES)
+
+    def slow():
+        ticks[0] += 3.0  # each chunk arrives within the socket timeout, but the total keeps growing
+
+    response = FakeResponse(payload, {}, on_read=slow)
+    monkeypatch.setattr(live_fires, "urlopen", lambda request, timeout: response)
+    with pytest.raises(TimeoutError):
+        http_fetch("https://firms.invalid/file.csv", 4.0, deadline_s=10.0)
+    assert len(response.reads) == 4  # 3 s, 6 s and 9 s are within the deadline; 12 s is not
+
+
+def test_slow_download_becomes_a_failed_source_not_an_exception(monkeypatch, caplog):
+    """Real http_fetch behind FirmsProvider. Only the NOAA-21 Europe file is slow; each thread has its own clock."""
+    local = threading.local()
+    monkeypatch.setattr(live_fires, "time", SimpleNamespace(monotonic=lambda: getattr(local, "now", 0.0)))
+
+    def slow():
+        local.now = getattr(local, "now", 0.0) + live_fires.DOWNLOAD_DEADLINE_S
+
+    modified = format_datetime(NOW - timedelta(minutes=15), usegmt=True)
+
+    def fake_urlopen(request, timeout):
+        payload = csv(row()) + b"\n" + b" " * (2 * live_fires.READ_CHUNK_BYTES)
+        on_read = slow if "J2_VIIRS_C2_Europe" in request.full_url else None
+        return FakeResponse(payload, {"Last-Modified": modified}, on_read=on_read)
+
+    monkeypatch.setattr(live_fires, "urlopen", fake_urlopen)
+    noaa20, noaa21 = FirmsProvider(clock=lambda: NOW).snapshots()
+    assert noaa20.state == "current" and len(noaa20.hotspots) == 1
+    assert (noaa21.state, noaa21.hotspots) == ("failed", ())
+    assert "TimeoutError" in caplog.text

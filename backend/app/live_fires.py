@@ -15,6 +15,7 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from email.utils import parsedate_to_datetime
+from http.client import HTTPException
 from math import isfinite
 from typing import Literal
 from urllib.error import HTTPError, URLError
@@ -32,6 +33,10 @@ FIRMS_ATTRIBUTION = (
 REGIONS = ("Europe", "Russia_Asia")
 REQUIRED_COLUMNS = frozenset({"latitude", "longitude", "acq_date", "acq_time", "confidence"})
 TIMEOUT_S = 10.0
+DOWNLOAD_DEADLINE_S = 20.0
+LOCK_WAIT_S = DOWNLOAD_DEADLINE_S + TIMEOUT_S + 5.0  # one read may block for TIMEOUT_S after the deadline
+STALE_SERVE_S = 1800.0
+READ_CHUNK_BYTES = 64 * 1024
 CACHE_TTL_S = 600.0
 FAILURE_TTL_S = 60.0
 MAX_FILE_BYTES = 16 * 1024 * 1024
@@ -89,13 +94,22 @@ class Download:
 Fetch = Callable[[str, float], Download]
 
 
-def http_fetch(url: str, timeout_s: float) -> Download:
+def http_fetch(url: str, timeout_s: float, deadline_s: float = DOWNLOAD_DEADLINE_S) -> Download:
+    """Download one file. timeout_s bounds each socket operation and deadline_s bounds the whole download."""
+    deadline = time.monotonic() + deadline_s
     request = Request(url, headers={"User-Agent": "which-way-prototype/0.1", "Accept": "text/csv"})
+    chunks: list[bytes] = []
+    size = 0
     with urlopen(request, timeout=timeout_s) as response:  # noqa: S310 - fixed HTTPS provider URL
-        body = response.read(MAX_FILE_BYTES + 1)
         header = response.headers.get("Last-Modified")
-    if len(body) > MAX_FILE_BYTES:
-        raise ProviderDataError("The provider file exceeds the size limit.")
+        while chunk := response.read(READ_CHUNK_BYTES):
+            size += len(chunk)
+            if size > MAX_FILE_BYTES:
+                raise ProviderDataError("The provider file exceeds the size limit.")
+            if time.monotonic() > deadline:
+                raise TimeoutError("The provider download exceeded its deadline.")
+            chunks.append(chunk)
+    body = b"".join(chunks)
     modified = None
     if header:
         try:
@@ -172,22 +186,43 @@ class FirmsProvider:
         self._lock = threading.Lock()
         self._cache: tuple[float, tuple[SourceSnapshot, ...]] | None = None
 
+    def _cached(self, max_age_s: float | None = None) -> tuple[SourceSnapshot, ...] | None:
+        if self._cache is None:
+            return None
+        stored, value = self._cache
+        if max_age_s is None:
+            max_age_s = FAILURE_TTL_S if any(item.state == "failed" for item in value) else CACHE_TTL_S
+        return value if time.monotonic() - stored < max_age_s else None
+
     def snapshots(self) -> tuple[SourceSnapshot, ...]:
-        with self._lock:
-            now = time.monotonic()
-            if self._cache is not None:
-                stored, value = self._cache
-                ttl = CACHE_TTL_S if any(item.state != "failed" for item in value) else FAILURE_TTL_S
-                if now - stored < ttl:
-                    return value
+        """Return cached sources. One caller refreshes while others reuse a recent result instead of waiting."""
+        fresh = self._cached()
+        if fresh is not None:
+            return fresh
+        if not self._lock.acquire(blocking=False):
+            recent = self._cached(STALE_SERVE_S)
+            if recent is not None:
+                return recent
+            if not self._lock.acquire(timeout=LOCK_WAIT_S):
+                return self._unavailable()
+        try:
+            fresh = self._cached()
+            if fresh is not None:
+                return fresh
             value = self._retrieve()
             self._cache = (time.monotonic(), value)
             return value
+        finally:
+            self._lock.release()
+
+    def _unavailable(self) -> tuple[SourceSnapshot, ...]:
+        retrieved_at = self.clock()
+        return tuple(SourceSnapshot(feed.source_id, feed.name, "failed", None, retrieved_at, ()) for feed in self.feeds)
 
     def _download(self, url: str) -> Download | Exception:
         try:
             return self.fetch(url, self.timeout_s)
-        except (HTTPError, URLError, TimeoutError, OSError, ProviderDataError) as error:
+        except (HTTPError, URLError, HTTPException, TimeoutError, OSError, ProviderDataError) as error:
             return error
 
     def _retrieve(self) -> tuple[SourceSnapshot, ...]:
@@ -208,7 +243,7 @@ class FirmsProvider:
                 if isinstance(result, Exception):
                     raise result
                 parsed, bad = parse_firms_csv(feed.source_id, result.body, retrieved_at)
-            except (HTTPError, URLError, TimeoutError, OSError, ProviderDataError) as error:
+            except (HTTPError, URLError, HTTPException, TimeoutError, OSError, ProviderDataError) as error:
                 logger.warning("Live fire source %s region %s failed: %s", feed.source_id, region, type(error).__name__)
                 return SourceSnapshot(feed.source_id, feed.name, "failed", None, retrieved_at, ())
             hotspots.extend(parsed)

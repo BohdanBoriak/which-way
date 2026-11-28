@@ -243,29 +243,40 @@ def create_app(
             route_data=lambda forecast_id: jobs.load_road_clock(forecast_id) is not None,
         )
 
-    def current_hazard(command: LocationAssessmentRequest, now: datetime) -> HazardMatch | None:
-        """Match the position against published forecasts of active incidents from current scenarios only."""
+    def incident_hazard(incident: Incident, command: LocationAssessmentRequest, now: datetime) -> HazardMatch | None:
+        if incident.forecast_id is None:
+            return None
+        status = orchestrator.status(incident.forecast_id)
+        if status is None or status.status != "completed":
+            raise ValueError("The active forecast is not completed and verified.")
+        folder = artifacts / "forecasts" / incident.forecast_id
+        manifest = json.loads((folder / "manifest.json").read_bytes())
+        start = datetime.fromisoformat(manifest["forecast_reference_time"].replace("Z", "+00:00"))
+        if now > start + timedelta(seconds=manifest["forecast_horizon_s"]):
+            return None
+        layer = next((item for item in manifest["layers"] if item["role"] == "hazard_forecast"), None)
+        if layer is None:
+            return None
         lon, lat = command.position.coordinates
+        onset = hazard_onset(json.loads((folder / Path(layer["url"]).name).read_bytes()), lon, lat, uncertainty_m(command))
+        return HazardMatch(incident.incident_id, incident.forecast_id, onset) if onset is not None else None
+
+    def current_hazard(command: LocationAssessmentRequest, now: datetime) -> tuple[HazardMatch | None, bool]:
+        """Match published forecasts of active current incidents. Report whether any incident could not be checked."""
+        failed = False
         for incident in store.list_active():
             scenario = scenes.get(incident.scenario_id)
-            if scenario is None or scenario.inputs.scenario_type != "current" or incident.forecast_id is None:
+            if scenario is None or scenario.inputs.scenario_type != "current":
                 continue
-            status = orchestrator.status(incident.forecast_id)
-            if status is None or status.status != "completed":
+            try:
+                match = incident_hazard(incident, command, now)
+            except Exception as error:  # noqa: BLE001 - one damaged forecast must not hide live observations
+                logger.warning("Hazard check skipped a damaged current forecast: %s", type(error).__name__)
+                failed = True
                 continue
-            folder = artifacts / "forecasts" / incident.forecast_id
-            manifest = json.loads((folder / "manifest.json").read_bytes())
-            start = datetime.fromisoformat(manifest["forecast_reference_time"].replace("Z", "+00:00"))
-            if now > start + timedelta(seconds=manifest["forecast_horizon_s"]):
-                continue
-            layer = next((item for item in manifest["layers"] if item["role"] == "hazard_forecast"), None)
-            if layer is None:
-                continue
-            name = Path(layer["url"]).name
-            onset = hazard_onset(json.loads((folder / name).read_bytes()), lon, lat, uncertainty_m(command))
-            if onset is not None:
-                return HazardMatch(incident.incident_id, incident.forecast_id, onset)
-        return None
+            if match is not None:
+                return match, failed
+        return None, failed
 
     @app.post(
         "/api/location/assessment", operation_id="assessLocation", tags=["Location"],
@@ -282,11 +293,13 @@ def create_app(
         except ValueError as error:
             raise ApiError(422, "invalid_request", str(error)) from error
         try:
-            hazard = current_hazard(command, now)
+            hazard, hazard_failed = current_hazard(command, now)
             snapshots = None
             if fire_provider is not None and position_problem(command, now) != "outside_coverage":
                 snapshots = fire_provider.snapshots()
-            return assess(command, now, search_radius_m, hazard=hazard, snapshots=snapshots)
+            return assess(
+                command, now, search_radius_m, hazard=hazard, snapshots=snapshots, hazard_check_failed=hazard_failed,
+            )
         except Exception as error:  # noqa: BLE001 - every technical failure becomes an explicit unavailable result
             logger.warning("Location assessment failed: %s", type(error).__name__)
             return failed_assessment(command, now, search_radius_m)

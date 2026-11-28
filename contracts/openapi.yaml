@@ -651,7 +651,8 @@ components:
             above 5000 m, yields insufficient_coverage with reason position_too_uncertain.
         observed_at:
           description: |
-            Time of the position fix. A geolocation fix older than 15 minutes yields position_stale.
+            Time of the position fix. A geolocation fix without this time, or older than 15 minutes,
+            yields position_stale.
             A time more than 5 minutes in the future is rejected with 422.
           oneOf:
             - $ref: '#/components/schemas/UtcTime'

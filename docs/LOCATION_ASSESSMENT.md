@@ -16,10 +16,10 @@ The backend downloads whole regional files, so FIRMS never receives a user posit
 
 ## Freshness and coverage
 
-- Regional files are fetched in parallel with a 10 s timeout and a 16 MiB limit, and cached in memory for 10 minutes (60 s after a total failure).
+- Regional files are fetched in parallel with a 10 s socket timeout, a 20 s overall download deadline and a 16 MiB limit. Results are cached in memory for 10 minutes, or 60 s when any source failed. While one request refreshes the cache, other requests reuse a result up to 30 minutes old instead of waiting. Without one, they wait at most 25 s and then report every source as failed.
 - A source is `current` only when both regional files were retrieved and the oldest `Last-Modified` time is at most 3 hours old. Otherwise it is `stale` or `failed`. Only `current` sources contribute observations.
-- Observations count when acquired within the last 24 hours and lie within the effective search radius: the configured radius plus the position accuracy, counting at most 5000 m of accuracy. At most 10 observations are returned, nearest first; `observation_count` gives the total.
-- A geolocation fix needs an accuracy of at most 5000 m and must be at most 15 minutes old. Manual positions skip both checks. A position time more than 5 minutes in the future is rejected with 422.
+- Observations count when acquired within the last 24 hours and lie within the effective search radius: the configured radius plus the position accuracy, counting at most 5000 m of accuracy. Forecast matching uses the same capped accuracy, so a coarse fix cannot match a distant incident. At most 10 observations are returned, nearest first; `observation_count` gives the total.
+- A geolocation fix needs an accuracy of at most 5000 m and an `observed_at` time at most 15 minutes old; a fix without a time counts as stale. Manual positions skip both checks. A position time more than 5 minutes in the future is rejected with 422.
 
 ## Status decision order
 
@@ -27,10 +27,11 @@ The backend downloads whole regional files, so FIRMS never receives a user posit
 2. Outside the service bounds: `insufficient_coverage` / `outside_coverage`. FIRMS is not queried.
 3. `nearby_observations` when any current thermal anomaly is within the effective radius, even if the fix is uncertain or stale.
 4. `insufficient_coverage` with `position_too_uncertain` or `position_stale`.
-5. `unavailable` / `live_observations_disabled` when live observations are turned off.
-6. `no_known_hazards` when at least one source is current and nothing was found.
-7. `insufficient_coverage` / `observations_stale` when no source is current but one is stale.
-8. `unavailable` / `provider_unavailable` when every source failed.
+5. `unavailable` / `assessment_failed` when the forecast of any active current incident could not be checked, including a forecast that is not completed and verified. A damaged forecast is skipped and logged without coordinates. It never hides nearby observations and never permits `no_known_hazards`.
+6. `unavailable` / `live_observations_disabled` when live observations are turned off.
+7. `no_known_hazards` when at least one source is current and nothing was found.
+8. `insufficient_coverage` / `observations_stale` when no source is current but one is stale.
+9. `unavailable` / `provider_unavailable` when every source failed.
 
 Any technical failure yields `unavailable` / `assessment_failed`. Missing evidence never becomes `no_known_hazards`.
 
@@ -43,7 +44,7 @@ Any technical failure yields `unavailable` / `assessment_failed`. Missing eviden
 
 ## Limitations
 
-- Service bounds are a conservative box `[-25, 34, 45, 72]` (west, south, east, north) inside the two FIRMS regions.
+- Service bounds are a conservative box `[-10, 34.5, 45, 71]` (west, south, east, north). FIRMS does not publish its region extents. The box lies inside the detections seen in the 7-day Europe and Russia_Asia files on 2026-11-28: Europe lon -21.8 to 35 and lat 34.2 to 71.3; Russia_Asia lon 26 to 161 and lat 9 to 71.3. Iceland and the Atlantic islands are excluded.
 - FIRMS `acq_date` and `acq_time` are taken as UTC, as stated in the FIRMS attribute documentation.
 - Near-real-time data arrive about 3 hours after the overpass. Clouds, smoke, overpass timing and small or short-lived fires can prevent detection.
 - A thermal anomaly is not a confirmed wildfire. The search radius is not a hazard zone or a safe distance.
