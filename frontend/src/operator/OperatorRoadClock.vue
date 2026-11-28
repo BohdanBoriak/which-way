@@ -9,12 +9,14 @@ const props = defineProps<{ forecast?: ForecastData; offset: number; compact?: b
 const emit = defineEmits<{ 'update:offset': [offset: number] }>()
 const clock = new Intl.DateTimeFormat('uk-UA', { hour: '2-digit', minute: '2-digit', timeZone: 'UTC' })
 const manifest = computed(() => props.forecast?.manifest)
-const roadsPerPage = 2
+const roadsPerPage = 10
 const page = ref(0)
 watch(() => manifest.value?.forecast_id, () => { page.value = 0 })
+// Modeled impacts first (earliest arrival first), then segments without data, then segments without modeled impact.
+const rank = (road: RoadProperties) => road.seconds_to_hazard !== null ? 0 : road.availability_status === 'unknown' ? 1 : 2
 const roads = computed(() => props.forecast?.layers.find((layer) => layer.role === 'road_clock')?.features
   .map((feature) => feature.properties)
-  .sort((left, right) => (left.seconds_to_hazard ?? Infinity) - (right.seconds_to_hazard ?? Infinity)) ?? [])
+  .sort((left, right) => rank(left) - rank(right) || (left.seconds_to_hazard ?? 0) - (right.seconds_to_hazard ?? 0)) ?? [])
 const firstRoad = computed(() => page.value * roadsPerPage)
 const visibleRoads = computed(() => props.compact
   ? roads.value.slice(0, 4)
