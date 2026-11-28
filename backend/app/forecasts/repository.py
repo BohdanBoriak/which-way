@@ -4,10 +4,14 @@ from collections.abc import Iterator
 from contextlib import closing, contextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from hashlib import sha256
 from pathlib import Path
 from typing import Literal
 
+from app.engines.contracts import RoadClockEdge, RoadClockMetadata
 from app.forecasts.models import ForecastSnapshot, StartForecast
+from app.forecasts.road_clock_record import CLOCK_RECORD, RoadClockRecord, decode_record, validate_record
+from app.geodata.models import RoadNetwork
 
 
 JobStatus = Literal["pending", "running", "completed", "failed"]
@@ -44,6 +48,29 @@ class ForecastJob:
     manifest_url: str | None
     receipt_json: str | None
     integrity_failed_at: str | None
+    road_clock_sha256: str | None
+
+
+@dataclass(frozen=True)
+class StoredRoadClock:
+    forecast_id: str
+    snapshot: ForecastSnapshot
+    edges: tuple[RoadClockEdge, ...]
+    metadata: RoadClockMetadata
+    reference_time: datetime
+    horizon_s: int
+
+    @property
+    def graph(self) -> RoadNetwork:
+        return self.snapshot.inputs.road_network
+
+
+def _road_clock_digest(forecast_id: str, snapshot_json: str, request_json: str, result_json: str) -> str:
+    digest = sha256()
+    for value in (forecast_id, snapshot_json, request_json, result_json):
+        digest.update(value.encode("utf-8"))
+        digest.update(b"\0")  # JSON encodes any literal NUL, so the separator is unambiguous.
+    return digest.hexdigest()
 
 
 class ForecastRepository:
@@ -77,6 +104,7 @@ class ForecastRepository:
                     manifest_url TEXT,
                     receipt_json TEXT,
                     integrity_failed_at TEXT,
+                    road_clock_sha256 TEXT,
                     CHECK (status <> 'completed' OR (manifest_url IS NOT NULL AND receipt_json IS NOT NULL)),
                     CHECK (status <> 'failed' OR (error_code IS NOT NULL AND error_message IS NOT NULL))
                 );
@@ -86,8 +114,15 @@ class ForecastRepository:
                     forecast_id TEXT PRIMARY KEY NOT NULL REFERENCES forecasts(forecast_id),
                     metadata_json TEXT NOT NULL
                 );
+                CREATE TABLE IF NOT EXISTS forecast_road_clock (
+                    forecast_id TEXT PRIMARY KEY NOT NULL REFERENCES forecasts(forecast_id),
+                    result_json TEXT NOT NULL
+                );
                 """
             )
+            columns = connection.execute("PRAGMA table_info(forecasts)").fetchall()
+            if "road_clock_sha256" not in {column["name"] for column in columns}:
+                connection.execute("ALTER TABLE forecasts ADD COLUMN road_clock_sha256 TEXT")
 
     def enqueue(
         self, forecast_id: str, incident_id: str, request: StartForecast, snapshot: ForecastSnapshot,
@@ -160,6 +195,82 @@ class ForecastRepository:
             )
             if result.rowcount != 1:
                 raise InvalidTransition("Cannot record publication before validation.")
+
+    def record_road_clock(self, forecast_id: str, record: RoadClockRecord) -> None:
+        with self._connect() as connection:
+            row = connection.execute(
+                """
+                SELECT snapshot_json, request_json FROM forecasts
+                WHERE forecast_id = ? AND status = 'running' AND stage = 'planner'
+                    AND road_clock_sha256 IS NULL
+                """,
+                (forecast_id,),
+            ).fetchone()
+            if row is None:
+                raise InvalidTransition("Can only record Road Clock once during the planner stage.")
+            snapshot_json, request_json = row
+            snapshot = ForecastSnapshot.model_validate_json(snapshot_json)
+            request = StartForecast.model_validate_json(request_json)
+            validate_record(record, snapshot, request)
+            result_json = CLOCK_RECORD.dump_json(record, warnings="error").decode("utf-8")
+            CLOCK_RECORD.validate_json(result_json, strict=True)
+            digest = _road_clock_digest(forecast_id, snapshot_json, request_json, result_json)
+            result = connection.execute(
+                """
+                UPDATE forecasts SET road_clock_sha256 = ?
+                WHERE forecast_id = ? AND status = 'running' AND stage = 'planner'
+                    AND road_clock_sha256 IS NULL AND snapshot_json = ? AND request_json = ?
+                """,
+                (digest, forecast_id, snapshot_json, request_json),
+            )
+            if result.rowcount != 1:
+                raise InvalidTransition("Can only record Road Clock at the planner stage.")
+            connection.execute(
+                "INSERT INTO forecast_road_clock (forecast_id, result_json) VALUES (?, ?)",
+                (forecast_id, result_json),
+            )
+
+    def _road_clock_row(self, forecast_id: str) -> sqlite3.Row | None:
+        with self._connect() as connection:
+            return connection.execute(
+                """
+                SELECT job.forecast_id, job.status, job.integrity_failed_at, job.road_clock_sha256,
+                       job.snapshot_json, job.request_json, clock.result_json
+                FROM forecasts AS job LEFT JOIN forecast_road_clock AS clock USING (forecast_id)
+                WHERE job.forecast_id = ?
+                """,
+                (forecast_id,),
+            ).fetchone()
+
+    @staticmethod
+    def _road_clock_matches_digest(row: sqlite3.Row) -> bool:
+        snapshot, request, result = (row[key] for key in ("snapshot_json", "request_json", "result_json"))
+        return all(isinstance(value, str) for value in (snapshot, request, result)) and (
+            row["road_clock_sha256"] == _road_clock_digest(row["forecast_id"], snapshot, request, result)
+        )
+
+    def road_clock_intact(self, forecast_id: str) -> bool:
+        row = self._road_clock_row(forecast_id)
+        # Jobs issued before the private seal remain valid public forecasts.
+        return row is not None and (row["road_clock_sha256"] is None or self._road_clock_matches_digest(row))
+
+    def load_road_clock(self, forecast_id: str) -> StoredRoadClock | None:
+        row = self._road_clock_row(forecast_id)
+        if (
+            row is None or row["status"] != "completed" or row["integrity_failed_at"] is not None
+            or row["road_clock_sha256"] is None or not self._road_clock_matches_digest(row)
+        ):
+            return None
+        try:
+            snapshot = ForecastSnapshot.model_validate_json(row["snapshot_json"])
+            request = StartForecast.model_validate_json(row["request_json"])
+            record = decode_record(row["result_json"])
+            validate_record(record, snapshot, request)
+        except ValueError:
+            return None
+        return StoredRoadClock(
+            forecast_id, snapshot, record.edges, record.metadata, record.reference_time, record.horizon_s,
+        )
 
     def complete(self, forecast_id: str, manifest_url: str) -> None:
         with self._connect() as connection:

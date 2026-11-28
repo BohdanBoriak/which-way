@@ -55,7 +55,7 @@ For P0, `initial_hazard` and `spread_seeds` refer to the same geometries. The fo
 
 `detect(HazardInputs, Observation, datetime) -> DetectionResult` conforms to the existing protocol. It accepts typed models and leaves input objects intact. The result preserves the original fields and adds ordered seed observation IDs, typed observation timings, unconfirmed thermal observations, and typed source coverage. `source_ids` identifies the seed source. Timings and source coverage describe the validated observations supplied to Detection, including observations from other acquisitions.
 
-`DetectionError` subclasses carry stable codes for insufficient seeds, invalid initial selection, unverified availability, inconsistent coverage, invalid geometry, incompatible provenance, invalid reference time, and invalid inputs. The orchestrator persists the code with the corresponding fixed public message in the existing `error.code` and `error.message` fields. The standard WW-02.2 composition registers Detection and Forecast, and jobs return `engine_unavailable` while Planner remains unavailable. [Forecast Engine](FORECAST_ENGINE.md)
+`DetectionError` subclasses carry stable codes for insufficient seeds, invalid initial selection, unverified availability, inconsistent coverage, invalid geometry, incompatible provenance, invalid reference time, and invalid inputs. The orchestrator persists the code with the corresponding fixed public message in the existing `error.code` and `error.message` fields. The standard backend runs Detection, Forecast and Road Clock. [Forecast Engine](FORECAST_ENGINE.md) · [Road Clock](ROAD_CLOCK.md)
 
 ## Computational complexity
 
@@ -63,7 +63,7 @@ For N observations, S source records and V coordinate vertices, indexing, orderi
 
 ## Verification methodology and results
 
-Cases D01–D24 use analytically specified, offline expectations. They compare exact geometry, membership and timing values, and permute observation and source order. Direct-call cases use deliberately invalid model copies to verify that bypassing scenario preparation cannot yield successful Detection. Pipeline cases run real Detection with test-only Forecast and Planner and inspect the published observations. They cover new and previously stored snapshots and the standard runtime without those two engines.
+Cases D01–D24 use analytically specified, offline expectations. They compare exact geometry, membership and timing values, and permute observation and source order. Direct-call cases use deliberately invalid model copies to verify that bypassing scenario preparation cannot yield successful Detection. Pipeline cases run real Detection with test-only Forecast and Planner to inspect the published observations, and exercise the default runtime with all three real engines.
 
 | Group | Result |
 | --- | --- |

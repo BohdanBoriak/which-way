@@ -1,6 +1,6 @@
 # Frontend handoff
 
-WHICH WAY is an experimental decision-support prototype. Use the five live operations with `scenario_demo_01` in WW-FE-05. The integrated Vue bootstrap has operator and citizen routes, a shared map and a health check. It provides the starting point for the functional views. [Canonical OpenAPI contract](../contracts/openapi.yaml)
+WHICH WAY is an experimental decision-support prototype. Use `scenario_demo_01` for the reproducible synthetic integration. The Vue bootstrap provides Operator and Citizen routes, a shared map and a health check. The backend supplies the live operations below. [Canonical OpenAPI contract](../contracts/openapi.yaml)
 
 ## Operations
 
@@ -10,16 +10,17 @@ WHICH WAY is an experimental decision-support prototype. Use the five live opera
 | LIVE | `GET /api/scenarios` | Available scenarios and configured sources |
 | LIVE | `GET /api/scenarios/{scenario_id}` | Initial observations, synthetic starts, and evacuation destinations |
 | LIVE | `POST /api/incidents` | New incident, HTTP 201 |
-| LIVE | `GET /api/incidents/{incident_id}` | Persisted incident state with `forecast_id: null` in WW-01 |
-| CONTRACT READY | `POST /api/incidents/{incident_id}/forecasts` | Accepted calculation and forecast ID, HTTP 202 |
-| CONTRACT READY | `GET /api/forecasts/{forecast_id}` | Calculation state and, on completion, the manifest URL |
-| CONTRACT READY | `POST /api/routes` | Driving route evaluation for a specific forecast |
-| CONTRACT READY · DEMO ONLY | `POST /api/alerts/encode` | Encoded Galileo EWSS demonstration message |
-| CONTRACT READY · DEMO ONLY | `POST /api/alerts/decode` | Decoded Galileo EWSS demonstration message |
-| CONTRACT READY · DEMO ONLY (optional) | `POST /api/sos` | Store a synthetic demonstration SOS, HTTP 201 |
-| CONTRACT READY · DEMO ONLY (optional) | `GET /api/sos?incident_id=…` | Private SOS list for an authorized operator |
+| LIVE | `GET /api/incidents/{incident_id}` | Persisted incident state, with a null forecast ID before the first publication |
+| LIVE | `POST /api/incidents/{incident_id}/forecasts` | Accepted calculation and forecast ID, HTTP 202 |
+| LIVE | `GET /api/forecasts/{forecast_id}` | Calculation state and, on completion, the manifest URL |
+| LIVE | `POST /api/routes` | Driving route evaluation for a specific forecast |
+| PREVIEW · OPERATOR | `POST /api/routes?include_explanation=true` | Adaptive result with fastest, static and adaptive comparisons on a preview backend |
+| LIVE · DEMO ONLY | `POST /api/alerts/encode` | Encoded Galileo EWSS demonstration message |
+| LIVE · DEMO ONLY | `POST /api/alerts/decode` | Decoded Galileo EWSS demonstration message |
+| OUT OF SCOPE FOR WW-07 | `POST /api/sos` | Optional synthetic SOS contract |
+| OUT OF SCOPE FOR WW-07 | `GET /api/sos?incident_id=…` | Optional private SOS list contract |
 
-**PLANNED** capabilities include forecast publishing, the new evacuation layers and analytics, Action Engine, and Calm Mode. The version 1.1 artifact fixtures support UI design. The proposed REST additions are pending agreement. **DEMO ONLY** identifies simulated integrations, including the local alert handoff. Label synthetic evidence separately. [Contract extensions and proposals](../contracts/WW-01.1A_PROPOSAL.md)
+**PREVIEW** requires an explicitly configured preview backend. The canonical response remains the default. **DEMO ONLY** identifies simulated integrations, including the local alert handoff. Label synthetic evidence separately. [Contract extensions and proposals](../contracts/WW-01.1A_PROPOSAL.md) · [WW-07 integration](INTEGRATION.md)
 
 ## Operator Dashboard
 
@@ -67,7 +68,7 @@ Driving is the single P0 travel mode because Road Clock evaluates a road graph. 
 
 ## Manifest and map layers
 
-The planned publisher will expose `/data/forecasts/{forecast_id}/manifest.json` and the files it references. Manifest `1.0` defines IDs, geographic bounds, timing, model and source metadata, limitations, and available layers. A synthetic fixture can set `model: null`. A computed forecast identifies the actual model and version. Version `1.1` adds optional evacuation deadline and critical-road GeoJSON layers and an optional ordinary JSON analytics file. Dispatch by `schema_version` and keep 1.0 fixtures working. [Artifact formats and compatibility](../contracts/WW-01.1A_PROPOSAL.md)
+The publisher exposes `/data/forecasts/{forecast_id}/manifest.json` and its referenced files. Manifest `1.0` is the default. Manifest `1.1` preview exposes the deadline addition for new forecast IDs. Dispatch by `schema_version` and keep 1.0 fixtures working. A synthetic fixture can set `model: null`. A computed forecast identifies the actual model and version. [Artifact formats and compatibility](../contracts/WW-01.1A_PROPOSAL.md)
 
 Each layer declares a unique ID, title, role, format, URL, provenance values, and source IDs. Timed layers also declare `temporal.kind`. Version 1.0 exposes at most one layer per role and requires a hazard forecast layer. Other roles are available when published. Explain missing layers with manifest limitations. Use semantic roles for MapLibre styling. GeoJSON is the P0 browser format.
 
@@ -77,8 +78,17 @@ Each layer declares a unique ID, title, role, format, URL, provenance values, an
 | `hazard_forecast` | Polygon or MultiPolygon | `forecast_id`, `valid_at`, `offset_s`, `result_type`, `provenance`. This layer displays model-output shapes or explicitly synthetic substitutes in fixtures. |
 | `road_clock` | LineString | `edge_id`, `forecast_id`, `hazard_arrival_time`, `seconds_to_hazard`, `availability_status`, `provenance`. |
 | `evacuation_points` | Point | `destination_id`, `name`, `source`, `provenance`, `verification_status`. Only `officially_verified` indicates documented official confirmation. |
+| `evacuation_deadlines` · 1.1 preview | Point | `node_id`, `forecast_id`, `status`, `latest_departure_time`, `provenance`. Use `temporal.kind: latest_departure`. |
 
 The [GeoJSON schema](../contracts/schemas/geojson.schema.json) discriminates its FeatureCollections by their `role` foreign member. Each collection carries its `forecast_id`. Read URLs from the matching manifest and check that layer role and version match. An empty collection can represent missing feature coverage. Personalized routes and SOS remain in private API flows, outside the manifest and public storage.
+
+### WW-07 frontend work
+
+1. Add a version-aware manifest reader. On a coordinated preview deployment, load the URL advertised for `evacuation_deadlines`. Check the forecast ID in the collection and every feature. Style `deadline_known` as a time, `no_route` as excluded, and `insufficient_data` as unresolved. The synthetic 3600 s run at a 60 s margin reports `demo_node_1` at `2026-11-27T12:35:10Z`.
+2. Keep comparison controls in the Operator view. Send the existing route body to `/api/routes?include_explanation=true` only when the preview is available. The response adds `explanation.destination_id` and three `comparisons`. At departure `2026-11-27T12:35:11Z` from demo node 1, Fastest reports `no_route` with a computed duration of 132 s and blocker `hazard_deadline` on `demo_edge_2_3`. Display the constraint when supplied. If the object is absent, keep standard route rendering.
+3. In the Citizen view, consume the `incident_id` query from `/citizen?incident_id=…`, fetch the incident, and request the ordinary adaptive response for its active forecast. Keep deadlines and the analytical baseline results in the Operator view. Keep the demo link independent from CAMF bytes.
+
+Use the rollout proposal and the HTTP examples to implement and test both manifest versions and response shapes. [Concrete preview responses and rollout proposal](INTEGRATION.md)
 
 ### Timeline
 

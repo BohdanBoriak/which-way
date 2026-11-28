@@ -1,4 +1,5 @@
 import os
+from math import isfinite
 from pathlib import Path
 
 
@@ -25,3 +26,17 @@ def public_artifacts_storage() -> Path:
         return container_path
     storage = private_storage()
     return storage.with_name(storage.name + "-artifacts")
+
+
+def routing_margin_s() -> float:
+    value = float(os.environ.get("WHICH_WAY_ROUTING_MARGIN_S", "60"))
+    if not isfinite(value) or value < 0:
+        raise ValueError("WHICH_WAY_ROUTING_MARGIN_S requires finite nonnegative seconds.")
+    return value
+
+
+def evacuation_preview_enabled() -> bool:
+    value = os.environ.get("WHICH_WAY_EVACUATION_PREVIEW", "0")
+    if value not in ("0", "1"):
+        raise ValueError("WHICH_WAY_EVACUATION_PREVIEW must be 0 or 1.")
+    return value == "1"

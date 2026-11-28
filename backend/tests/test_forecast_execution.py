@@ -105,7 +105,7 @@ def claim_for_publication(repository):
     return publication, build_artifacts(publication, snapshot, detected, forecast, plan)
 
 
-def test_http_202_and_default_failed(tmp_path, monkeypatch, check_openapi):
+def test_http_202_and_missing_engine_failed(tmp_path, monkeypatch, check_openapi):
     finished = Event()
     original = ForecastRepository.fail
 
@@ -115,7 +115,7 @@ def test_http_202_and_default_failed(tmp_path, monkeypatch, check_openapi):
 
     monkeypatch.setattr(ForecastRepository, "fail", signal_failure)
     storage, public = tmp_path / "private", tmp_path / "public"
-    with TestClient(create_app(storage, artifacts=public)) as client:
+    with TestClient(create_app(storage, artifacts=public, engines=Engines())) as client:
         incident_id = incident(client)
         incident_url = f"/api/incidents/{incident_id}"
         accepted = client.post(incident_url + "/forecasts", json=synthetic_request())

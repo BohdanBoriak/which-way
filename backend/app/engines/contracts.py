@@ -2,7 +2,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Literal, Protocol
 
-from app.geodata.models import Bounds, HazardInputs, MultiPolygon, Observation, ObservationGeometry, Polygon, RoadNetwork
+from app.geodata.models import Bounds, HazardInputs, MultiPolygon, Observation, ObservationGeometry, Polygon, RoadNetwork, SourceMetadata
 from app.scenarios import Destination
 
 
@@ -131,6 +131,12 @@ class ForecastMetadata:
 
 
 @dataclass(frozen=True)
+class RoadExposureEvidence:
+    road_source: SourceMetadata | None
+    burned_observations: tuple[Observation, ...]
+
+
+@dataclass(frozen=True)
 class ForecastResult:
     arrival_field: ArrivalField
     metric_crs: str
@@ -143,6 +149,7 @@ class ForecastResult:
     provenance: Literal["modeled", "synthetic"]
     limitations: tuple[str, ...] = ()
     metadata: ForecastMetadata | None = None
+    road_evidence: RoadExposureEvidence | None = None
 
 
 @dataclass(frozen=True)
@@ -153,6 +160,20 @@ class RoadClockEdge:
     ]
     hazard_arrival_time: datetime | None
     seconds_to_hazard: int | None
+    lower_bound_s: float | None = None
+    upper_bound_s: float | None = None
+    reason: str | None = None
+    burned_area_restricted: bool = False
+
+
+@dataclass(frozen=True)
+class RoadClockMetadata:
+    algorithm_version: str
+    exposure_buffer_m: float
+    buffer_sides: int
+    time_tolerance_s: float
+    initialization: Initialization
+    source_ids: tuple[str, ...]
 
 
 @dataclass(frozen=True)
@@ -179,6 +200,7 @@ class PlannerResult:
     limitations: tuple[str, ...] = ()
     deadlines: tuple[EvacuationDeadline, ...] = ()
     analytics: NetworkAnalytics | None = None
+    road_clock_metadata: RoadClockMetadata | None = None
 
 
 class DetectionEngine(Protocol):

@@ -10,7 +10,8 @@ from pyproj.exceptions import ProjError
 from shapely.errors import GEOSException
 
 from app.engines.contracts import (
-    DetectionResult, ForecastConfig, ForecastError, ForecastMetadata, ForecastResult, Initialization, SpreadRates,
+    DetectionResult, ForecastConfig, ForecastError, ForecastMetadata, ForecastResult, Initialization,
+    RoadExposureEvidence, SpreadRates,
 )
 from app.engines.forecast_field import InvalidSpreadParameters, MetricArrivalField, validate_rates
 from app.engines.forecast_spatial import (
@@ -222,4 +223,8 @@ def forecast(
         field, inputs.metric_crs, domain.bounds, reference, horizon,
         f"homogeneous_{parameters.model.lower()}", "1.0.0", frames,
         "synthetic" if inputs.scenario_type == "synthetic" else "modeled", tuple(limits), metadata,
+        RoadExposureEvidence(
+            next((source for source in inputs.sources if source.source_id == inputs.road_network.source_id), None),
+            detection.burned_observations,
+        ),
     )
