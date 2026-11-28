@@ -765,6 +765,142 @@
         "manifest_url": null,
         "route_data_available": false
       }
+    },
+    "live_fires_available": {
+      "operation_id": "listLiveFires",
+      "parameters": {
+        "bbox": "22.0,44.0,40.5,52.5"
+      },
+      "status": 200,
+      "response": {
+        "status": "available",
+        "reason": null,
+        "provider": "nasa_firms",
+        "attribution": "NASA LANCE FIRMS near-real-time VIIRS active fire data. We acknowledge the use of data from the NASA Fire Information for Resource Management System (FIRMS).",
+        "sources": [
+          {
+            "source_id": "firms_viirs_noaa20_nrt",
+            "name": "NASA FIRMS VIIRS NOAA-20 NRT",
+            "status": "current",
+            "updated_at": "2026-11-27T11:20:00Z",
+            "dataset_reference": "https://www.earthdata.nasa.gov/data/tools/firms"
+          },
+          {
+            "source_id": "firms_viirs_noaa21_nrt",
+            "name": "NASA FIRMS VIIRS NOAA-21 NRT",
+            "status": "stale",
+            "updated_at": "2026-11-27T07:05:00Z",
+            "dataset_reference": "https://www.earthdata.nasa.gov/data/tools/firms"
+          }
+        ],
+        "latest_observation_at": "2026-11-27T11:00:00Z",
+        "max_observation_age_s": 86400,
+        "count": 3,
+        "truncated": false,
+        "features": {
+          "type": "FeatureCollection",
+          "features": [
+            {
+              "type": "Feature",
+              "geometry": {
+                "type": "Point",
+                "coordinates": [
+                  24.0512,
+                  49.0213
+                ]
+              },
+              "properties": {
+                "source_id": "firms_viirs_noaa20_nrt",
+                "observed_at": "2026-11-27T11:00:00Z",
+                "confidence": "high",
+                "frp_mw": 18.4
+              }
+            },
+            {
+              "type": "Feature",
+              "geometry": {
+                "type": "Point",
+                "coordinates": [
+                  30.6021,
+                  50.3125
+                ]
+              },
+              "properties": {
+                "source_id": "firms_viirs_noaa20_nrt",
+                "observed_at": "2026-11-27T10:58:00Z",
+                "confidence": "nominal",
+                "frp_mw": 3.1
+              }
+            },
+            {
+              "type": "Feature",
+              "geometry": {
+                "type": "Point",
+                "coordinates": [
+                  36.2407,
+                  47.8811
+                ]
+              },
+              "properties": {
+                "source_id": "firms_viirs_noaa21_nrt",
+                "observed_at": "2026-11-27T01:12:00Z",
+                "confidence": "low",
+                "frp_mw": null
+              }
+            }
+          ]
+        }
+      }
+    },
+    "live_fires_unavailable": {
+      "operation_id": "listLiveFires",
+      "parameters": {
+        "bbox": "22.0,44.0,40.5,52.5"
+      },
+      "status": 200,
+      "response": {
+        "status": "unavailable",
+        "reason": "provider_unavailable",
+        "provider": "nasa_firms",
+        "attribution": "NASA LANCE FIRMS near-real-time VIIRS active fire data. We acknowledge the use of data from the NASA Fire Information for Resource Management System (FIRMS).",
+        "sources": [
+          {
+            "source_id": "firms_viirs_noaa20_nrt",
+            "name": "NASA FIRMS VIIRS NOAA-20 NRT",
+            "status": "failed",
+            "updated_at": null,
+            "dataset_reference": "https://www.earthdata.nasa.gov/data/tools/firms"
+          },
+          {
+            "source_id": "firms_viirs_noaa21_nrt",
+            "name": "NASA FIRMS VIIRS NOAA-21 NRT",
+            "status": "failed",
+            "updated_at": null,
+            "dataset_reference": "https://www.earthdata.nasa.gov/data/tools/firms"
+          }
+        ],
+        "latest_observation_at": null,
+        "max_observation_age_s": 86400,
+        "count": 0,
+        "truncated": false,
+        "features": {
+          "type": "FeatureCollection",
+          "features": []
+        }
+      }
+    },
+    "live_fires_invalid": {
+      "operation_id": "listLiveFires",
+      "parameters": {
+        "bbox": "0,30,45,60"
+      },
+      "status": 422,
+      "response": {
+        "error": {
+          "code": "invalid_request",
+          "message": "The bbox may span at most 30 degrees on each side."
+        }
+      }
     }
   }
 }

@@ -4,9 +4,9 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from typing import Literal
+from typing import Annotated, Literal
 
-from fastapi import FastAPI, Request, Response
+from fastapi import FastAPI, Query, Request, Response
 from fastapi.concurrency import run_in_threadpool
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
@@ -32,6 +32,7 @@ from app.forecasts.repository import ForecastRepository, JobConflict
 from app.geodata.models import EntityId
 from app.incidents import CreateIncident, Incident, IncidentStore
 from app.live_fires import FirmsProvider
+from app.live_layer import LiveFires, disabled_layer, failed_layer, live_layer, parse_bbox
 from app.location import (
     HazardMatch, LocationAssessment, LocationAssessmentRequest, assess, check_request_time, failed_assessment,
     hazard_onset, position_problem, uncertainty_m,
@@ -42,7 +43,8 @@ from app.scenarios import ScenarioDetail, ScenarioSummary, load_scenarios
 
 
 logger = logging.getLogger(__name__)
-NO_STORE_ERRORS = frozenset({"/api/routes", "/api/location/assessment"})
+NO_STORE_ERRORS = frozenset({"/api/routes", "/api/location/assessment", "/api/live-fires"})
+LIVE_FIRES_CACHE = "public, max-age=120"
 
 
 class HealthResponse(BaseModel):
@@ -303,6 +305,27 @@ def create_app(
         except Exception as error:  # noqa: BLE001 - every technical failure becomes an explicit unavailable result
             logger.warning("Location assessment failed: %s", type(error).__name__)
             return failed_assessment(command, now, search_radius_m)
+
+    @app.get(
+        "/api/live-fires", operation_id="listLiveFires", tags=["Location"],
+        responses={
+            200: {"headers": {"Cache-Control": {"required": True, "schema": {"type": "string", "const": LIVE_FIRES_CACHE}}}},
+            422: {"model": ErrorResponse},
+        },
+    )
+    def list_live_fires(bbox: Annotated[str, Query(max_length=200)], response: Response) -> LiveFires:
+        try:
+            box = parse_bbox(bbox)
+        except ValueError as error:
+            raise ApiError(422, "invalid_request", str(error)) from error
+        response.headers["Cache-Control"] = LIVE_FIRES_CACHE
+        if fire_provider is None:
+            return disabled_layer()
+        try:
+            return live_layer(fire_provider.snapshots(), box, datetime.now(UTC))
+        except Exception as error:  # noqa: BLE001 - a provider failure is an explicit unavailable layer
+            logger.warning("Live fire layer failed: %s", type(error).__name__)
+            return failed_layer()
 
     alert_errors = {422: {"model": ErrorResponse}, "default": {"model": ErrorResponse}}
 

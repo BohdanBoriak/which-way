@@ -202,6 +202,42 @@ paths:
               schema: { $ref: '#/components/schemas/LocationAssessment' }
         '422': { $ref: '#/components/responses/InvalidRequest' }
         default: { $ref: '#/components/responses/Error' }
+  /api/live-fires:
+    get:
+      tags: [Location]
+      operationId: listLiveFires
+      summary: List recent satellite thermal anomalies inside a map bounding box
+      description: |
+        Public map layer of NASA FIRMS near-real-time VIIRS thermal anomalies (NOAA-20 and NOAA-21) observed
+        within the last 24 hours inside the bounding box. The request carries a map viewport only, never a user
+        position, and the provider never receives it. A thermal anomaly is not confirmation of a wildfire. An empty
+        feature list only means that the available files report no hotspot there. It is never confirmation that the
+        area was observed or that no fire exists. status available with reason null means at least one source is
+        current. status available with reason observations_stale means no source is current but stale files still
+        hold hotspots of the last 24 hours, which are returned. status unavailable uses provider_unavailable when every
+        source failed or live_observations_disabled when the server disables live observations, with no features.
+        Features are sorted newest first and capped at 3000; count is the number of matching hotspots and truncated
+        is true when features holds fewer.
+      parameters:
+        - name: bbox
+          in: query
+          required: true
+          description: |
+            West,South,East,North in decimal degrees (WGS 84). Requires W < E within -180..180 and S < N within
+            -90..90, and a span of at most 30 degrees on each side. Boxes crossing the antimeridian are not supported.
+          schema: { type: string, maxLength: 200, examples: ['22.0,44.0,40.5,52.5'] }
+      responses:
+        '200':
+          description: Layer result, including an explicit unavailable outcome with a reason.
+          headers:
+            Cache-Control:
+              required: true
+              schema: { type: string, const: 'public, max-age=120' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/LiveFires' }
+        '422': { $ref: '#/components/responses/InvalidRequest' }
+        default: { $ref: '#/components/responses/Error' }
   /api/demo:
     get:
       tags: [Demonstration]
@@ -722,6 +758,87 @@ components:
           type: string
           minLength: 1
           description: Data acknowledgement to display with observations.
+    LiveFiresStatus:
+      type: string
+      enum: [available, unavailable]
+    LiveFiresReason:
+      description: |
+        available uses null or observations_stale. unavailable uses provider_unavailable or live_observations_disabled.
+      oneOf:
+        - type: string
+          enum: [live_observations_disabled, provider_unavailable, observations_stale]
+        - type: 'null'
+    LiveFireFeature:
+      type: object
+      required: [type, geometry, properties]
+      properties:
+        type: { type: string, const: Feature }
+        geometry:
+          $ref: '#/components/schemas/Point'
+          description: Pixel centre reported by the provider, [lon, lat].
+        properties:
+          type: object
+          required: [source_id, observed_at, confidence, frp_mw]
+          properties:
+            source_id: { $ref: '#/components/schemas/EntityId' }
+            observed_at:
+              $ref: '#/components/schemas/UtcTime'
+              description: Satellite acquisition time.
+            confidence: { type: string, enum: [low, nominal, high] }
+            frp_mw:
+              type: [number, 'null']
+              minimum: 0
+              description: Fire radiative power in megawatts. Null when not reported.
+    LiveFires:
+      type: object
+      required:
+        - status
+        - reason
+        - provider
+        - attribution
+        - sources
+        - latest_observation_at
+        - max_observation_age_s
+        - count
+        - truncated
+        - features
+      properties:
+        status: { $ref: '#/components/schemas/LiveFiresStatus' }
+        reason: { $ref: '#/components/schemas/LiveFiresReason' }
+        provider: { type: string, const: nasa_firms }
+        attribution:
+          type: string
+          minLength: 1
+          description: Data acknowledgement to display with the layer.
+        sources:
+          type: array
+          description: Every configured source with its status. Empty when live observations are disabled.
+          items: { $ref: '#/components/schemas/LiveObservationSource' }
+        latest_observation_at:
+          description: Latest acquisition time among matching hotspots. Null when none.
+          oneOf:
+            - $ref: '#/components/schemas/UtcTime'
+            - type: 'null'
+        max_observation_age_s:
+          type: integer
+          minimum: 1
+          description: Hotspots older than this are not returned.
+        count:
+          type: integer
+          minimum: 0
+          description: Number of matching hotspots, which may exceed the returned features.
+        truncated:
+          type: boolean
+          description: True when features holds fewer hotspots than count.
+        features:
+          type: object
+          required: [type, features]
+          properties:
+            type: { type: string, const: FeatureCollection }
+            features:
+              type: array
+              maxItems: 3000
+              items: { $ref: '#/components/schemas/LiveFireFeature' }
     NearbyObservation:
       type: object
       required: [observation_id, observation_type, provenance, source_id, position, observed_at, distance_m, confidence, frp_mw]
