@@ -80,11 +80,22 @@ All 33 directed-edge statuses and raw bounds are in the result file. The two dir
 
 The one-factor ranges show model behavior on this fixture. Changing routing margin or driving speed leaves edge contacts unchanged. Increasing the radius from 30 m to 60 m moved the conservative contact on `demo_edge_2_3` earlier by 71.221 s and changed the route outcome at the selected departure. The cases do not establish an optimal field margin, practical speed, causation in a real incident or sensitivity over other geometries. The baseline isolated elapsed stages were 57.10 ms Forecast, 12.25 ms Road Clock, 0.24 ms route search and 0.29 ms deadlines. Per-run timings are diagnostics from this host. [Full sensitivity inputs, per-edge intervals and timings](WW08_EXPERIMENT_RESULTS.json)
 
-## EMSR435 historical readiness
+## EMSR435 historical replay
 
-**NOT VALIDATED.** The read-only WW-08 audit verified the existing 7,022,025-byte pinned Monit03 archive against its SHA-256 and reproduced the prepared source metadata and observations. The source is observed Copernicus EMS from SPOT7 at `2020-04-23T09:04:00Z`. The activation lists delivery as `2020-04-23 18:53:07` without an explicit timezone. The local source has null `available_at`, and all 15 observations lack verified receive time. A retrospective cutoff cannot be derived responsibly from that field. [Copernicus activation](https://mapping.emergency.copernicus.eu/activations/EMSR435/) · [Monit03 map](https://cems-mapping-website.s3.eu-west-1.amazonaws.com/static/activations/EMSR435/EMSR435_AOI01_DEL_MONIT03_r1_RTP01_v1.pdf)
+**RUN WITH STATED ASSUMPTIONS; NOT CALIBRATED.** The bundled `scenario_emsr435` forecasts from the eight Monit03 active-flame points at `2020-04-23T19:00:00Z`. The availability time, the reanalysis wind as a stand-in for real-time wind, and the spread rates are documented assumptions. The burned_1 ring was repaired and two burned polygons were clipped at 30.0 E. [Bundle and assumptions](GEODATA.md#bundled-historical-replay-scenario_emsr435)
 
-The local bundle has eight active-flame points and seven separate cumulative burned-area records. GEOS found a ring self-intersection in `emsr435_burned_1`. The prepared roads and land-use files are present. The catalog has no validated `scenario.json` and no verified cutoff-eligible wind covering the area. Later monitoring products are listed publicly, but the prepared bundle has no independent held-out observation matched to a forecast verification time. The Monit03 cumulative burned area is unsuitable as independent truth for a forecast initialized from that input. The historical forecast, its IoU and fire-arrival error were not run or estimated. [Historical preparation](GEODATA.md) · [Observation interpretation and known limitations](DETECTION_ENGINE.md#emsr435-historical-candidate)
+End-to-end API run (TestClient, 6 h horizon, 30 min frames): the forecast completed in about 20 s including publication. Detection plus forecast took 0.19 s and Road Clock 2.5 s for 1,800 edges. Manifest 1.0 validated against the canonical schema. Road Clock reported 1,520 edges `not_affected_within_horizon` and 280 `unknown` because they intersect the Monit03 burned-area envelope. None were predicted affected, because the modeled growth runs east into an area with no mapped drivable roads. From the three demonstration starts, Novoshepelychi reached Prypiat (3,887 m, 689 s, `route_found` with the unverified-destination warning). Kopachi and Yaniv station returned `no_route` with a stated reason, because the burned-area restriction and the Prypiat checkpoint barrier separate them from every destination. Of 105 sampled graph nodes, 28 reached a destination and 77 had `no_route`.
+
+Held-out comparison with Copernicus Monit04 (`EMSR435_AOI01_DEL_MONIT04_r1_RTP01_v1_vector.zip`, SHA-256 `c6ca01a1…a39c`, SPOT-6/7 acquired `2020-04-28T08:27:07Z`, 109.5 h after the reference). The engine horizon is at most 24 h, so the check is time-mismatched. Growth is measured outside the Monit03 burned area (16,213 ha). Monit04 adds 217.8 ha, partly as re-delineation slivers.
+
+| Forecast offset | Modeled growth outside Monit03 | Overlap with observed growth | Growth IoU | Observed growth covered |
+| --- | --- | --- | --- | --- |
+| 3 h | 824.2 ha | 153.1 ha | 0.172 | 70.3% |
+| 6 h | 1,223.0 ha | 154.0 ha | 0.120 | 70.7% |
+| 12 h | 2,120.2 ha | 155.9 ha | 0.071 | 71.6% |
+| 24 h | 4,355.6 ha | 164.8 ha | 0.037 | 75.6% |
+
+Modeled arrival at the centroid of the observed growth is 7.7 h. The observed arrival is only bounded to (0, 109.5] h, so the arrival error cannot be measured. The model strongly overpredicts growth: in 24 h it adds 20 times the area the fire added in 4.6 days. The assumed rates are far too high for this late, largely contained phase of the fire, and the homogeneous model has no fuel, moisture, suppression or wind change.
 
 ## Docker/Nginx integration
 
@@ -125,8 +136,8 @@ Report per-condition medians and ranges, paired participant differences, success
 | Priority | Finding | Effect |
 | --- | --- | --- |
 | P0 product dependency | Citizen view has no `incident_id` query consumer or route and alert rendering for this flow. Calm Mode and the matched comparison views still need frontend integration. | A live API demo can open the SPA, but full citizen task completion and participant validation remain pending. |
-| P1 data defect | `emsr435_burned_1` contains a ring self-intersection. | The prepared historical data cannot pass the current geometry validator. An upstream disposition is required before a historical run. |
-| P1 evidence gap | EMSR435 UTC availability, cutoff-eligible wind coverage and a matched held-out observation remain unverified. | Physical wildfire accuracy and time-to-contact error remain unmeasured. |
+| P1 data repair | `emsr435_burned_1` had a ring self-intersection. | Repaired with GEOS `make_valid` in the bundled scenario (area within 1%). |
+| P1 evidence gap | EMSR435 UTC availability and real-time wind are assumptions. The nearest held-out delineation is 109.5 h after the reference, beyond the 24 h horizon. | Growth IoU 0.04 to 0.17 with strong overprediction. Time-to-contact error remains unmeasured. |
 
 The executed P0 backend controls and smoke checks did not expose a blocking backend defect. Exact graph-node attachment, fixed speeds, the experimental 60 s margin, monotone closures and synthetic or uncalibrated hazard assumptions remain limits. Public artifact integrity is checked by forecast status and route evaluation. The smoke verifies refusal and fallback after those checks. Cached static responses have their own expiration window.
 
@@ -137,6 +148,7 @@ Run from `backend` with the project Python 3.12 environment. The inputs are the 
 ```sh
 python -m scripts.validate_mvp --output ../docs/WW08_EXPERIMENT_RESULTS.json
 python -m scripts.audit_emsr435
+python -m scripts.validate_emsr435 --cache <dir>
 python -m scripts.smoke_mvp --output ../docs/WW08_INTEGRATION_RESULTS.json
 ```
 
