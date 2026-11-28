@@ -125,16 +125,17 @@ export function useCitizen(incidentId: Ref<string>, demoAlert = ref(false), demo
       || action.value.stale || action.value.officialInstruction || action.value.progress === 'arrived') return
     const live = currentScenario.value
     if (demonstration.value && !syntheticScenario.value) return
-    if (live ? !canLocate : !point.value || !departure.value) return
+    const manual = live ? manualPosition.value : undefined
+    if (live ? !canLocate && !manual : !point.value || !departure.value) return
     cancelRoute()
     dispatch({ type: 'route_request_changed' })
     submitted = true
     const controller = routeRequest = new AbortController()
     routing.value = true
     try {
-      locating.value = live
+      locating.value = live && !manual
       const origin: Point | undefined = live
-        ? { type: 'Point', coordinates: (await readBrowserLocation()).coordinates }
+        ? manual ?? { type: 'Point', coordinates: (await readBrowserLocation()).coordinates }
         : point.value
       if (!origin || controller.signal.aborted) return
       locating.value = false

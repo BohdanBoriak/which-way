@@ -12,16 +12,26 @@ export const locationIssues: Record<BrowserLocationIssue, string> = {
 export const assessmentCopy: Record<LocationAssessment['status'] | 'waiting' | 'checking', { title: string; description: string }> = {
   waiting: { title: 'Waiting for a location', description: 'Share your location or select a point to begin.' },
   checking: { title: 'Checking your location', description: 'Checking the available data for the selected location.' },
-  active_hazard: { title: 'Active hazard detected', description: 'Open the incident to review the available information and route options.' },
-  no_known_hazards: {
-    title: 'No known active hazards within available coverage',
-    description: 'This result is limited to the available coverage. Follow official local guidance.',
+  active_hazard: { title: 'Modeled wildfire hazard', description: 'Open the incident to review the published forecast and route options.' },
+  nearby_observations: {
+    title: 'Nearby satellite thermal anomalies',
+    description: 'Thermal anomalies can have several causes. Follow official local guidance for confirmed wildfire information.',
   },
   insufficient_coverage: {
     title: 'Insufficient coverage or data',
     description: 'The available data cannot establish which hazards may affect this location.',
   },
   unavailable: { title: 'Location assessment unavailable', description: 'WHICH WAY cannot assess hazards at this location right now.' },
+}
+
+export const assessmentReasons: Record<string, string> = {
+  position_too_uncertain: 'Location accuracy is too low for this assessment. Update your location or choose a point on the map.',
+  position_stale: 'This location fix is out of date. Update your location or choose a point on the map.',
+  outside_coverage: 'The selected location is outside the observation coverage.',
+  observations_stale: 'The satellite observations are too old for a current assessment.',
+  coverage_unverified: 'No recent thermal anomalies were found in the available data. Coverage is unconfirmed, so hazards may still be present.',
+  provider_unavailable: 'The satellite data provider is currently unavailable.',
+  live_observations_disabled: 'Live satellite observations are disabled on this server.',
 }
 
 export const homeCopy = {
@@ -54,7 +64,7 @@ export const homeCopy = {
 
 export const demoCopy = {
   unavailable: 'Demonstration unavailable',
-  noIncident: 'A training incident has not been configured. Open a demonstration link shared by an operator.',
+  noIncident: 'No published training incident is available. Retry or open a demonstration link shared by an operator.',
   noForecast: 'This training incident has no published forecast yet.',
   syntheticOnly: 'This demonstration requires a synthetic training scenario.',
   home: 'Return to the location map',

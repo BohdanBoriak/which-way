@@ -5,13 +5,12 @@ The public Citizen location screen is available at `/` and `/citizen`. Incident 
 enforce authentication.
 
 The location screen uses browser geolocation over HTTPS (or trusted localhost) and supports manual map
-selection. It holds the selected coordinates in memory. Location assessment stays unavailable until an
-approved backend endpoint exists.
+selection. The selected point is held in memory and sent to `POST /api/location/assessment` for assessment.
+Nearby satellite observations are shown separately from modeled hazards.
 
-To enable `/demo` for a live build, set `VITE_DEMO_INCIDENT_ID` to the ID of a published **synthetic**
-incident before running Vite or building the frontend. The demo uses that incident's backend forecast,
-prepared starting point and route API. Without a configured ID, the entry explains how to obtain a
-training-incident link from an operator. The linked Citizen flow continues to work independently.
+`/demo` loads the published **synthetic** incident returned by `GET /api/demo`. An operator can share
+`/demo?incident_id=…` to open a specific training incident. The demo uses its published forecast,
+prepared starting point and route API.
 
 ## Run the synthetic demonstration
 
@@ -27,7 +26,7 @@ npm run dev:mock
 3. Open the Citizen Interface from the incident link, or use **Preview simulated alert** to begin from the mock-only alert page. Acknowledge the simulation and follow the same Citizen flow. Use the fixture start and request a driving route. On the scenario clock, departures at 12:05, 12:15 and 12:35 UTC replay the contract's route found, no route and insufficient data cases, respectively.
 4. Open the Galileo EWSS form to exercise the encode request and the invalid decode example. A validated encoded payload requires the backend.
 
-Mock mode uses the canonical HTTP and GeoJSON fixtures directly. Its single demo incident lives in the Vite process and is reset when the server restarts. Its basemap is intentionally blank so the demo can run offline after installing packages.
+Mock mode uses the canonical HTTP and GeoJSON fixtures directly. Its single demo incident lives in the Vite process and is reset when the server restarts. Both modes use OpenFreeMap for the basemap. Mock forecasts and routes are labeled as training data.
 
 ## Connect to the backend
 

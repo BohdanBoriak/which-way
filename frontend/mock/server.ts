@@ -53,6 +53,17 @@ export function mockApi() {
     }
     if (method === 'GET') {
       if (path === '/api/health') return cases.health
+      if (path === '/api/demo') return { status: 200, response: {
+        status: activeForecast ? 'available' : 'unavailable',
+        reason: activeForecast ? null : 'not_configured',
+        demonstration_only: true,
+        selection: 'latest_completed',
+        scenario_id: activeForecast ? scenario : null,
+        incident_id: activeForecast ? incident : null,
+        forecast_id: activeForecast ? completed : null,
+        manifest_url: activeForecast ? `/data/forecasts/${completed}/manifest.json` : null,
+        route_data_available: activeForecast,
+      } }
       if (path === '/api/scenarios') return cases.scenario_list
       if (path.startsWith('/api/scenarios/')) {
         return path === `/api/scenarios/${scenario}` ? cases.scenario_detail : missing('scenario')

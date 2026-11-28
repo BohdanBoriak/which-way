@@ -1,67 +1,188 @@
 <script setup lang="ts">
 import { tr } from '../shared/locale'
-import { computed, ref, shallowRef, watch } from 'vue'
+import { computed, nextTick, ref, shallowRef, useTemplateRef, watch } from 'vue'
 import { LngLatBounds, Marker, type GeoJSONSource, type MapLibreMap } from 'maplibre-gl'
-import type { Bounds, Destination, LineString } from '../api/types'
+import type { Bounds, Destination, LineString, Position } from '../api/types'
+import { atOffset } from '../shared/time'
 import { mockMode } from '../shared/mode'
 import MapView from './MapView.vue'
 import type { ForecastData } from './artifacts'
-import { addForecastLayers, forecastSource, initialRouteBearing, mapFeatures } from './layers'
+import { addForecastLayers, forecastSource, initialRouteBearing, mapFeatures, roadLegend } from './layers'
 
 const props = withDefaults(defineProps<{
   data?: ForecastData; bounds?: Bounds; offset: number; roadOffset?: number; route?: LineString
   destination?: Destination; label: string; navigation?: boolean; dark?: boolean; active?: boolean
   deadlineTime?: string; deadlineNode?: string
+  visibility?: boolean; selecting?: boolean
 }>(), { active: true })
-const emit = defineEmits<{ selectDeadline: [nodeId: string] }>()
+const emit = defineEmits<{ selectDeadline: [nodeId: string]; ready: []; selectPosition: [position: Position]; frame: [offset: number] }>()
 const map = shallowRef<MapLibreMap>()
-const routeUp = ref(true)
+const routeUp = ref(false)
+const visibilityOpen = ref(mockMode && Boolean(props.visibility))
+const visibilityTrigger = useTemplateRef('visibility-trigger')
+const visibilityPanel = useTemplateRef('visibility-panel')
+const tilted = ref(false)
+const showHazard = ref(true)
+const showRoads = ref(true)
+const showRoute = ref(true)
+const showDestinations = ref(true)
+const showObservations = ref(true)
+const speed = ref(1)
+const playing = ref(false)
 const darkMap = computed(() => props.dark || props.navigation)
-const bearing = computed(() => props.navigation ? initialRouteBearing(props.route) : undefined)
-const hasHazard = computed(() => props.data?.layers.some((layer) => layer.role === 'hazard_forecast'
-  && layer.features.some((feature) => feature.properties.offset_s === props.offset)))
+const bearing = computed(() => initialRouteBearing(props.route))
+const hazardLayer = computed(() => props.data?.layers.find((layer) => layer.role === 'hazard_forecast'))
+const hasHazard = computed(() => hazardLayer.value?.features.some((feature) => feature.properties.offset_s === props.offset))
+const currentHazards = computed(() => hazardLayer.value?.features.filter(({ properties }) => properties.offset_s === props.offset) ?? [])
 const roadTime = new Intl.DateTimeFormat('uk-UA', { hour: '2-digit', minute: '2-digit', timeZone: 'UTC' })
+const hasRoads = computed(() => props.data?.layers.some((layer) => layer.role === 'road_clock' && layer.features.length))
+const hasDestinations = computed(() => props.data?.layers.some((layer) => layer.role === 'evacuation_points' && layer.features.length))
+const hasObservations = computed(() => props.data?.layers.some((layer) => layer.role === 'observations' && layer.features.length))
+const manifest = computed(() => props.data?.manifest)
+const frameTime = computed(() => manifest.value
+  ? roadTime.format(new Date(atOffset(manifest.value.forecast_reference_time, props.offset))) : '')
+
+watch([visibilityOpen, playing, speed, manifest], ([open, running, rate, forecast], _, onCleanup) => {
+  if (!open || !running || !forecast) return
+  const timer = window.setInterval(() => {
+    const next = props.offset + forecast.forecast_step_s
+    emit('frame', Math.min(next, forecast.forecast_horizon_s))
+    if (next >= forecast.forecast_horizon_s) playing.value = false
+  }, 1000 / rate)
+  onCleanup(() => window.clearInterval(timer))
+})
+watch([visibilityOpen, manifest], () => { playing.value = false })
+
+function togglePlayback() {
+  if (!manifest.value) return
+  if (!playing.value && props.offset >= manifest.value.forecast_horizon_s) emit('frame', 0)
+  playing.value = !playing.value
+}
+
+async function closeVisibility() {
+  visibilityOpen.value = false
+  await nextTick()
+  visibilityTrigger.value?.focus()
+}
+
+function selectCenter() {
+  const center = map.value?.getCenter().wrap()
+  if (center) emit('selectPosition', [center.lng, center.lat])
+}
 
 function ready(instance: MapLibreMap) {
-  addForecastLayers(instance, darkMap.value)
+  addForecastLayers(instance, darkMap.value, !props.navigation && Boolean(props.dark))
   if (!props.navigation) {
     instance.on('click', 'evacuation-deadlines', ({ features }) => {
       const nodeId = features?.[0]?.properties.node_id
       if (props.deadlineTime && typeof nodeId === 'string') emit('selectDeadline', nodeId)
     })
   }
+  instance.on('click', ({ lngLat }) => {
+    if (props.selecting) emit('selectPosition', [lngLat.wrap().lng, lngLat.lat])
+  })
   map.value = instance
+  emit('ready')
 }
 
+watch([map, () => props.visibility, showHazard, showRoads, showRoute, showDestinations, showObservations],
+  ([instance, visibility, hazard, roads, route, destinations, observations]) => {
+  if (!instance) return
+  for (const [ids, visible] of [
+    [['hazard', 'navigation-hazard-hatch', 'navigation-hazard-outline', 'future-hazard-hatch', 'future-hazard-outline'], hazard],
+    [['road-clock'], roads],
+    [['route-outline', 'route', 'navigation-origin'], route],
+    [['destinations'], destinations],
+    [['observation-area', 'observation-point'], observations],
+  ] as const) {
+    for (const id of ids) if (instance.getLayer(id)) instance.setLayoutProperty(id, 'visibility', !visibility || visible ? 'visible' : 'none')
+  }
+})
+
+watch([map, () => props.visibility, tilted], ([instance, visibility, tilt]) => {
+  const pitch = visibility && tilt ? 48 : 0
+  if (instance && instance.getPitch() !== pitch) instance.easeTo({ pitch, duration: 300 })
+})
+watch(() => props.active, (active) => { if (!active) visibilityOpen.value = false })
+watch(() => props.visibility, (visibility) => { if (!visibility) visibilityOpen.value = false })
+watch([map, () => props.selecting], ([instance, selecting]) => {
+  if (instance) instance.getCanvas().style.cursor = selecting ? 'crosshair' : ''
+})
+
 watch([map, () => props.data, () => props.bounds, () => props.offset, () => props.roadOffset, () => props.route, bearing,
-  () => props.deadlineTime, () => props.deadlineNode], () => {
+  () => props.deadlineTime, () => props.deadlineNode, () => props.visibility], () => {
   map.value?.getSource<GeoJSONSource>(forecastSource)?.setData(
-    mapFeatures(props.data, props.offset, props.route, props.bounds, bearing.value, props.roadOffset, props.deadlineTime, props.deadlineNode),
+    mapFeatures(props.data, props.offset, props.route, props.data ? undefined : props.bounds, bearing.value,
+      props.roadOffset, props.deadlineTime, props.deadlineNode, props.visibility),
   )
 })
 
 const forecastBounds = computed(() => props.data?.manifest.bounds ?? props.bounds)
-watch([map, () => props.active, forecastBounds, () => props.route, routeUp], ([instance, active, bounds, route, follow], previous) => {
+watch([map, () => props.active, forecastBounds, () => props.route, routeUp, visibilityPanel], ([instance, active, bounds, route, follow, panel], previous) => {
   if (!instance || !active) return
-  if (!previous[1]) instance.resize()
+  instance.resize()
   const origin = route?.coordinates[0]
   if (props.navigation && route && origin) {
     const routeBounds = new LngLatBounds(origin, origin)
-    for (const position of route.coordinates) {
-      routeBounds.extend(position)
-      routeBounds.extend([2 * origin[0] - position[0], Math.max(-90, Math.min(90, 2 * origin[1] - position[1]))])
+    for (const position of route.coordinates) routeBounds.extend(position)
+    if (mockMode) {
+      for (const { geometry } of currentHazards.value) {
+        const positions = geometry.type === 'Polygon' ? geometry.coordinates.flat() : geometry.coordinates.flat(2)
+        for (const position of positions) routeBounds.extend([position[0]!, position[1]!])
+      }
     }
     const heading = follow ? bearing.value ?? 0 : 0
     const rotationChanged = previous[4] !== follow && previous[3] === route
-    const camera = instance.cameraForBounds(routeBounds, { bearing: heading, padding: 40, maxZoom: 15 })
-    instance.easeTo({ center: origin, bearing: heading, zoom: rotationChanged ? instance.getZoom() : camera?.zoom ?? 13,
-      duration: rotationChanged ? 300 : 0 })
+    const width = instance.getContainer().clientWidth
+    const padding = { top: 70, bottom: 64, left: 48, right: width >= 740 ? Math.min(width * .35, 640) : 70 }
+    const camera = instance.cameraForBounds(routeBounds, { bearing: heading, padding, maxZoom: 15.5 })
+    instance.easeTo({ ...camera, bearing: heading, duration: rotationChanged ? 300 : 0 })
+  } else if (bounds && props.visibility && props.data) {
+    const detail = new LngLatBounds()
+    for (const item of props.data.layers) {
+      if (item.role === 'hazard_forecast') {
+        for (const { geometry } of item.features) {
+          const positions = geometry.type === 'Polygon' ? geometry.coordinates.flat() : geometry.coordinates.flat(2)
+          for (const position of positions) detail.extend([position[0]!, position[1]!])
+        }
+      }
+      if (item.role === 'evacuation_points') {
+        for (const point of item.features) detail.extend([point.geometry.coordinates[0]!, point.geometry.coordinates[1]!])
+      }
+    }
+    for (const position of route?.coordinates ?? []) detail.extend(position)
+    const height = instance.getContainer().clientHeight
+    const bottom = Math.min(height * .62, panel?.offsetHeight ?? 0) + 24
+    instance.fitBounds(detail.isEmpty() ? bounds : detail, { padding: { top: 36, right: 52, bottom, left: 52 }, maxZoom: 15, duration: 0 })
   } else if (bounds) {
     instance.fitBounds(bounds, { padding: 32, maxZoom: 14, duration: 0 })
   }
 }, { flush: 'post' })
 
-watch([map, () => props.data, () => props.destination], ([instance, data, destination], _, onCleanup) => {
+watch([map, currentHazards, showHazard, () => props.visibility], ([instance, hazards, hazardVisible, visibility], _, onCleanup) => {
+  if (!instance || !hazards.length || (visibility && !hazardVisible)) return
+  const geometry = hazards[0]!.geometry
+  const ring = geometry.type === 'Polygon' ? geometry.coordinates[0] : geometry.coordinates[0]?.[0]
+  if (!ring?.length) return
+  const bounds = new LngLatBounds()
+  for (const point of ring) bounds.extend([point[0]!, point[1]!])
+  const tag = document.createElement('span')
+  tag.className = 'map-hazard-tag'
+  tag.textContent = tr('Fire zone')
+  const marker = new Marker({ element: tag, anchor: 'bottom', offset: [0, props.navigation ? -4 : -27] })
+    .setLngLat(bounds.getCenter()).addTo(instance)
+  onCleanup(() => marker.remove())
+})
+
+watch([map, () => props.route], ([instance, route]) => {
+  if (!instance || !props.navigation) return
+  for (const id of ['road-clock', 'observation-point', 'observation-area']) {
+    instance.setLayoutProperty(id, 'visibility', route ? 'none' : 'visible')
+  }
+})
+
+watch([map, () => props.data, () => props.destination, () => props.visibility && !showRoads.value],
+  ([instance, data, destination, roadsHidden], _, onCleanup) => {
   if (!instance) return
   const markers: Marker[] = []
   onCleanup(() => markers.forEach((marker) => marker.remove()))
@@ -69,10 +190,11 @@ watch([map, () => props.data, () => props.destination], ([instance, data, destin
     const tag = document.createElement('span')
     tag.className = 'map-destination-tag'
     tag.textContent = destination.name
-    markers.push(new Marker({ element: tag, anchor: 'bottom-left', offset: [4, -4] })
+    const narrow = instance.getContainer().clientWidth < 740
+    markers.push(new Marker({ element: tag, anchor: narrow ? 'bottom' : 'bottom-left', offset: narrow ? [0, -8] : [4, -4] })
       .setLngLat(destination.position.coordinates).addTo(instance))
   }
-  if (!props.dark || props.navigation) return
+  if (!props.dark || props.navigation || roadsHidden) return
   const roads = data?.layers.find((layer) => layer.role === 'road_clock')?.features
     .filter(({ properties }) => properties.hazard_arrival_time !== null)
     .sort((a, b) => (a.properties.seconds_to_hazard ?? 0) - (b.properties.seconds_to_hazard ?? 0))
@@ -94,14 +216,65 @@ watch([map, () => props.data, () => props.destination], ([instance, data, destin
 
 <template>
   <div class="forecast-map" :class="{ 'forecast-map--dark': darkMap }">
-    <MapView :label="label" :offline="mockMode" :dark="darkMap" :centered="navigation && Boolean(route)" @ready="ready" />
+    <MapView :label="label" :dark="darkMap" :centered="navigation && Boolean(route) && !selecting" @ready="ready" />
+    <template v-if="map && visibility">
+      <button ref="visibility-trigger" type="button" class="map-visibility-trigger" :aria-expanded="visibilityOpen" aria-controls="operator-visibility"
+        @click="visibilityOpen = !visibilityOpen"><i class="map-eye" aria-hidden="true" /> {{ tr('Visibility') }}</button>
+      <section v-if="visibilityOpen" id="operator-visibility" ref="visibility-panel" class="map-visibility" aria-labelledby="visibility-heading"
+        @keydown.esc.stop="closeVisibility">
+        <header>
+          <h2 id="visibility-heading"><i class="map-eye" aria-hidden="true" /> {{ tr('Visibility') }}</h2>
+          <button type="button" :aria-label="tr('Close visibility')" @click="closeVisibility">×</button>
+        </header>
+        <div class="map-visibility-columns">
+          <section>
+            <h3>{{ tr('Map') }}</h3>
+            <div class="map-view-mode" role="group" :aria-label="tr('Map view')">
+              <button type="button" :aria-pressed="!tilted" @click="tilted = false">2D</button>
+              <button type="button" :aria-pressed="tilted" @click="tilted = true">3D</button>
+            </div>
+            <label v-if="hazardLayer" class="visibility-switch">{{ tr('Forecast hazard') }}<input v-model="showHazard" type="checkbox" /></label>
+            <label v-if="hasObservations" class="visibility-switch">{{ tr('Observations') }}<input v-model="showObservations" type="checkbox" /></label>
+            <template v-if="manifest">
+              <label class="map-frame">{{ tr('Forecast frame') }} · {{ frameTime }} UTC
+                <input type="range" min="0" :max="manifest.forecast_horizon_s" :step="manifest.forecast_step_s" :value="offset"
+                  @input="playing = false; emit('frame', Number(($event.target as HTMLInputElement).value))" />
+              </label>
+              <div class="visibility-playback">
+                <button type="button" @click="togglePlayback">{{ tr(playing ? 'Pause' : 'Play') }}</button>
+                <div class="map-view-mode" role="group" :aria-label="tr('Playback speed')">
+                  <button v-for="rate in [1, 2, 4]" :key="rate" type="button" :aria-pressed="speed === rate" @click="speed = rate">{{ rate }}×</button>
+                </div>
+              </div>
+            </template>
+          </section>
+          <section>
+            <h3>{{ tr('Roads') }}</h3>
+            <label v-if="hasRoads" class="visibility-switch">{{ tr('Road Clock') }}<input v-model="showRoads" type="checkbox" /></label>
+            <p v-else>{{ tr('Road Clock data is unavailable for this forecast.') }}</p>
+            <ul v-if="hasRoads && showRoads">
+              <li v-for="{ color, label: description } in roadLegend" :key="description">
+                <i :style="{ backgroundColor: color }" aria-hidden="true" />{{ tr(description) }}
+              </li>
+            </ul>
+          </section>
+          <section>
+            <h3>{{ tr('Evacuation') }}</h3>
+            <label v-if="hasDestinations" class="visibility-switch">{{ tr('Evacuation points') }}<input v-model="showDestinations" type="checkbox" /></label>
+            <label v-if="route" class="visibility-switch">{{ tr('Driving route') }}<input v-model="showRoute" type="checkbox" /></label>
+            <ul v-if="route && showRoute"><li><i class="operator-route-swatch" aria-hidden="true" />{{ tr('By car') }}</li></ul>
+            <p v-if="!hasDestinations && !route">{{ tr('No route or evacuation points are available.') }}</p>
+          </section>
+        </div>
+      </section>
+    </template>
+    <button v-if="map && selecting" type="button" class="route-orientation" @click="selectCenter">{{ tr('Use map center') }}</button>
     <template v-if="map && darkMap">
-      <button v-if="navigation && bearing !== undefined" type="button" class="route-orientation"
+      <button v-if="navigation && bearing !== undefined && !selecting" type="button" class="route-orientation"
         :aria-label="tr('Orient to the initial route segment')" :aria-pressed="routeUp" @click="routeUp = !routeUp">
         {{ tr(routeUp ? 'Route start up' : 'North up') }}
       </button>
-      <span v-if="navigation && bearing !== undefined" class="map-origin-tag">{{ tr('Start') }}</span>
-      <ul v-if="route || hasHazard" class="route-map-key" :aria-label="tr('Map layers')">
+      <ul v-if="navigation && (route || hasHazard)" class="route-map-key" :aria-label="tr('Map layers')">
         <li v-if="route"><i class="route-swatch" aria-hidden="true" /> {{ tr('Driving route') }}</li>
         <li v-if="hasHazard"><i class="hazard-swatch" aria-hidden="true" /> {{ tr('Forecast hazard') }}</li>
       </ul>
@@ -112,6 +285,80 @@ watch([map, () => props.data, () => props.destination], ([instance, data, destin
 
 <style scoped>
 .forecast-map--dark { position: relative; }
+.map-visibility-trigger, .map-visibility button {
+  min-height: 38px;
+  padding: .35rem .65rem;
+  border: 1px solid #5d7b90;
+  border-radius: .65rem;
+  color: #f3f8ff;
+  background: #102536;
+  font: inherit;
+  font-weight: 700;
+  cursor: pointer;
+}
+.map-visibility-trigger { position: absolute; top: .65rem; right: 3.25rem; display: flex; gap: .55rem; align-items: center; }
+.map-eye { display: inline-grid; place-items: center; width: 1.3em; height: .75em; border: 2px solid currentColor; border-radius: 80% 20%; transform: rotate(42deg); }
+.map-eye::after { content: ''; width: .28em; height: .28em; border-radius: 100%; background: currentColor; }
+.map-visibility {
+  position: absolute;
+  z-index: 2;
+  inset: auto 0 0;
+  max-height: 68%;
+  overflow: auto;
+  padding: .85rem clamp(.8rem, 3vw, 2.5rem) 1.25rem;
+  color: #f2f8ff;
+  background: linear-gradient(160deg, #162f40f8, #071a27fd 70%);
+  border: 1px solid #456479;
+  border-radius: 1.3rem 1.3rem 0 0;
+  box-shadow: 0 -.6rem 2.5rem #010a137d;
+}
+.map-visibility::before { content: ''; position: absolute; top: .55rem; left: 50%; width: 3.75rem; height: .32rem; transform: translateX(-50%); border-radius: 1rem; background: #8094a3; }
+.map-visibility h2, .map-visibility h3, .map-visibility p { margin: 0; }
+.map-visibility h3 { font-size: 1.2rem; }
+.map-visibility p { color: #b9cad8; }
+.map-visibility header { display: flex; align-items: center; justify-content: space-between; gap: 1rem; }
+.map-visibility header h2 { display: flex; align-items: center; gap: .6rem; font-size: 1.4rem; }
+.map-visibility header button { min-width: 42px; font-size: 1.55rem; line-height: 1; border: 0; background: transparent; }
+.map-visibility-columns { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); margin-top: .45rem; }
+.map-visibility-columns section { min-width: 0; display: grid; align-content: start; gap: .35rem; padding-inline: clamp(.8rem, 2.5vw, 2.4rem); }
+.map-visibility-columns section + section { border-left: 1px solid #4b6376; }
+.map-visibility-columns section:first-child { padding-left: 0; }
+.map-visibility-columns section:last-child { padding-right: 0; }
+.map-visibility-columns :is(label, li) { display: flex; align-items: center; gap: .65rem; }
+.map-visibility-columns label { min-height: 38px; cursor: pointer; }
+.visibility-switch { justify-content: space-between; border-bottom: 1px solid #41586c; }
+.visibility-switch input {
+  appearance: none;
+  width: 2.65rem;
+  height: 1.4rem;
+  padding: .1rem;
+  display: flex;
+  align-items: center;
+  justify-content: start;
+  flex: none;
+  border: 1px solid #678499;
+  border-radius: 1rem;
+  background: #304b5f;
+  cursor: pointer;
+}
+.visibility-switch input::before { content: ''; width: 1.05rem; height: 1.05rem; border-radius: 50%; background: #fff; }
+.visibility-switch input:checked { justify-content: end; background: #32d97a; border-color: #5ff997; }
+.map-frame { flex-wrap: wrap; }
+.map-frame input { flex-basis: 100%; width: 100%; accent-color: #199bff; }
+.visibility-playback { display: flex; gap: .45rem; }
+.visibility-playback .map-view-mode { flex: 1; }
+.map-visibility-columns ul { display: grid; gap: .55rem; margin: .25rem 0 0; padding: 0; list-style: none; }
+.map-visibility-columns li i { flex: 0 0 clamp(2.25rem, 7vw, 6rem); height: .45rem; border-radius: 1rem; }
+.operator-route-swatch { background: #61daf7; }
+.map-view-mode { display: flex; overflow: hidden; border: 1px solid #698394; border-radius: .65rem; }
+.map-view-mode button { flex: 1; border: 0; border-radius: 0; }
+.map-view-mode button + button { border-left: 1px solid #4a6376; }
+.map-view-mode button[aria-pressed="true"] { background: #0788eb; }
+@media (max-width: 720px) {
+  .map-visibility-columns { grid-template-columns: 1fr; gap: .65rem; }
+  .map-visibility-columns section { padding: .45rem 0 0; }
+  .map-visibility-columns section + section { border: 0; border-top: 1px solid #4b6376; }
+}
 .forecast-map--dark .scenario-extent-key { background: #142027; color: #eef4f5; border: 1px solid #40525a; border-radius: .5rem; }
 .route-orientation, .route-map-key {
   position: absolute;
@@ -124,12 +371,12 @@ watch([map, () => props.data, () => props.destination], ([instance, data, destin
 }
 .route-orientation { top: .65rem; left: .65rem; min-height: 44px; padding: .45rem .75rem; cursor: pointer; }
 .route-orientation[aria-pressed='true'] { border-color: #62f5cb; }
-.route-map-key { bottom: .45rem; left: .55rem; display: flex; flex-wrap: wrap; gap: .2rem .65rem; list-style: none; padding: .25rem .5rem; font-size: .75rem; }
+.route-map-key { bottom: 2.25rem; left: .55rem; display: flex; flex-wrap: wrap; gap: .2rem .65rem; list-style: none; padding: .25rem .5rem; font-size: .75rem; }
 .route-map-key li { display: flex; align-items: center; gap: .5rem; }
 .route-map-key i { display: inline-block; width: 1.15rem; height: .45rem; border-radius: .15rem; }
 .route-swatch { background: #62f5cb; }
 .hazard-swatch { background: repeating-linear-gradient(135deg, #ff5148 0 2px, #3d2424 2px 5px); }
-.map-origin-tag, :deep(.map-road-time), :deep(.map-destination-tag) {
+:deep(.map-road-time), :deep(.map-destination-tag), :deep(.map-hazard-tag) {
   border: 1px solid #9aabad;
   border-radius: .35rem;
   background: #141b1df2;
@@ -139,10 +386,10 @@ watch([map, () => props.data, () => props.destination], ([instance, data, destin
   font-weight: 700;
   line-height: 1.25;
 }
-.map-origin-tag { position: absolute; top: calc(50% - 2.3rem); left: 50%; transform: translateX(-50%); pointer-events: none; }
 :deep(.map-road-time) { border-color: #ffc924; color: #ffc924; font-variant-numeric: tabular-nums; }
-:deep(.map-destination-tag) { max-width: min(42vw, 13rem); border-color: #62f5cb; color: #aeffe2; overflow-wrap: anywhere; }
+:deep(.map-destination-tag) { max-width: min(48vw, 17rem); border: 2px solid #62f5cb; color: #a4ffe8; padding: .3rem .53rem; font-size: clamp(.8rem, 1.5vw, 1.35rem); overflow-wrap: anywhere; }
 :deep(.map-destination-tag::before) { content: '⚑'; margin-inline-end: .25rem; }
+:deep(.map-hazard-tag) { padding: .23rem .6rem; font-size: clamp(.8rem, 1.4vw, 1.35rem); background: #671914; border: 1.5px solid #ff6256; color: #fff5f2; }
 
 .scenario-extent-key {
   position: absolute;

@@ -7,6 +7,7 @@ import { frameForDeparture } from '../map/forecastFrame'
 import ForecastMap from '../map/ForecastMap.vue'
 import ForecastDetails from '../map/ForecastDetails.vue'
 import ModeStatus from '../shared/ModeStatus.vue'
+import ScenarioNotice from '../shared/ScenarioNotice.vue'
 import StatusMessage from '../shared/StatusMessage.vue'
 import { mockMode } from '../shared/mode'
 import { atOffset, formatUtc, fromUtcInput } from '../shared/time'
@@ -21,7 +22,7 @@ import { useOperator } from './useOperator'
 const {
   scenarios, scenarioId, scenario, incident, forecast, offset, jobId, jobStatus, loadingScenarios,
   loadingScenario, busy, polling, listError, scenarioError, actionError, fetchScenarios, selectScenario,
-  createIncident, startForecast, retryPolling, refresh, stopPolling,
+  createIncident, loadTrainingIncident, startForecast, retryPolling, refresh, stopPolling,
 } = useOperator()
 const incidentHeading = useTemplateRef('incident-heading')
 type Workspace = 'map' | 'roads' | 'scenario' | 'incident' | 'forecast' | 'layers' | 'analysis' | 'comparison' | 'alerts'
@@ -38,6 +39,7 @@ const comparedRoute = shallowRef<LineString>()
 const comparedDeparture = ref('')
 const showComparedRoute = computed(() => workspace.value === 'map' && comparedRoute.value && comparedDeparture.value
   && forecast.value && frameForDeparture(forecast.value.manifest, comparedDeparture.value) === offset.value)
+const hasDeadlines = computed(() => forecast.value?.layers.some(({ role }) => role === 'evacuation_deadlines'))
 const roadOffset = computed(() => {
   const time = deadlineTime.value ?? (showComparedRoute.value ? comparedDeparture.value : undefined)
   return time && forecast.value
@@ -45,7 +47,7 @@ const roadOffset = computed(() => {
 })
 
 watch(() => incident.value?.incident_id, async (id) => {
-  if (!id) return
+  if (!id || (mockMode && loadingScenario.value)) return
   workspace.value = 'incident'
   await nextTick()
   incidentHeading.value?.focus({ preventScroll: true })
@@ -115,18 +117,20 @@ function openComparedRoute() {
 <template>
   <div class="operator-console">
     <header class="operator-header">
-      <h1>WHICH WAY <span>/ {{ tr('Operator') }}</span></h1>
+      <button type="button" class="operator-situations" :aria-pressed="workspace === 'scenario'" @click="workspace = 'scenario'">
+        <span aria-hidden="true">◇</span> {{ tr('Situations') }}
+      </button>
       <label v-if="scenarios.length" class="operator-scenario">
         <span class="operator-sr">{{ tr('Scenario') }}</span>
         <select v-model="scenarioId" :disabled="busy">
           <option v-for="item in scenarios" :key="item.scenario_id" :value="item.scenario_id">
-            {{ item.scenario_type === 'synthetic' && scenarios.length === 1 ? tr('Training scenario') : item.name }}
+            {{ item.scenario_type === 'synthetic' && scenarios.length === 1 ? tr('Situation') : item.name }}
           </option>
         </select>
       </label>
+      <h1>WHICH WAY <span>/ {{ tr('Operator') }}</span></h1>
+      <p v-if="scenario?.scenario_type === 'synthetic'" class="operator-mode">{{ tr('Training simulation') }}</p>
       <nav class="operator-actions" :aria-label="tr('Workspaces')">
-        <button type="button" :aria-pressed="workspace === 'map'" @click="workspace = 'map'">{{ tr('Map') }}</button>
-        <button type="button" :aria-pressed="workspace === 'roads'" @click="workspace = 'roads'">Road Clock</button>
         <label class="operator-tool-picker" :class="{ 'operator-tool-picker--active': selectedTool }">
           <span class="operator-sr">{{ tr('Operator tools') }}</span>
           <select :value="selectedTool" @change="selectTool">
@@ -134,44 +138,39 @@ function openComparedRoute() {
             <option value="scenario">{{ tr('Scenario and data') }}</option>
             <option v-if="incident" value="forecast">{{ tr('Start forecast') }}</option>
             <option v-if="forecast" value="layers">{{ tr('Forecast layers') }}</option>
-            <option v-if="incident" value="analysis">Map дедлайнів</option>
+            <option v-if="hasDeadlines" value="analysis">{{ tr('Deadline map') }}</option>
             <option v-if="forecast && scenario" value="comparison">{{ tr('Route comparison') }}</option>
-            <option v-if="scenario && (incident || mockMode)" value="alerts">Galileo EWSS</option>
+            <option v-if="scenario" value="alerts">Galileo EWSS</option>
           </select>
         </label>
+        <button type="button" :aria-pressed="workspace === 'map'" @click="workspace = 'map'">{{ tr('Map') }}</button>
+        <button type="button" :aria-pressed="workspace === 'roads'" @click="workspace = 'roads'">Road Clock</button>
         <button v-if="incident" type="button" :aria-pressed="workspace === 'incident'" @click="workspace = 'incident'">{{ tr('Incident') }}</button>
       </nav>
-      <button v-if="scenario && !incident" type="button" class="operator-primary" :disabled="busy" @click="openIncident">{{ tr('Create incident') }}</button>
-      <ModeStatus @retry="fetchScenarios" />
+      <button v-if="scenario && !incident" type="button" class="operator-primary" :disabled="busy || loadingScenario" @click="openIncident">{{ tr('Create incident') }}</button>
+      <ModeStatus v-if="!mockMode" @retry="fetchScenarios" />
       <LanguageSwitch />
+      <a class="operator-exit" href="/" :aria-label="tr('Exit operator workspace')">{{ tr('Exit') }}</a>
     </header>
 
     <main class="operator-main" :class="{ 'operator-main--map': mapWorkspace }">
-      <div v-show="mapWorkspace" class="operator-overview"
-        :class="{ 'operator-overview--forecast': forecast, 'operator-overview--deadlines': workspace === 'analysis' }">
-        <aside class="operator-sidebar">
-          <DeadlinePanel v-if="workspace === 'analysis'" v-model="deadlineNode"
+      <div v-show="mapWorkspace" class="operator-overview" :class="{ 'operator-overview--deadlines': workspace === 'analysis' }">
+        <aside v-if="workspace === 'analysis'" class="operator-sidebar">
+          <DeadlinePanel v-model="deadlineNode"
             :forecast="forecast" :time="deadlineTime" :error="deadlineError" @time="setDeadlineTime" />
-          <template v-else>
-            <div v-if="scenario" class="operator-alert">
-              <span class="operator-alert-icon" aria-hidden="true">⚠</span>
-              <div>
-                <strong>{{ tr('Wildfire') }}</strong>
-                <span>{{ scenario.scenario_type === 'synthetic' ? tr('Training scenario') : scenario.name }}</span>
-              </div>
-            </div>
-            <button v-else type="button" class="operator-link" @click="workspace = 'scenario'">{{ tr('Open scenario catalog') }}</button>
-            <OperatorRoadClock :forecast="forecast" :offset="offset" compact />
-            <p v-if="showComparedRoute">Adaptive departure · {{ formatUtc(comparedDeparture) }}</p>
-          </template>
         </aside>
         <ForecastMap class="operator-map" :label="tr('Operator map')" :bounds="scenario?.bounds" :data="forecast"
           :offset="offset" :road-offset="roadOffset" :active="mapWorkspace" :route="showComparedRoute ? comparedRoute : undefined"
-          :deadline-time="deadlineTime" :deadline-node="deadlineNode" @select-deadline="deadlineNode = $event" dark />
-        <p v-if="scenario" class="operator-map-label">{{ scenario.name }}</p>
+          :deadline-time="deadlineTime" :deadline-node="deadlineNode" :visibility="workspace === 'map'"
+          @select-deadline="deadlineNode = $event" @frame="changeFrame" dark />
+        <div v-if="scenario" class="operator-map-label">
+          {{ scenario.name }}
+          <small v-if="showComparedRoute">{{ tr('Adaptive departure') }} · {{ formatUtc(comparedDeparture) }}</small>
+        </div>
+        <ScenarioNotice :notice-key="mapWorkspace && scenario && (forecast || scenario.scenario_type === 'synthetic') ? scenario.scenario_id : undefined"
+          :message="tr(scenario?.scenario_type === 'synthetic' ? 'Wildfire training scenario' : 'Wildfire forecast')" />
       </div>
-      <div v-show="mapWorkspace || workspace === 'roads'" class="operator-timeline"
-        :class="{ 'operator-timeline--overview': mapWorkspace }">
+      <div v-show="workspace === 'roads'" class="operator-timeline">
         <OperatorRoadClock :forecast="forecast" :offset="offset" @update:offset="changeFrame" />
       </div>
 
@@ -185,6 +184,8 @@ function openComparedRoute() {
           </button>
           <button v-if="scenarioError" type="button" @click="selectScenario">{{ tr('Retry scenario') }}</button>
           <ScenarioDetails v-if="scenario" :scenario="scenario" />
+          <button v-if="scenario?.scenario_type === 'synthetic' && !incident" type="button" :disabled="busy || loadingScenario"
+            @click="loadTrainingIncident">{{ tr('Load published training forecast') }}</button>
           <StatusMessage v-if="!incident" :loading="busy" :error="actionError" />
         </section>
 
@@ -220,14 +221,14 @@ function openComparedRoute() {
           lock-frame operator :frame-label="tr('Selected forecast frame')" />
         <RouteComparison v-if="forecast && scenario" v-show="workspace === 'comparison'" :key="forecast.manifest.forecast_id"
           :forecast="forecast" :scenario="scenario" @route="setComparedRoute" @show-map="openComparedRoute" />
-        <AlertForm v-if="scenario && (incident || mockMode)" v-show="workspace === 'alerts'"
+        <AlertForm v-if="scenario" v-show="workspace === 'alerts'"
           :key="forecast?.manifest.forecast_id ?? (incident?.incident_id || scenario.scenario_id)"
           :scenario-id="scenario.scenario_id" :incident-id="incident?.incident_id"
           :bounds="forecast?.manifest.bounds ?? scenario.bounds"
           :reference-time="forecast?.manifest.forecast_reference_time ?? scenario.reference_time" />
       </div>
     </main>
-    <footer :class="{ 'operator-footer--demo': mockMode }">{{ tr('Experimental decision-support prototype. Follow official instructions from emergency services.') }}</footer>
+    <footer>{{ tr(mockMode ? 'Training scenario · Synthetic test data' : 'Experimental decision-support prototype.') }}</footer>
   </div>
 </template>
 
