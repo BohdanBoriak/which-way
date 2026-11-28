@@ -59,7 +59,7 @@ def audit(storage: Path) -> dict:
                 "error_code": error.code, "reason": is_valid_reason(geometry).split("[", 1)[0],
             }
 
-    scenario = load_scenarios(storage).get("emsr435")
+    scenario = load_scenarios(storage).get("scenario_emsr435")
     wind_coverage_verified = False
     if scenario is not None:
         inputs = scenario.inputs
