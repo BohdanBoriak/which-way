@@ -5,13 +5,14 @@ The public Citizen location screen is available at `/` and `/citizen`. Incident 
 enforce authentication.
 
 The location screen uses browser geolocation over HTTPS (or trusted localhost) and supports manual map
-selection. It holds the selected coordinates in memory. Location assessment stays unavailable until an
-approved backend endpoint exists.
+selection. It keeps coordinates in memory and sends each selected position to
+`POST /api/location/assessment`. Nearby NASA FIRMS thermal anomalies appear as separate map markers
+with source and acquisition details. Unconfirmed coverage can leave hazards undetected.
 
-To enable `/demo` for a live build, set `VITE_DEMO_INCIDENT_ID` to the ID of a published **synthetic**
-incident before running Vite or building the frontend. The demo uses that incident's backend forecast,
-prepared starting point and route API. Without a configured ID, the entry explains how to obtain a
-training-incident link from an operator. The linked Citizen flow continues to work independently.
+The live `/demo` page discovers a **synthetic** incident through `GET /api/demo` at runtime.
+`/demo?incident_id=…` opens the specified training incident directly. Both use the backend's published
+forecast. With `route_data_available: false`, the discovered exercise omits route controls.
+If no exercise is available, the page directs the visitor to an operator-provided demonstration link.
 
 ## Run the synthetic demonstration
 
