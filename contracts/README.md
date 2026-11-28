@@ -38,3 +38,14 @@ Frontend integration for `frontend/src/citizen/locationAssessment.ts`:
 - Build the request from `LocationSelection`: `position: { type: 'Point', coordinates }` in `[longitude, latitude]` order, `source` unchanged, `accuracy_m: accuracy ?? null`, and `observed_at: new Date(timestamp).toISOString()` (UTC with `Z`). Staleness (older than 15 minutes) and accuracy (missing or above 5000 m) checks apply only to `geolocation`.
 - Keep the snake_case `status` values of the current TypeScript union and add `'nearby_observations'`. Map `incident_id` to `incidentId` for `active_hazard`. Carry `reason`, `observations`, `observation_count`, `search_radius_m` and `observation_data.attribution` where the screen shows them.
 - Treat an HTTP error, a network failure or an unknown status as `unavailable`. Never infer `no_known_hazards` on the client.
+
+## Demonstration discovery
+
+`GET /api/demo` (`getDemo`, tag `Demonstration`) reports which training incident the demonstration interface should open. It always returns HTTP 200 with `Cache-Control: no-store`; every field is present and absent values are `null`. Only incidents of `synthetic` scenarios qualify, and the request never creates incidents or starts forecasts. `selection: configured` means the incident is pinned by the server variable `WHICH_WAY_DEMO_INCIDENT_ID`; `latest_completed` means the newest active synthetic incident whose forecast completed and passed artifact integrity checks. `unavailable` carries a `reason` and null identifiers. Training data must never be presented as live hazard information. Selection rules and operator steps: [demonstration API](../docs/DEMO_API.md).
+
+Frontend integration for `frontend/src/citizen/demoIncident.ts`:
+
+- `resolveConfiguredDemo()` (which in open PR #18 returns `VITE_DEMO_INCIDENT_ID`) should call `GET /api/demo` and use `incident_id` when `status` is `available`. A build-time variable is then unnecessary.
+- Keep the `/demo?incident_id=` override; it takes precedence over discovery.
+- Treat an HTTP error, a network failure, an unknown status or `unavailable` as no demonstration available.
+- Always show the training labels on demonstration screens, whichever way the incident was found.

@@ -23,6 +23,7 @@ from app.config import (
 from app.engines.contracts import Engines
 from app.engines.detection import detect
 from app.engines.forecast import forecast
+from app.demo import DemoConfiguration, configured_demo_incident, resolve_demo
 from app.engines.road_clock import plan
 from app.forecasts.models import ErrorDetail, ForecastAccepted, ForecastStatus, StartForecast
 from app.forecasts.orchestrator import ForecastOrchestrator, WorkerUnavailable
@@ -229,6 +230,18 @@ def create_app(
                 "explanation": explanation.model_dump(mode="json", exclude_none=True),
             }, headers={"Cache-Control": "no-store"})
         return result
+
+    demo_incident = configured_demo_incident()
+
+    @app.get("/api/demo", operation_id="getDemo", tags=["Demonstration"], responses={
+        200: {"headers": {"Cache-Control": {"required": True, "schema": {"type": "string", "const": "no-store"}}}},
+    })
+    def get_demo(response: Response) -> DemoConfiguration:
+        response.headers["Cache-Control"] = "no-store"
+        return resolve_demo(
+            demo_incident, scenes=scenes, active=store.list_active, get=store.get, status=orchestrator.status,
+            route_data=lambda forecast_id: jobs.load_road_clock(forecast_id) is not None,
+        )
 
     def current_hazard(command: LocationAssessmentRequest, now: datetime) -> HazardMatch | None:
         """Match the position against published forecasts of active incidents from current scenarios only."""

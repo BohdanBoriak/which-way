@@ -730,6 +730,36 @@
           "message": "The position time lies in the future."
         }
       }
+    },
+    "demo_available": {
+      "operation_id": "getDemo",
+      "status": 200,
+      "response": {
+        "status": "available",
+        "reason": null,
+        "demonstration_only": true,
+        "selection": "latest_completed",
+        "scenario_id": "scenario_demo_01",
+        "incident_id": "incident_demo_01",
+        "forecast_id": "forecast_demo_01",
+        "manifest_url": "/data/forecasts/forecast_demo_01/manifest.json",
+        "route_data_available": true
+      }
+    },
+    "demo_unavailable": {
+      "operation_id": "getDemo",
+      "status": 200,
+      "response": {
+        "status": "unavailable",
+        "reason": "not_configured",
+        "demonstration_only": true,
+        "selection": "latest_completed",
+        "scenario_id": null,
+        "incident_id": null,
+        "forecast_id": null,
+        "manifest_url": null,
+        "route_data_available": false
+      }
     }
   }
 }

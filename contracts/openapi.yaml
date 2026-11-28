@@ -14,6 +14,7 @@ tags:
   - name: Forecasts
   - name: Routing
   - name: Location
+  - name: Demonstration
   - name: Galileo EWSS
   - name: SOS (P1)
 paths:
@@ -200,6 +201,28 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/LocationAssessment' }
         '422': { $ref: '#/components/responses/InvalidRequest' }
+        default: { $ref: '#/components/responses/Error' }
+  /api/demo:
+    get:
+      tags: [Demonstration]
+      operationId: getDemo
+      summary: Discover the published training incident for the demonstration interface
+      description: |
+        Read-only discovery of a training incident for the demonstration interface. Only incidents of
+        synthetic (training) scenarios qualify; current and historical scenarios are never selected. A public
+        GET never creates incidents or starts forecasts. When the server sets WHICH_WAY_DEMO_INCIDENT_ID, that
+        incident is pinned (selection configured). Otherwise the newest active synthetic incident whose
+        forecast completed and passed artifact integrity checks is selected (selection latest_completed).
+        Absence of a usable incident returns 200 with status unavailable and a reason. Training data must never
+        be presented as live hazard information.
+      responses:
+        '200':
+          description: Demonstration availability, including an explicit unavailable outcome with a reason.
+          headers:
+            Cache-Control: { $ref: '#/components/headers/NoStore' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/DemoConfiguration' }
         default: { $ref: '#/components/responses/Error' }
   /api/alerts/encode:
     post:
@@ -837,6 +860,113 @@ components:
           then:
             properties:
               reason: { enum: [provider_unavailable, live_observations_disabled, assessment_failed] }
+    DemoReason:
+      type: string
+      enum:
+        - not_configured
+        - configured_id_invalid
+        - configured_incident_not_found
+        - configured_incident_not_synthetic
+        - forecast_not_completed
+      description: |
+        not_configured: no incident is pinned and no active synthetic incident has a completed,
+        integrity-checked forecast. configured_id_invalid: WHICH_WAY_DEMO_INCIDENT_ID is not a valid
+        identifier. configured_incident_not_found: the pinned incident does not exist.
+        configured_incident_not_synthetic: the pinned incident does not belong to a synthetic scenario.
+        forecast_not_completed: the pinned incident has no completed, integrity-checked forecast.
+    DemoConfiguration:
+      type: object
+      description: |
+        Training incident for the demonstration interface. Only synthetic (training) scenarios qualify.
+        Training data must never be presented as live hazard information.
+      required:
+        - status
+        - reason
+        - demonstration_only
+        - selection
+        - scenario_id
+        - incident_id
+        - forecast_id
+        - manifest_url
+        - route_data_available
+      properties:
+        status:
+          type: string
+          enum: [available, unavailable]
+          description: available when a synthetic incident with a completed, integrity-checked forecast was found.
+        reason:
+          description: Null when available.
+          oneOf:
+            - $ref: '#/components/schemas/DemoReason'
+            - type: 'null'
+        demonstration_only: { type: boolean, const: true }
+        selection:
+          type: string
+          enum: [configured, latest_completed]
+          description: |
+            configured: the incident is pinned by the server environment variable WHICH_WAY_DEMO_INCIDENT_ID.
+            latest_completed: the newest active synthetic incident whose forecast completed and passed artifact
+            integrity checks.
+        scenario_id:
+          description: Synthetic scenario of the selected incident. Null when unavailable.
+          oneOf:
+            - $ref: '#/components/schemas/EntityId'
+            - type: 'null'
+        incident_id:
+          description: Selected training incident. Null when unavailable.
+          oneOf:
+            - $ref: '#/components/schemas/EntityId'
+            - type: 'null'
+        forecast_id:
+          description: Completed forecast of the selected incident. Null when unavailable.
+          oneOf:
+            - $ref: '#/components/schemas/EntityId'
+            - type: 'null'
+        manifest_url:
+          description: Same-origin manifest URL of forecast_id. Null when unavailable.
+          oneOf:
+            - type: string
+              pattern: '^/data/forecasts/[A-Za-z0-9_-]+/manifest\.json$'
+            - type: 'null'
+        route_data_available:
+          type: boolean
+          description: True when the forecast has stored road-clock data for route calculation. False when unavailable.
+      allOf:
+        - if:
+            properties:
+              status: { const: available }
+          then:
+            properties:
+              reason: { type: 'null' }
+              scenario_id: { type: string }
+              incident_id: { type: string }
+              forecast_id: { type: string }
+              manifest_url: { type: string }
+          else:
+            properties:
+              reason: { type: string }
+              scenario_id: { type: 'null' }
+              incident_id: { type: 'null' }
+              forecast_id: { type: 'null' }
+              manifest_url: { type: 'null' }
+              route_data_available: { const: false }
+        - if:
+            properties:
+              reason: { const: not_configured }
+          then:
+            properties:
+              selection: { const: latest_completed }
+        - if:
+            properties:
+              reason:
+                enum:
+                  - configured_id_invalid
+                  - configured_incident_not_found
+                  - configured_incident_not_synthetic
+                  - forecast_not_completed
+          then:
+            properties:
+              selection: { const: configured }
     AlertFields:
       type: object
       required: [hazard_type, area, onset_time, recommended_action]
