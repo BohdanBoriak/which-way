@@ -118,7 +118,8 @@ watch([map, () => props.data, () => props.bounds, () => props.offset, () => prop
 })
 
 const forecastBounds = computed(() => props.data?.manifest.bounds ?? props.bounds)
-watch([map, () => props.active, forecastBounds, () => props.route, routeUp, visibilityPanel], ([instance, active, bounds, route, follow, panel], previous) => {
+watch([map, () => props.active, forecastBounds, () => props.route, routeUp, visibilityPanel, () => props.destination],
+  ([instance, active, bounds, route, follow, panel, destination], previous) => {
   if (!instance || !active) return
   instance.resize()
   const origin = route?.coordinates[0]
@@ -156,6 +157,11 @@ watch([map, () => props.active, forecastBounds, () => props.route, routeUp, visi
     instance.fitBounds(detail.isEmpty() ? bounds : detail, { padding: { top: 36, right: 52, bottom, left: 52 }, maxZoom: 15, duration: 0 })
   } else if (bounds) {
     instance.fitBounds(bounds, { padding: 32, maxZoom: 14, duration: 0 })
+  } else if (props.navigation && destination) {
+    const width = instance.getContainer().clientWidth
+    instance.easeTo({ center: destination.position.coordinates, bearing: 0,
+      zoom: Math.max(instance.getZoom(), 13),
+      offset: [width >= 740 ? -Math.max(152, Math.min(width * .175, 304)) : 0, 0], duration: 0 })
   }
 }, { flush: 'post' })
 

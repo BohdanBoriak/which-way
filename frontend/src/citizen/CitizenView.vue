@@ -3,7 +3,7 @@ import LanguageSwitch from '../shared/LanguageSwitch.vue'
 import { language, tr } from '../shared/locale'
 import { computed, defineAsyncComponent, defineComponent, h, nextTick, ref, toRef, useTemplateRef, watch } from 'vue'
 import { useRoute } from 'vue-router'
-import type { Position } from '../api/types'
+import type { Destination, Position } from '../api/types'
 import ModeStatus from '../shared/ModeStatus.vue'
 import MapDialog from '../shared/MapDialog.vue'
 import ScenarioNotice from '../shared/ScenarioNotice.vue'
@@ -70,7 +70,9 @@ const simulatedHelp = ref(false)
 const editingStart = ref(false)
 const selectingStart = ref(false)
 const mapReady = ref(false)
-const steps = useTemplateRef('steps')
+const routeCard = useTemplateRef('route-card')
+const showingSteps = ref(false)
+const arrivedDestination = ref<Destination>()
 const routeDetails = useTemplateRef('route-details')
 const incidentDetails = useTemplateRef('incident-details')
 const startDialog = useTemplateRef('start-dialog')
@@ -92,6 +94,12 @@ const needsRouteInputs = computed(() =>
 const canRequestRoute = computed(() => currentScenario.value ? canLocate || Boolean(manualPosition.value) : Boolean(point.value && departure.value))
 const routeStartLabel = computed(() => manualPosition.value && currentScenario.value ? 'Selected map point'
   : currentScenario.value ? 'Confirmed GPS position' : origins.value.find(({ id }) => id === start.value)?.name ?? 'Starting position')
+const routeGuidance = computed(() => showingSteps.value && routeFound.value ? [
+  tr('Start at {position}.', { position: tr(routeStartLabel.value) }),
+  tr('Follow the highlighted driving route on the map.'),
+  tr('Confirm arrival at {destination}.', { destination: routeFound.value.destination.name }),
+] : undefined)
+const arrived = computed(() => state.value === 'arrived')
 const copy = computed(() => {
   if (state.value === 'assistance_required') return trainingScenario.value
     ? { title: 'Practice requesting help', description: 'This training action simulates a call to 112.' }
@@ -126,13 +134,21 @@ function openHelp() {
   dispatch({ type: 'assistance_changed', needed: true })
 }
 
-function showSteps() {
-  steps.value?.open()
+async function setSteps(visible: boolean) {
+  showingSteps.value = visible
+  await nextTick()
+  routeCard.value?.focusHeading()
 }
 
 function confirmRouteStart() {
-  steps.value?.close()
+  showingSteps.value = false
   dispatch({ type: 'evacuation_started' })
+}
+
+function confirmArrival() {
+  if (state.value !== 'evacuating' || !routeFound.value) return
+  arrivedDestination.value = routeFound.value.destination
+  dispatch({ type: 'arrival_confirmed' })
 }
 
 async function toggleStartOptions() {
@@ -170,8 +186,12 @@ watch([incidentId, autoDemoReady], ([id, ready], [previousId]) => {
     void calculate()
   }
 }, { immediate: true })
-watch(state, () => title.value?.focus({ preventScroll: true }), { flush: 'post' })
-watch(incidentId, () => { editingStart.value = false; selectingStart.value = false })
+watch(state, () => {
+  if (title.value) title.value.focus({ preventScroll: true })
+  else routeCard.value?.focusHeading()
+}, { flush: 'post' })
+watch(routeFound, (route) => { if (!route) showingSteps.value = false })
+watch(incidentId, () => { editingStart.value = false; selectingStart.value = false; arrivedDestination.value = undefined })
 watch(showMap, (visible) => { if (!visible) { mapReady.value = false; selectingStart.value = false } })
 </script>
 
@@ -187,16 +207,23 @@ watch(showMap, (visible) => { if (!visible) { mapReady.value = false; selectingS
         <button type="button" class="calm-help" @click="openHelp"><span aria-hidden="true">?</span> {{ tr('Help') }}</button>
       </div>
     </header>
-    <main class="calm-main" :class="{ 'calm-main--navigation': showMap, 'calm-main--route': routeFound && !editingStart }">
+    <main class="calm-main" :class="{ 'calm-main--navigation': showMap, 'calm-main--route': routeFound && !editingStart,
+      'calm-main--guidance': routeGuidance, 'calm-main--arrived': arrived }">
       <section class="calm-card calm-action-card" :data-action-state="state" aria-labelledby="citizen-title">
-        <CitizenRouteCard v-if="routeFound && !editingStart"
+        <CitizenRouteCard v-if="routeFound && !editingStart" ref="route-card"
           :title="tr(copy.title)"
           :duration="tr('{minutes} min {seconds} s', { minutes: Math.floor(routeFound.duration_s / 60), seconds: routeFound.duration_s % 60 })"
           :arrival="localTime(routeFound.estimated_arrival_time)" :confirming="state === 'evacuating'"
-          :warnings="!trainingScenario && Boolean(routeFound.warnings.length)"
-          @steps="showSteps" @arrival="dispatch({ type: 'arrival_confirmed' })"
+          :warnings="!trainingScenario && Boolean(routeFound.warnings.length)" :guidance="routeGuidance"
+          @steps="setSteps(true)" @close-steps="setSteps(false)" @begin="confirmRouteStart" @arrival="confirmArrival"
           @start="toggleStartOptions" @details="routeDetails?.open()" />
-        <div class="calm-action-content">
+        <div v-if="arrived" class="calm-action-content calm-arrival">
+          <h1 id="citizen-title" ref="title" tabindex="-1">{{ tr(copy.title) }}</h1>
+          <strong v-if="arrivedDestination">{{ arrivedDestination.name }}</strong>
+          <p>{{ tr(copy.description) }}</p>
+          <RouterLink class="calm-primary" to="/">{{ tr(demoCopy.home) }}</RouterLink>
+        </div>
+        <div v-else class="calm-action-content">
           <h1 v-if="!routeFound || editingStart" id="citizen-title" ref="title" tabindex="-1">{{ tr(editingStart ? 'Change starting point' : copy.title) }}</h1>
           <p v-if="demonstration && !routeFound" class="calm-training">{{ tr('Training data, forecast and routes') }}</p>
           <p v-if="copy.description && !routeFound">{{ tr(copy.description) }}</p>
@@ -225,15 +252,6 @@ watch(showMap, (visible) => { if (!visible) { mapReady.value = false; selectingS
             <p v-if="demoRoutingUnavailable" role="status">{{ tr(demoCopy.noRoutes) }}</p>
 
             <template v-if="routeFound">
-              <MapDialog ref="steps" :title="tr('Route guidance')">
-                <ol>
-                  <li>{{ tr('Start at {position}.', { position: tr(routeStartLabel) }) }}</li>
-                  <li>{{ tr('Follow the highlighted driving route on the map.') }}</li>
-                  <li>{{ tr('Confirm arrival at {destination}.', { destination: routeFound.destination.name }) }}</li>
-                </ol>
-                <p>{{ tr('Follow official instructions from emergency services.') }}</p>
-                <button class="calm-primary" type="button" @click="confirmRouteStart">{{ tr('Start route') }}</button>
-              </MapDialog>
               <MapDialog ref="route-details" :title="tr('Route and forecast details')">
                 <p v-if="scenario">{{ tr('Scenario') }} · {{ scenario.name }}</p>
                 <p v-if="copy.description">{{ tr(copy.description) }}</p>
@@ -341,12 +359,12 @@ watch(showMap, (visible) => { if (!visible) { mapReady.value = false; selectingS
       </section>
 
       <section v-if="showMap" id="citizen-map" class="calm-map-panel" :aria-label="tr('Evacuation map and forecast')">
-        <ForecastMap class="calm-map" :label="tr('Evacuation map')" :data="visibleForecast" :bounds="scenario?.bounds"
-          :offset="offset" :road-offset="routeRoadOffset" :route="routeFound?.geometry" :destination="routeFound?.destination"
+        <ForecastMap class="calm-map" :label="tr('Evacuation map')" :data="arrived ? undefined : visibleForecast" :bounds="arrived ? undefined : scenario?.bounds"
+          :offset="offset" :road-offset="routeRoadOffset" :route="routeFound?.geometry" :destination="arrived ? arrivedDestination : routeFound?.destination"
           :selecting="selectingStart" @ready="mapReady = true" @select-position="useMapStart" navigation />
-        <p v-if="scenario && !routeFound" class="calm-map-name">{{ scenario.name }}</p>
+        <p v-if="scenario && !routeFound && !arrived" class="calm-map-name">{{ scenario.name }}</p>
       </section>
-      <ScenarioNotice class="calm-notice" :notice-key="showMap && visibleForecast ? incidentId : undefined"
+      <ScenarioNotice class="calm-notice" :notice-key="showMap && visibleForecast && !arrived ? incidentId : undefined"
         :message="tr(trainingScenario ? 'Wildfire training scenario' : 'Wildfire forecast')" />
     </main>
     <footer v-if="!showMap">{{ tr('Experimental decision-support prototype. Follow official instructions from emergency services.') }}</footer>

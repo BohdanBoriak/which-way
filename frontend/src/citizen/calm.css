@@ -66,6 +66,9 @@
   background: radial-gradient(ellipse at 0 0, #252634b8, transparent 54%), linear-gradient(144deg, #091620f8, #0b2833f9);
   box-shadow: inset 0 0 2rem #87b9d012, 0 1.2rem 3rem #01091180;
 }
+.calm-main--guidance .calm-card { max-height: 52dvh; overflow: auto; }
+.calm-arrival { gap: .75rem; }
+.calm-arrival strong { color: var(--calm-action); }
 .calm-main .calm-notice { inset: 22% .85rem auto; justify-items: end; }
 .calm-main .calm-notice :deep(p) { font-size: clamp(.95rem, 1.85vw, 1.7rem); }
 .calm-action-content { display: grid; align-content: start; gap: .55rem; }
@@ -112,11 +115,13 @@
   .calm-map-panel { grid-area: 1 / 1 / 2 / -1; }
   .calm-main--navigation .calm-card { grid-area: 1 / 2; align-self: center; max-height: calc(100% - 1rem); margin-inline: .5rem; padding: clamp(.65rem, 2vw, 1.4rem); border-radius: 1.15rem; }
   .calm-main--route .calm-card { align-self: start; margin-top: 4dvh; margin-inline-end: clamp(.55rem, 1vw, 1.1rem); min-height: min(76dvh, 49rem); padding: clamp(1rem, 1.6vw, 2rem); display: grid; align-content: center; border-radius: clamp(1.1rem, 2.2vw, 2rem); }
+  .calm-main--guidance .calm-card { align-self: center; min-height: 0; max-height: calc(100% - 2rem); margin-top: 0; align-content: start; }
   .calm-main--navigation .calm-map :deep(.maplibregl-ctrl-top-right) { top: auto; right: auto; bottom: 4.25rem; left: .65rem; }
   .calm-main--route .calm-notice { top: 7dvh; right: 2.6vw; }
 }
 @media (max-width: 739px) and (orientation: portrait), (max-width: 599px) {
   .calm-main--route .calm-card { text-align: center; padding: 1rem 1rem max(.85rem, env(safe-area-inset-bottom)); }
+  .calm-main--arrived .calm-card { text-align: center; }
   .calm-brand small { border: 0; padding: 0; }
   .calm-header .calm-help span, .calm-brand strong span { display: none; }
 }
