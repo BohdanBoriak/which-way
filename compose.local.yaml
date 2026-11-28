@@ -1,0 +1,35 @@
+# Local hosting overlay for compose.release.yaml (replaces the remote server).
+# Adds a one-shot demo seeder and an optional public HTTPS tunnel. compose.release.yaml stays unchanged.
+#
+#   docker compose --env-file .env.local -f compose.release.yaml -f compose.local.yaml -p which-way-local up -d --wait
+#   ...add --profile public to start the Cloudflare quick tunnel, then read the URL from: logs tunnel
+#
+# See docs/LOCAL_RUN.md or run deploy/local/up.ps1.
+
+services:
+  seed:
+    image: "${WHICH_WAY_BACKEND_IMAGE:-which-way/backend:v0.1.0}"
+    depends_on:
+      backend:
+        condition: service_healthy
+    restart: "no"
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+    volumes:
+      - type: bind
+        source: ./deploy/local
+        target: /seed
+        read_only: true
+        bind:
+          create_host_path: false
+    command: ["python", "/seed/seed_demo.py", "http://backend:8000"]
+
+  tunnel:
+    profiles: ["public"]
+    image: cloudflare/cloudflared:2024.12.2
+    depends_on:
+      frontend:
+        condition: service_healthy
+    restart: unless-stopped
+    command: ["tunnel", "--no-autoupdate", "--url", "http://frontend:80"]
