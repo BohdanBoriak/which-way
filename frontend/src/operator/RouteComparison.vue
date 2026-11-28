@@ -10,7 +10,7 @@ import StatusMessage from '../shared/StatusMessage.vue'
 import { tr } from '../shared/locale'
 import { operatorDestinations, verifyOperatorDestination } from './routeDestination'
 import { mockMode } from '../shared/mode'
-import { atOffset, fromUtcInput, utcInput } from '../shared/time'
+import { atOffset, formatUtc, fromUtcInput, utcInput } from '../shared/time'
 
 const props = defineProps<{ forecast: ForecastData; scenario: ScenarioDetail }>()
 const emit = defineEmits<{ route: [geometry: LineString | undefined, departure?: string]; showMap: [] }>()
@@ -121,7 +121,9 @@ onBeforeUnmount(clear)
       <template v-if="result.route.status === 'route_found'">
         <p>{{ result.route.destination.name }} ·
           <span :class="{ 'demo-label': result.route.destination.verification_status !== 'officially_verified' }">{{ status(result.route.destination.verification_status) }}</span></p>
-        <p>{{ result.route.distance_m }} m · {{ result.route.duration_s }} s · Estimated arrival {{ result.route.estimated_arrival_time }}</p>
+        <p>{{ (result.route.distance_m / 1000).toFixed(1) }} km ·
+          {{ tr('{minutes} min {seconds} s', { minutes: Math.floor(result.route.duration_s / 60), seconds: Math.round(result.route.duration_s % 60) }) }} ·
+          {{ tr('Estimated arrival') }} {{ formatUtc(result.route.estimated_arrival_time) }}</p>
         <button type="button" @click="emit('showMap')">Show Adaptive route on map</button>
       </template>
       <p v-else>{{ result.route.reason }}</p>
@@ -136,9 +138,9 @@ onBeforeUnmount(clear)
         <article v-for="entry in result.explanation.comparisons" :key="entry.strategy" class="route-result">
           <h3>{{ strategyName[entry.strategy] }} · {{ entry.outcome }}</h3>
           <dl class="metadata">
-            <template v-if="entry.duration_s !== undefined"><dt>Duration</dt><dd>{{ entry.duration_s }} s</dd></template>
+            <template v-if="entry.duration_s !== undefined"><dt>Duration</dt><dd>{{ Math.round(entry.duration_s) }} s</dd></template>
             <template v-if="entry.minimum_time_margin_s !== undefined">
-              <dt>Minimum raw margin</dt><dd>{{ entry.minimum_time_margin_s }} s</dd>
+              <dt>Minimum raw margin</dt><dd>{{ Math.round(entry.minimum_time_margin_s) }} s</dd>
             </template>
             <template v-if="entry.first_blocking_constraint">
               <dt>First blocker</dt><dd><code>{{ entry.first_blocking_constraint.code }}</code></dd>

@@ -7,6 +7,7 @@ import { formatUtc } from '../shared/time'
 
 defineProps<{ scenario: ScenarioDetail; manifest?: Manifest }>()
 const status = (value: string) => tr(value.replaceAll('_', ' '))
+const degrees = (value: number) => String(Number(value.toFixed(3)))
 </script>
 
 <template>
@@ -14,7 +15,7 @@ const status = (value: string) => tr(value.replaceAll('_', ' '))
     :limitations="manifest?.limitations" :model="manifest ? manifest.model : undefined" />
   <p>{{ scenario.description }}</p>
   <p>{{ tr('Scenario clock') }} · {{ formatUtc(scenario.reference_time) }}<br />
-    <small>{{ tr('Scenario area (WGS84)') }} · {{ scenario.bounds[0] }}–{{ scenario.bounds[2] }}° E · {{ scenario.bounds[1] }}–{{ scenario.bounds[3] }}° N</small>
+    <small>{{ tr('Scenario area (WGS84)') }} · {{ degrees(scenario.bounds[0]) }}–{{ degrees(scenario.bounds[2]) }}° E · {{ degrees(scenario.bounds[1]) }}–{{ degrees(scenario.bounds[3]) }}° N</small>
   </p>
   <details open>
     <summary>{{ tr('Initial observations') }} ({{ scenario.initial_observations.length }})</summary>

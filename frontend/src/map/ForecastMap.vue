@@ -119,50 +119,66 @@ watch([map, () => props.data, () => props.bounds, () => props.offset, () => prop
 
 const forecastBounds = computed(() => props.data?.manifest.bounds ?? props.bounds)
 watch([map, () => props.active, forecastBounds, () => props.route, routeUp, visibilityPanel, () => props.destination],
-  ([instance, active, bounds, route, follow, panel, destination], previous) => {
+  ([instance, active, bounds, route, follow, panel, destination], previous, onCleanup) => {
   if (!instance || !active) return
   instance.resize()
-  const origin = route?.coordinates[0]
-  if (props.navigation && route && origin) {
-    const routeBounds = new LngLatBounds(origin, origin)
-    for (const position of route.coordinates) routeBounds.extend(position)
-    for (const position of props.access?.coordinates ?? []) routeBounds.extend(position)
-    if (mockMode) {
-      for (const { geometry } of currentHazards.value) {
-        const positions = geometry.type === 'Polygon' ? geometry.coordinates.flat() : geometry.coordinates.flat(2)
-        for (const position of positions) routeBounds.extend([position[0]!, position[1]!])
-      }
+  const container = instance.getContainer()
+  if (!container.clientWidth || !container.clientHeight) {
+    // The map is still hidden (v-show) when the workspace switches; fitting a 0×0 canvas leaves the view zoomed out.
+    const retry = () => {
+      if (!container.clientWidth || !container.clientHeight) return
+      instance.off('resize', retry)
+      frame()
     }
-    const heading = follow ? bearing.value ?? 0 : 0
-    const rotationChanged = previous[4] !== follow && previous[3] === route
-    const width = instance.getContainer().clientWidth
-    const padding = { top: 70, bottom: 64, left: 48, right: width >= 740 ? Math.min(width * .35, 640) : 70 }
-    const camera = instance.cameraForBounds(routeBounds, { bearing: heading, padding, maxZoom: 15.5 })
-    instance.easeTo({ ...camera, bearing: heading, duration: rotationChanged ? 300 : 0 })
-  } else if (bounds && props.visibility && props.data) {
-    const detail = new LngLatBounds()
-    for (const item of props.data.layers) {
-      if (item.role === 'hazard_forecast') {
-        for (const { geometry } of item.features) {
+    instance.on('resize', retry)
+    onCleanup(() => instance.off('resize', retry))
+    return
+  }
+  frame()
+  function frame() {
+    if (!instance) return
+    const origin = route?.coordinates[0]
+    if (props.navigation && route && origin) {
+      const routeBounds = new LngLatBounds(origin, origin)
+      for (const position of route.coordinates) routeBounds.extend(position)
+      for (const position of props.access?.coordinates ?? []) routeBounds.extend(position)
+      if (mockMode) {
+        for (const { geometry } of currentHazards.value) {
           const positions = geometry.type === 'Polygon' ? geometry.coordinates.flat() : geometry.coordinates.flat(2)
-          for (const position of positions) detail.extend([position[0]!, position[1]!])
+          for (const position of positions) routeBounds.extend([position[0]!, position[1]!])
         }
       }
-      if (item.role === 'evacuation_points') {
-        for (const point of item.features) detail.extend([point.geometry.coordinates[0]!, point.geometry.coordinates[1]!])
+      const heading = follow ? bearing.value ?? 0 : 0
+      const rotationChanged = previous[4] !== follow && previous[3] === route
+      const width = instance.getContainer().clientWidth
+      const padding = { top: 70, bottom: 64, left: 48, right: width >= 740 ? Math.min(width * .35, 640) : 70 }
+      const camera = instance.cameraForBounds(routeBounds, { bearing: heading, padding, maxZoom: 15.5 })
+      instance.easeTo({ ...camera, bearing: heading, duration: rotationChanged ? 300 : 0 })
+    } else if (bounds && props.visibility && props.data) {
+      const detail = new LngLatBounds()
+      for (const item of props.data.layers) {
+        if (item.role === 'hazard_forecast') {
+          for (const { geometry } of item.features) {
+            const positions = geometry.type === 'Polygon' ? geometry.coordinates.flat() : geometry.coordinates.flat(2)
+            for (const position of positions) detail.extend([position[0]!, position[1]!])
+          }
+        }
+        if (item.role === 'evacuation_points') {
+          for (const point of item.features) detail.extend([point.geometry.coordinates[0]!, point.geometry.coordinates[1]!])
+        }
       }
+      for (const position of route?.coordinates ?? []) detail.extend(position)
+      const height = instance.getContainer().clientHeight
+      const bottom = Math.min(height * .62, panel?.offsetHeight ?? 0) + 24
+      instance.fitBounds(detail.isEmpty() ? bounds : detail, { padding: { top: 36, right: 52, bottom, left: 52 }, maxZoom: 15, duration: 0 })
+    } else if (bounds) {
+      instance.fitBounds(bounds, { padding: 32, maxZoom: 14, duration: 0 })
+    } else if (props.navigation && destination) {
+      const width = instance.getContainer().clientWidth
+      instance.easeTo({ center: destination.position.coordinates, bearing: 0,
+        zoom: Math.max(instance.getZoom(), 13),
+        offset: [width >= 740 ? -Math.max(152, Math.min(width * .175, 304)) : 0, 0], duration: 0 })
     }
-    for (const position of route?.coordinates ?? []) detail.extend(position)
-    const height = instance.getContainer().clientHeight
-    const bottom = Math.min(height * .62, panel?.offsetHeight ?? 0) + 24
-    instance.fitBounds(detail.isEmpty() ? bounds : detail, { padding: { top: 36, right: 52, bottom, left: 52 }, maxZoom: 15, duration: 0 })
-  } else if (bounds) {
-    instance.fitBounds(bounds, { padding: 32, maxZoom: 14, duration: 0 })
-  } else if (props.navigation && destination) {
-    const width = instance.getContainer().clientWidth
-    instance.easeTo({ center: destination.position.coordinates, bearing: 0,
-      zoom: Math.max(instance.getZoom(), 13),
-      offset: [width >= 740 ? -Math.max(152, Math.min(width * .175, 304)) : 0, 0], duration: 0 })
   }
 }, { flush: 'post' })
 
@@ -198,7 +214,7 @@ watch([map, () => props.data, () => props.destination, () => props.visibility &&
     tag.className = 'map-destination-tag'
     tag.textContent = destination.name
     const narrow = instance.getContainer().clientWidth < 740
-    markers.push(new Marker({ element: tag, anchor: narrow ? 'bottom' : 'bottom-left', offset: narrow ? [0, -8] : [4, -4] })
+    markers.push(new Marker({ element: tag, anchor: narrow ? 'bottom' : 'bottom-right', offset: narrow ? [0, -8] : [-4, -4] })
       .setLngLat(destination.position.coordinates).addTo(instance))
   }
   if (!props.dark || props.navigation || roadsHidden) return
