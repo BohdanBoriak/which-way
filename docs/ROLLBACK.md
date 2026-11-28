@@ -2,7 +2,40 @@
 
 A checkpoint ties SQLite and published forecast bundles to an exact approved checkout and two Docker image IDs. Store it on private durable storage. Pause ingress and stop backend writers so the database and published artifacts come from one state. The [SQLite backup API](https://www.sqlite.org/backup.html) copies the database.
 
-## Capture
+## Registered production rollbacks
+
+The [WW-11 deployer](CI_CD.md) records the active and previous snapshot directory names in `/opt/which-way/.ww-release/active.json`. Each `receipt.json` identifies its revision, version, image references and exact image IDs. A pre-deployment checkpoint under `/var/backups/which-way` includes the previous configuration, receipt and verified `db-state/state`.
+
+The deployer can reuse the existing named volumes when the backend application tree, Dockerfile, package metadata and requirements lock match. For a reviewed data implementation change, add the two exact full revisions, separated by one space, to the root-owned `0600` file `/etc/which-way/rollback-compatible` only after verifying **both** compatibility directions through isolated upgrade and rollback. That procedure includes data written after the upgrade. If compatibility is uncertain, leave the current release in service and plan the fresh-volume procedure below.
+
+Record the approved pair from the administrator session after review. The two values come from the registered receipt and the reviewed release SHA.
+
+~~~bash
+read -r -p 'Registered revision: ' previous_sha
+read -r -p 'Approved release revision: ' release_sha
+[[ "$previous_sha" =~ ^[0-9a-f]{40}$ && "$release_sha" =~ ^[0-9a-f]{40}$ ]] && {
+  sudo touch /etc/which-way/rollback-compatible
+  sudo chown root:root /etc/which-way/rollback-compatible
+  sudo chmod 0600 /etc/which-way/rollback-compatible
+  printf '%s %s\n' "$previous_sha" "$release_sha" | sudo tee -a /etc/which-way/rollback-compatible >/dev/null
+}
+~~~
+
+For an intentional return to the immediately previous compatible release, use the administrator session. It checkpoints the current state and runs the normal acceptance checks using the previous pair. For an interrupted transaction with `pending.json`, recover the prior registered release first.
+
+~~~bash
+sudo cat /opt/which-way/.ww-release/active.json
+# Choose the operation that applies.
+sudo /usr/local/sbin/which-way-release rollback
+# If an interrupted transaction is recorded, run this instead.
+sudo /usr/local/sbin/which-way-release recover
+~~~
+
+Capture a separate `docker image save` archive of the initially registered local image pair. Use the references and image IDs from the registered receipt. Keep the initial local baseline through the GHCR migration, at least the three most recent successful image pairs and corresponding checkpoints, and all checkpoint copies for 30 days. Always retain the active and previous pairs and any release named in a pending journal. Remove specific expired snapshots or image references only after an administrator checks these records, storage and backup retention. The deployer performs no automatic pruning. Store off-host backups under the existing access and retention policy.
+
+If the same-volume policy blocks rollback, preserve the current volumes and follow the fresh-volume procedure. A checkpoint restores a specific point in time. Reconcile new incidents and forecasts and agree on a cutover before switching traffic. Routine updates must never remove the live named volumes.
+
+## Capture a manual checkpoint
 
 Use the `ww` function and current project from [deployment](DEPLOYMENT.md). Choose a new absolute checkpoint path and set both image references from the deployed configuration.
 

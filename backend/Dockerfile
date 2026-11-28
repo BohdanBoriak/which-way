@@ -6,7 +6,10 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 WORKDIR /app
 COPY pyproject.toml requirements.lock ./
 COPY app/ ./app/
-RUN python -m pip install --no-cache-dir --constraint requirements.lock .
+# Normalize copied permissions before installing or running code from /app.
+RUN chmod 0644 pyproject.toml requirements.lock \
+    && chmod -R u=rwX,go=rX app \
+    && python -m pip install --no-cache-dir --constraint requirements.lock .
 
 RUN groupadd --gid 10001 whichway \
     && useradd --uid 10001 --gid whichway --no-create-home whichway \

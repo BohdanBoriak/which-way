@@ -1,0 +1,79 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_call:
+    inputs:
+      revision:
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  backend:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.revision || github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version: '3.12'
+          cache: pip
+          cache-dependency-path: |
+            backend/requirements.lock
+            contracts/requirements.lock
+      - run: python -m pip install -c backend/requirements.lock './backend[test]'
+      - run: python -m pytest
+        working-directory: backend
+      - name: Validate contracts in a dedicated tooling environment
+        run: |
+          python -m venv "$RUNNER_TEMP/contracts-env"
+          "$RUNNER_TEMP/contracts-env/bin/python" -m pip install -r contracts/requirements.lock
+          "$RUNNER_TEMP/contracts-env/bin/python" contracts/check_contracts.py
+
+  frontend:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.revision || github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - run: |
+          npm ci
+          npm run typecheck
+          npm test
+          npm run build
+          npm audit --omit=dev
+        working-directory: frontend
+
+  integration:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.revision || github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version: '3.12'
+      - name: Validate isolated release and rollback
+        run: |
+          bash -n deploy/ssh_release.sh
+          python -m unittest deploy.test_release_bootstrap
+          python -m deploy.release_smoke
+          python -m deploy.permissions_smoke
+          python -m deploy.deployment_smoke

@@ -19,6 +19,7 @@ from urllib.request import Request, urlopen
 from uuid import uuid4
 
 from backend.scripts.smoke_mvp import ALERT, CAMF_PROFILE, FORECAST, REFERENCE, ROLES_1_0
+from deploy.checkpoint_smoke import checkpoint_operation
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -101,11 +102,12 @@ def run(port: int, restored_port: int) -> dict:
             assert job["status"] in ("pending", "running") and monotonic() < limit, job
             sleep(.15)
 
-    def bundle(job, *, on=port):
+    def bundle(job, *, on=port, version="1.0"):
         _, manifest = expect(job["manifest_url"], on=on)
-        assert manifest["schema_version"] == "1.0" and manifest["forecast_id"] == job["forecast_id"]
+        assert manifest["schema_version"] == version and manifest["forecast_id"] == job["forecast_id"]
         assert manifest["scenario_type"] == "synthetic"
-        assert {layer["role"] for layer in manifest["layers"]} == ROLES_1_0
+        roles = ROLES_1_0 | ({"evacuation_deadlines"} if version == "1.1" else set())
+        assert {layer["role"] for layer in manifest["layers"]} == roles
         artifacts = {layer["role"]: expect(layer["url"], on=on)[1] for layer in manifest["layers"]}
         assert all(layer["forecast_id"] == job["forecast_id"] for layer in artifacts.values())
         return manifest, artifacts
@@ -128,6 +130,7 @@ def run(port: int, restored_port: int) -> dict:
             variables = {
                 **env, "WHICH_WAY_BACKEND_IMAGE": images["backend"], "WHICH_WAY_FRONTEND_IMAGE": images["frontend"],
                 "WHICH_WAY_RELEASE_VERSION": "v0.1.0-local-update" if update else "v0.1.0",
+                "WHICH_WAY_EVACUATION_PREVIEW": "1" if update and not restored else "0",
                 "WHICH_WAY_FRONTEND_PORT": str(restored_port if restored else port),
             }
             command = ["docker", "compose", "-f", "compose.release.yaml", "-p", project + ("-restore" if restored else "")]
@@ -144,6 +147,7 @@ def run(port: int, restored_port: int) -> dict:
             )
 
         restore_started = False
+        checkpoint_image = None
         try:
             compose("config", "--quiet")
             compose("up", "--build", "--detach", "--wait", "--wait-timeout", "90")
@@ -216,38 +220,39 @@ def run(port: int, restored_port: int) -> dict:
             assert checked_assets > 0
 
             compose("stop", "backend")
+            checkpoint_image = prior_images["backend"]
             state("backup")
             images_archive = directory / "images.tar"
             subprocess.run(["docker", "image", "save", "--output", str(images_archive), *prior_images.values()], check=True)
             expected_image_digest = image_digest(images_archive)
-            (checkpoint / "image-ids.json").write_text(json.dumps(prior_ids), encoding="utf-8")
+            (directory / "image-ids.json").write_text(json.dumps(prior_ids), encoding="utf-8")
             compose("up", "--build", "--detach", "--wait", "--wait-timeout", "90", update=True)
+            checkpoint_image = update_images["backend"]
             updated_ids = {role: inspect("image", image)["Id"] for role, image in update_images.items()}
             assert all(prior_ids[role] != updated_ids[role] for role in prior_ids)
             assert bundle(job) == original
             later = incident()
-            forecast(later)
+            preview = forecast(later)
+            _, preview_layers = bundle(preview, version="1.1")
+            deadlines = {item["properties"]["node_id"]: item["properties"]["latest_departure_time"]
+                         for item in preview_layers["evacuation_deadlines"]["features"]}
+            assert deadlines["demo_node_1"] == "2026-11-27T12:35:10Z"
+            preview_route = {**route_command, "incident_id": later, "forecast_id": preview["forecast_id"]}
+            _, comparison = expect("/api/routes?include_explanation=true", body=preview_route, operator=True)
+            assert comparison["status"] == "route_found" and len(comparison["explanation"]["comparisons"]) == 3
+            assert "explanation" not in expect("/api/routes", body=preview_route)[1]
             compose("restart", "backend", update=True)
             compose("up", "--no-build", "--detach", "--wait", "--wait-timeout", "90", update=True)
             assert expect(f"/api/incidents/{later}")[1]["forecast_id"] is not None and bundle(job) == original
+            assert bundle(preview, version="1.1")[1] == preview_layers
 
-            pinned_ids = json.loads((checkpoint / "image-ids.json").read_bytes())
+            pinned_ids = json.loads((directory / "image-ids.json").read_bytes())
             subprocess.run(["docker", "image", "rm", *prior_images.values()], check=True)
             assert image_digest(images_archive) == expected_image_digest
             subprocess.run(["docker", "image", "load", "--input", str(images_archive)], check=True)
             assert {role: inspect("image", image)["Id"] for role, image in prior_images.items()} == pinned_ids
             restore_started = True
-            receipt = checkpoint / "state" / "checksums.json"
-            saved_receipt = receipt.read_bytes()
-            receipt.write_text("{}", encoding="utf-8")
-            try:
-                state("verify", restored=True)
-            except subprocess.CalledProcessError as error:
-                assert error.returncode == 1
-            else:
-                raise AssertionError("Corrupted checkpoint was accepted")
-            finally:
-                receipt.write_bytes(saved_receipt)
+            checkpoint_operation(prior_images["backend"], checkpoint, "reject-corruption")
             state("verify", restored=True)
             state("restore", restored=True)
             compose("up", "--no-build", "--detach", "--wait", "--wait-timeout", "90", restored=True)
@@ -260,9 +265,9 @@ def run(port: int, restored_port: int) -> dict:
             assert bundle(job, on=restored_port) == original
             assert expect("/api/routes", body=route_command, on=restored_port)[1] == route
             return {
-                "release_checkout": revision, "mode": "infrastructure validation on the base checkout",
-                "manifest_1_0": "pass", "release_preview": "blocked by frontend compatibility",
-                "bootstrap_bundle_files_checked": checked_assets, "backend_has_no_published_port": True,
+                "release_checkout": revision, "mode": "isolated release validation",
+                "manifest_1_0": "pass", "manifest_1_1": "pass",
+                "frontend_bundle_files_checked": checked_assets, "backend_has_no_published_port": True,
                 "operator_auth_and_citizen_api": "pass", "private_staging_and_unlisted_paths": "pass",
                 "request_size_413": True, "request_rate_429": True, "synthetic_marker_not_persisted": True,
                 "restart_and_update": "pass", "sqlite_artifacts_and_image_rollback": "pass",
@@ -274,9 +279,13 @@ def run(port: int, restored_port: int) -> dict:
                 compose("logs", "--tail", "45", restored=True)
             raise
         finally:
-            if restore_started:
-                compose("down", restored=True)
-            compose("down", update=True)
+            try:
+                if checkpoint_image:
+                    checkpoint_operation(checkpoint_image, checkpoint, "clean")
+            finally:
+                if restore_started:
+                    compose("down", restored=True)
+                compose("down", update=True)
 
 
 def main() -> None:
