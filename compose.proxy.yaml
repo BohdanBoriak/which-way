@@ -1,0 +1,83 @@
+# Optional overlay for hosts whose containers reach the internet only through an HTTP proxy, e.g. Docker Desktop's
+# built-in proxy http.docker.internal:3128 when Windows uses a system proxy. deploy/local/up.ps1 adds it automatically
+# when `docker info` reports an HTTPS proxy or .env.local sets WHICH_WAY_OUTBOUND_PROXY.
+#
+# - backend: NASA FIRMS downloads (live fires, location assessment) go through the proxy (urllib honours HTTPS_PROXY).
+# - tunnel: cloudflared ignores proxies when it registers a quick tunnel, so tunnel-registration relays that one HTTPS
+#   connection through the proxy with CONNECT (TLS stays end to end; the relay only copies bytes).
+
+x-proxy-env: &proxy-env
+  HTTPS_PROXY: "${WHICH_WAY_OUTBOUND_PROXY:-http://http.docker.internal:3128}"
+  HTTP_PROXY: "${WHICH_WAY_OUTBOUND_PROXY:-http://http.docker.internal:3128}"
+  NO_PROXY: "localhost,127.0.0.1,backend,frontend"
+
+services:
+  backend:
+    environment: *proxy-env
+
+  seed:
+    environment:
+      NO_PROXY: "localhost,127.0.0.1,backend,frontend"
+
+  tunnel-registration:
+    profiles: ["public"]
+    image: "${WHICH_WAY_BACKEND_IMAGE:-which-way/backend:v0.1.0}"
+    restart: unless-stopped
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+    environment:
+      WW_PROXY: "${WHICH_WAY_OUTBOUND_PROXY:-http://http.docker.internal:3128}"
+    command:
+      - python
+      - -u
+      - -c
+      - |
+        import asyncio, os
+        from urllib.parse import urlsplit
+
+        proxy = urlsplit(os.environ["WW_PROXY"] if "://" in os.environ["WW_PROXY"] else "http://" + os.environ["WW_PROXY"])
+        PROXY_HOST, PROXY_PORT = proxy.hostname, proxy.port or 3128
+
+        async def copy(source, target):
+            while chunk := await source.read(65536):
+                target.write(chunk)
+                await target.drain()
+
+        async def relay(reader, writer):
+            upstream = None
+            try:
+                response, upstream = await asyncio.wait_for(asyncio.open_connection(PROXY_HOST, PROXY_PORT), 8)
+                upstream.write(b"CONNECT api.trycloudflare.com:443 HTTP/1.1\r\nHost: api.trycloudflare.com:443\r\n\r\n")
+                await upstream.drain()
+                headers = await asyncio.wait_for(response.readuntil(b"\r\n\r\n"), 8)
+                if headers.split(b" ", 2)[1] != b"200":
+                    return
+                tasks = [asyncio.create_task(copy(reader, upstream)), asyncio.create_task(copy(response, writer))]
+                _, pending = await asyncio.wait(tasks, timeout=30, return_when=asyncio.FIRST_COMPLETED)
+                for task in pending:
+                    task.cancel()
+                await asyncio.gather(*tasks, return_exceptions=True)
+            except (OSError, asyncio.TimeoutError, asyncio.IncompleteReadError):
+                pass
+            finally:
+                writer.close()
+                if upstream:
+                    upstream.close()
+
+        async def main():
+            server = await asyncio.start_server(relay, "0.0.0.0", 8443)
+            async with server:
+                await server.serve_forever()
+
+        asyncio.run(main())
+    networks:
+      default:
+        aliases:
+          - api.trycloudflare.com
+
+  tunnel:
+    depends_on:
+      tunnel-registration:
+        condition: service_started
+    command: ["tunnel", "--no-autoupdate", "--protocol", "http2", "--quick-service", "https://api.trycloudflare.com:8443", "--url", "http://frontend:80"]

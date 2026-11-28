@@ -50,3 +50,10 @@ docker compose --env-file .env.local -f compose.release.yaml -f compose.local.ya
 - The quick tunnel URL changes every time the tunnel restarts. It has no uptime guarantee and is meant for demonstrations.
 - Behind the tunnel all visitors share one client address, so the release rate limits (forecast launch 1 r/s, commands 5 r/s) apply to everyone together.
 - The data is local and synthetic. Nothing is copied from the former server.
+
+## Hosts behind a proxy
+
+On some hosts the containers have no direct internet access, only Docker Desktop's built-in proxy (`http.docker.internal:3128`). This happens, for example, when Windows uses a system proxy. Symptoms: `/api/live-fires` returns `unavailable`, and the quick tunnel never registers. `up.ps1` detects this from `docker info` (or from `WHICH_WAY_OUTBOUND_PROXY` in `.env.local`) and adds `compose.proxy.yaml`:
+
+- The backend sends its NASA FIRMS downloads through the proxy.
+- `cloudflared` ignores proxies when it registers a quick tunnel, so a small relay service (`tunnel-registration`) forwards that single HTTPS connection through the proxy with `CONNECT`. TLS stays end to end. The tunnel itself then runs over `--protocol http2`.

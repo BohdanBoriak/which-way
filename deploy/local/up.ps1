@@ -30,6 +30,16 @@ if ($LASTEXITCODE -ne 0) { throw 'Docker engine is not running. Start Docker Des
 
 if (-not (Test-Path '.env.local')) { Copy-Item '.env.local.example' '.env.local'; Write-Host 'Created .env.local' }
 
+# Containers on some hosts reach the internet only through Docker Desktop's proxy. Use compose.proxy.yaml then.
+$proxy = ((Get-Content '.env.local' | Where-Object { $_ -match '^WHICH_WAY_OUTBOUND_PROXY=.+' }) -replace '^WHICH_WAY_OUTBOUND_PROXY=', '')
+if (-not $proxy) { $proxy = (& docker info --format '{{.HTTPSProxy}}' | Out-String).Trim() }
+if ($proxy) {
+    if ($proxy -notmatch '://') { $proxy = "http://$proxy" }
+    $env:WHICH_WAY_OUTBOUND_PROXY = $proxy
+    $compose = @('compose', '--env-file', '.env.local', '-f', 'compose.release.yaml', '-f', 'compose.local.yaml', '-f', 'compose.proxy.yaml', '-p', 'which-way-local')
+    Write-Host "Outbound proxy for containers: $proxy (compose.proxy.yaml)"
+}
+
 if ($Down) {
     Invoke-Docker @compose --profile public down
     Write-Host 'Stopped. Volumes kept (add -v to docker compose down to delete data).'
