@@ -18,7 +18,7 @@ from app.engines.contracts import (
 from app.engines.forecast_field import MetricArrivalField
 from app.engines.forecast_spatial import MetricDomain
 from app.engines.road_exposure import CIRCLE_SIDES, Contact, ContactSolver, buffered_exposure, covers_geographic_tube
-from app.geodata.models import Bounds, Position, RoadNetwork
+from app.geodata.models import Bounds, Observation, Position, RoadNetwork
 from app.scenarios import Destination
 
 
@@ -120,6 +120,35 @@ def _known_geographic_guard(field: MetricArrivalField, domain: MetricDomain) -> 
     )
 
 
+def projected_burned_areas(
+    domain: MetricDomain, observations: tuple[Observation, ...], reference_time: datetime,
+) -> BaseGeometry:
+    shapes = []
+    for observation in observations:
+        if (
+            observation.observation_type != "burned_area" or observation.geometry.type == "Point"
+            or observation.received_at is None
+            or not observation.observed_at <= observation.received_at <= reference_time
+        ):
+            raise InvalidRoadClockInputs("Burned-area evidence must be eligible and polygonal.")
+        projected = domain.project(observation.geometry)
+        if projected.is_empty or not projected.is_valid or not np.isfinite(get_coordinates(projected)).all():
+            raise InvalidRoadClockInputs("Projected burned-area evidence is invalid.")
+        shapes.append(projected)
+    burned = union_all(shapes)
+    prepare(burned)
+    return burned
+
+
+def projected_centerline(domain: MetricDomain, positions: tuple[Position, ...]) -> LineString:
+    if len(positions) < 2:
+        raise ValueError("Road line requires at least two positions.")
+    line = LineString(domain.project_path(positions))
+    if not line.is_valid or not isfinite(line.length) or line.length <= 0:
+        raise ValueError("Road line requires valid nonzero metric length.")
+    return line
+
+
 def plan(
     forecast: ForecastResult, roads: RoadNetwork, destinations: tuple[Destination, ...], config: ForecastConfig, /,
     *, parameters: RoadClockParameters = RoadClockParameters(),
@@ -141,22 +170,8 @@ def plan(
         except ValidationError:
             pass
 
-    burned_shapes = []
-    burned_sources = set()
-    for observation in evidence.burned_observations:
-        if (
-            observation.observation_type != "burned_area" or observation.geometry.type == "Point"
-            or observation.received_at is None
-            or not observation.observed_at <= observation.received_at <= config.reference_time
-        ):
-            raise InvalidRoadClockInputs("Burned-area evidence must be eligible and polygonal.")
-        projected = domain.project(observation.geometry)
-        if projected.is_empty or not projected.is_valid or not np.isfinite(get_coordinates(projected)).all():
-            raise InvalidRoadClockInputs("Projected burned-area evidence is invalid.")
-        burned_shapes.append(projected)
-        burned_sources.add(observation.source_id)
-    burned = union_all(burned_shapes)
-    prepare(burned)
+    burned = projected_burned_areas(domain, evidence.burned_observations, config.reference_time)
+    burned_sources = {observation.source_id for observation in evidence.burned_observations}
 
     solver = ContactSolver(field, parameters.time_tolerance_s)
     cached: dict[tuple[Position, ...], RoadClockEdge] = {}
@@ -166,13 +181,8 @@ def plan(
             coordinates = _COORDINATES.validate_python(edge.coordinates, strict=True)
             key = min(coordinates, coordinates[::-1])
             if key not in cached:
-                if len(key) < 2:
-                    raise ValueError("Road line requires at least two positions.")
-                line = LineString(domain.project_path(key))
-                if not line.is_valid or not isfinite(line.length) or line.length <= 0:
-                    raise ValueError("Road line requires valid nonzero metric length.")
                 cached[key] = _edge_exposure(
-                    edge.edge_id, line, solver, domain, source_bounds, guard_known, burned,
+                    edge.edge_id, projected_centerline(domain, key), solver, domain, source_bounds, guard_known, burned,
                     config.reference_time, parameters.exposure_buffer_m,
                 )
             result.append(replace(cached[key], edge_id=edge.edge_id))

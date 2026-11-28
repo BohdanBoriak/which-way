@@ -14,6 +14,7 @@ from app.forecasts.models import (
 )
 from app.forecasts.publisher import ForecastPublisher
 from app.forecasts.repository import ForecastJob, ForecastRepository, InvalidTransition
+from app.forecasts.road_clock_record import RoadClockRecord
 from app.scenarios import ScenarioDefinition
 
 
@@ -90,11 +91,14 @@ class ForecastOrchestrator:
             return ForecastFailed(
                 **fields, status="failed", error=ErrorDetail(code=job.error_code, message=job.error_message),
             )
-        if job.integrity_failed_at or not self.publisher.verified(job.forecast_id, job.receipt_json):
+        if job.integrity_failed_at or not self._publication_intact(job.forecast_id, job.receipt_json):
             if not job.integrity_failed_at:
                 self._record_corruption(job.forecast_id)
             return ForecastFailed(**fields, status="failed", error=INTEGRITY_ERROR)
         return ForecastCompleted(**fields, status="completed", manifest_url=job.manifest_url)
+
+    def _publication_intact(self, forecast_id: str, receipt_json: str | None) -> bool:
+        return self.publisher.verified(forecast_id, receipt_json) and self.repository.road_clock_intact(forecast_id)
 
     def _record_corruption(self, forecast_id: str) -> None:
         # Serialize integrity decisions within this process. The database guards against a concurrent completion.
@@ -102,7 +106,7 @@ class ForecastOrchestrator:
             damaged_predecessors = []
             fallback = None
             for candidate, receipt in self.repository.fallback_candidates(forecast_id):
-                if self.publisher.verified(candidate, receipt):
+                if self._publication_intact(candidate, receipt):
                     fallback = candidate
                     break
                 damaged_predecessors.append(candidate)
@@ -122,11 +126,11 @@ class ForecastOrchestrator:
         for job in self.repository.recovery_jobs(include_completed=include_completed):
             if job.status == "running":
                 self._reconcile_running(job)
-            elif not self.publisher.verified(job.forecast_id, job.receipt_json):
+            elif not self._publication_intact(job.forecast_id, job.receipt_json):
                 self._record_corruption(job.forecast_id)
 
     def _reconcile_running(self, job: ForecastJob) -> None:
-        if self.publisher.verified(job.forecast_id, job.receipt_json):
+        if self._publication_intact(job.forecast_id, job.receipt_json):
             self.repository.complete(job.forecast_id, f"/data/forecasts/{job.forecast_id}/manifest.json")
             return
         if job.receipt_json is not None:
@@ -253,12 +257,12 @@ class ForecastOrchestrator:
             )
             plan_result = plan(modeled, inputs.road_network, destinations, config)
             if plan_result.road_clock_metadata is not None:
-                if tuple(edge.edge_id for edge in plan_result.road_clock) != tuple(edge.edge_id for edge in inputs.road_network.edges):
-                    raise ValueError("Road Clock must match the directed snapshot graph.")
-                self.repository.record_road_clock(forecast_id, json.dumps({
-                    "edges": tuple(asdict(edge) for edge in plan_result.road_clock),
-                    "metadata": asdict(plan_result.road_clock_metadata),
-                }, default=_scientific_json, allow_nan=False, sort_keys=True))
+                if modeled.metadata is None:
+                    raise ValueError("The private Road Clock requires its forecast model metadata.")
+                self.repository.record_road_clock(forecast_id, RoadClockRecord(
+                    modeled.reference_time, modeled.horizon_s, modeled.metadata.model,
+                    plan_result.road_clock, plan_result.road_clock_metadata,
+                ))
 
             stage = "validation"
             self.repository.advance(forecast_id, stage)
