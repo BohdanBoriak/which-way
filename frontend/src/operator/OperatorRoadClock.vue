@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { tr } from '../shared/locale'
 import { computed, ref, watch } from 'vue'
 import type { ForecastData, RoadProperties } from '../map/artifacts'
 import { roadStatus } from '../map/layers'
@@ -27,10 +28,10 @@ const ticks = computed(() => {
   return [...offsets, horizon]
 })
 const status = {
-  already_affected: 'Загроза на вибраний час',
-  predicted_affected: 'Очікувана загроза',
-  not_affected_within_horizon: 'Без модельного впливу в горизонті',
-  unknown: 'Даних недостатньо',
+  already_affected: 'Affected at the selected time',
+  predicted_affected: 'Impact expected',
+  not_affected_within_horizon: 'No modeled impact within the horizon',
+  unknown: 'Insufficient data',
 }
 const time = (timestamp: string) => clock.format(new Date(timestamp))
 const frameTime = (offset: number) => manifest.value
@@ -40,14 +41,14 @@ const arrival = (road: RoadProperties) => road.hazard_arrival_time ? time(road.h
 </script>
 
 <template>
-  <section class="road-console" :aria-label="compact ? 'Road Clock' : 'Часова шкала Road Clock'">
-    <h2>{{ compact ? 'Road Clock' : 'Прогнозований час загрози для дороги' }}</h2>
-    <p v-if="compact" class="road-muted">Модельні оцінки для ділянок дороги · UTC</p>
-    <p v-if="!manifest" class="road-muted">Часові оцінки стануть доступні після публікації прогнозу.</p>
+  <section class="road-console" :aria-label="compact ? 'Road Clock' : tr('Road Clock timeline')">
+    <h2>{{ compact ? 'Road Clock' : tr('Predicted hazard arrival on roads') }}</h2>
+    <p v-if="compact" class="road-muted">{{ tr('Model estimates for road segments · UTC') }}</p>
+    <p v-if="!manifest" class="road-muted">{{ tr('Time estimates will be available after a forecast is published.') }}</p>
     <template v-else>
       <template v-if="!compact">
         <label class="road-frame">
-          <span>Кадр прогнозу <strong>{{ frameTime(offset) }} UTC</strong></span>
+          <span>{{ tr('Forecast frame') }} <strong>{{ frameTime(offset) }} UTC</strong></span>
           <input type="range" min="0" :max="manifest.forecast_horizon_s" :step="manifest.forecast_step_s"
             :value="offset" @input="emit('update:offset', Number(($event.target as HTMLInputElement).value))">
         </label>
@@ -55,12 +56,12 @@ const arrival = (road: RoadProperties) => road.hazard_arrival_time ? time(road.h
           <span v-for="tick in ticks" :key="tick" :style="{ left: percent(tick) + '%' }">{{ frameTime(tick) }}</span>
         </div>
       </template>
-      <p v-if="!roads.length" class="road-muted">Для цього прогнозу дані Road Clock ще недоступні.</p>
+      <p v-if="!roads.length" class="road-muted">{{ tr('Road Clock data is unavailable for this forecast.') }}</p>
       <ul v-else class="roads" :class="{ 'roads--timeline': !compact }">
         <li v-for="road in visibleRoads" :key="road.edge_id" class="road-row">
           <div class="road-name">
             <strong>{{ road.edge_id }}</strong>
-            <small>{{ status[roadStatus(road, offset)] }} · {{ road.provenance }}</small>
+            <small>{{ tr(status[roadStatus(road, offset)]) }} · {{ road.provenance }}</small>
           </div>
           <div v-if="!compact" class="road-track" :class="'road-track--' + road.availability_status"
             :style="{ '--arrival': percent(road.seconds_to_hazard ?? 0) + '%', '--frame': percent(offset) + '%' }" aria-hidden="true">
@@ -70,11 +71,11 @@ const arrival = (road: RoadProperties) => road.hazard_arrival_time ? time(road.h
           <strong class="road-time">{{ arrival(road) }}<span v-if="road.hazard_arrival_time" class="sr-road"> UTC</span></strong>
         </li>
       </ul>
-      <p v-if="compact && roads.length > visibleRoads.length" class="road-muted">Показано {{ visibleRoads.length }} з {{ roads.length }} ділянок.</p>
-      <nav v-if="!compact && roads.length > roadsPerPage" class="road-pages" aria-label="Сторінки Road Clock">
-        <button type="button" :disabled="page === 0" @click="page--">Назад</button>
-        <span role="status">{{ firstRoad + 1 }}–{{ firstRoad + visibleRoads.length }} із {{ roads.length }}</span>
-        <button type="button" :disabled="firstRoad + visibleRoads.length >= roads.length" @click="page++">Далі</button>
+      <p v-if="compact && roads.length > visibleRoads.length" class="road-muted">{{ tr('Showing {shown} of {total} segments.', { shown: visibleRoads.length, total: roads.length }) }}</p>
+      <nav v-if="!compact && roads.length > roadsPerPage" class="road-pages" :aria-label="tr('Road Clock pages')">
+        <button type="button" :disabled="page === 0" @click="page--">{{ tr('Back') }}</button>
+        <span role="status">{{ tr('{first}–{last} of {total}', { first: firstRoad + 1, last: firstRoad + visibleRoads.length, total: roads.length }) }}</span>
+        <button type="button" :disabled="firstRoad + visibleRoads.length >= roads.length" @click="page++">{{ tr('Next') }}</button>
       </nav>
     </template>
   </section>

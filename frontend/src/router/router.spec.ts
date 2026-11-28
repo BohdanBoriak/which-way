@@ -63,7 +63,7 @@ describe('app routes', () => {
   it('switches operator workspaces without leaving the dashboard', async () => {
     const { wrapper, router } = await renderAt('/operator')
     const hidden = (selector: string) => wrapper.get(selector).attributes('style')?.includes('display: none') ?? false
-    const tabs = wrapper.get('[aria-label="Робочі вкладки"]')
+    const tabs = wrapper.get('[aria-label="Workspaces"]')
     const [mapButton, roadsButton] = tabs.findAll('button')
     expect(hidden('.operator-overview')).toBe(false)
     await roadsButton.trigger('click')
@@ -103,7 +103,7 @@ describe('app routes', () => {
     expect(wrapper.text()).toContain('Scenario area (WGS84)')
     expect(wrapper.text()).toContain(scenario.data_sources[0].dataset_reference)
     expect(wrapper.text()).not.toContain('Mock mode')
-    await wrapper.findAll('button').find((button) => button.text() === 'Створити інцидент')!.trigger('click')
+    await wrapper.findAll('button').find((button) => button.text() === 'Create incident')!.trigger('click')
     await flushPromises()
     expect(fetch).toHaveBeenCalledWith('/api/incidents', expect.objectContaining({
       method: 'POST', body: JSON.stringify({ scenario_id: scenario.scenario_id }),
@@ -159,16 +159,26 @@ describe('app routes', () => {
     expect(vi.mocked(fetch).mock.calls.map(([path]) => path)).toEqual(['/api/health'])
   })
 
-  it('rejects a current incident configured as the demonstration before loading its forecast', async () => {
+  it('rejects a current incident passed to the demonstration before loading its forecast', async () => {
     const getCurrentPosition = vi.fn()
     vi.stubGlobal('isSecureContext', true)
     vi.stubGlobal('navigator', { onLine: true, geolocation: { getCurrentPosition } })
-    vi.stubEnv('VITE_DEMO_INCIDENT_ID', incident.incident_id)
+    vi.stubEnv('VITE_DEMO_INCIDENT_ID', '')
     vi.mocked(fetch).mockImplementation(async (path) => path === `/api/scenarios/${scenario.scenario_id}`
       ? Response.json({ ...scenario, scenario_type: 'current' }) : reply(String(path)))
-    const { wrapper } = await renderAt('/demo')
+    const { wrapper } = await renderAt(`/demo?incident_id=${incident.incident_id}`)
     expect(wrapper.get('[role="alert"]').text()).toContain('requires a synthetic training scenario')
     expect(getCurrentPosition).not.toHaveBeenCalled()
+    expect(vi.mocked(fetch).mock.calls.map(([path]) => path)).toContain(`/api/incidents/${incident.incident_id}`)
+  })
+
+  it('keeps a training incident without a published forecast in the demo fallback', async () => {
+    vi.stubEnv('VITE_DEMO_INCIDENT_ID', '')
+    const { wrapper } = await renderAt(`/demo?incident_id=${incident.incident_id}`)
+    expect(wrapper.get('h1').text()).toBe('Demonstration unavailable')
+    expect(wrapper.text()).toContain('This training incident has no published forecast yet.')
+    expect(wrapper.find('#citizen-map').exists()).toBe(false)
+    expect(vi.mocked(fetch).mock.calls.every(([, options]) => options?.method === 'GET')).toBe(true)
   })
 
   it('explains a missing incident without opening a synthetic one', async () => {
@@ -189,7 +199,7 @@ describe('app routes', () => {
       return reply(String(url))
     })
     const { wrapper } = await renderAt('/operator')
-    await wrapper.findAll('button').find((button) => button.text() === 'Створити інцидент')!.trigger('click')
+    await wrapper.findAll('button').find((button) => button.text() === 'Create incident')!.trigger('click')
     await flushPromises()
     expect(wrapper.get('[role="alert"]').text()).toBe('The service could not complete the request. Try again.')
     expect(wrapper.get('a[href^="/citizen"]').attributes('href')).toContain(incident.incident_id)
@@ -216,7 +226,7 @@ describe('app routes', () => {
       return reply(String(url))
     })
     const { wrapper } = await renderAt('/operator')
-    await wrapper.findAll('button').find((button) => button.text() === 'Створити інцидент')!.trigger('click')
+    await wrapper.findAll('button').find((button) => button.text() === 'Create incident')!.trigger('click')
     await flushPromises()
     await wrapper.get('form').trigger('submit')
     await flushPromises()
@@ -234,7 +244,7 @@ describe('app routes', () => {
       ? Response.json({ error: { code: 'invalid_request', message: 'Check the request fields and types.' } }, { status: 422 })
       : reply(String(path)))
     const { wrapper } = await renderAt('/operator')
-    await wrapper.findAll('button').find((button) => button.text() === 'Створити інцидент')!.trigger('click')
+    await wrapper.findAll('button').find((button) => button.text() === 'Create incident')!.trigger('click')
     await flushPromises()
     expect(wrapper.get('[role="alert"]').text()).toBe('Check the request fields and types.')
     expect(wrapper.get('select').element.value).toBe(scenario.scenario_id)

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { tr } from '../shared/locale'
 import { shallowRef, watch } from 'vue'
 import { LngLatBounds, type GeoJSONSource, type MapLibreMap } from 'maplibre-gl'
 import type { Position } from '../api/types'
@@ -53,8 +54,8 @@ watch([map, () => props.location], ([instance, location]) => {
 
 <template>
   <div class="location-map" :class="{ 'location-map--selecting': selecting }">
-    <MapView :label="homeCopy.mapLabel" dark @ready="ready" />
-    <button v-if="selecting && map" type="button" class="location-map__center" @click="selectCenter">{{ homeCopy.chooseCenter }}</button>
+    <MapView :label="tr(homeCopy.mapLabel)" dark @ready="ready" />
+    <button v-if="selecting && map" type="button" class="location-map__center" @click="selectCenter">{{ tr(homeCopy.chooseCenter) }}</button>
   </div>
 </template>
 

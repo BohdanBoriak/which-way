@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { tr } from '../shared/locale'
 import { computed } from 'vue'
 import { formatUtc, atOffset } from '../shared/time'
 import { forecastDestinations, type ForecastData } from './artifacts'
@@ -25,7 +26,7 @@ const roleNames = {
 
 <template>
   <section class="panel" aria-label="Published forecast">
-    <h2>Published forecast</h2>
+    <h2>{{ tr('Published forecast') }}</h2>
     <p><code>{{ manifest.forecast_id }}</code> · {{ manifest.scenario_type }} · Manifest {{ manifest.schema_version }}</p>
     <dl class="metadata">
       <dt>Reference time</dt><dd>{{ formatUtc(manifest.forecast_reference_time) }}</dd>
@@ -43,7 +44,7 @@ const roleNames = {
       The selected forecast frame has no published hazard geometry. Hazard coverage is unavailable for this time.
     </p>
     <details open>
-      <summary>Layers and data freshness</summary>
+      <summary>{{ tr('Layers and data freshness') }}</summary>
       <ul class="compact-list">
         <li v-for="layer in displayedLayers" :key="layer.id">{{ layer.title }} · {{ layer.provenance.join(', ') }}</li>
         <li v-for="role in missingRoles" :key="role">{{ roleNames[role] }} unavailable</li>
@@ -58,9 +59,9 @@ const roleNames = {
       <p v-for="limitation in manifest.limitations" :key="limitation">{{ limitation }}</p>
     </details>
     <details>
-      <summary>Map legend</summary>
+      <summary>{{ tr('Map legend') }}</summary>
       <ul class="compact-list">
-        <li v-if="hazard"><i class="legend-swatch" style="background: #ef6944" /> Forecast hazard</li>
+        <li v-if="hazard"><i class="legend-swatch" style="background: #ef6944" /> {{ tr('Forecast hazard') }}</li>
         <template v-if="data.layers.some(({ role }) => role === 'observations')">
           <li v-for="entry in observationLegend" :key="entry.label">
             <i class="legend-swatch" :style="{ background: entry.color }" /> {{ entry.label }}
@@ -71,11 +72,11 @@ const roleNames = {
             <i class="legend-swatch" :style="{ background: entry.color }" /> {{ entry.label }}
           </li>
         </template>
-        <li v-if="destinations.length"><i class="legend-swatch" style="background: #087c8d" /> Evacuation points</li>
+        <li v-if="destinations.length"><i class="legend-swatch" style="background: #087c8d" /> {{ tr('Evacuation points') }}</li>
       </ul>
     </details>
     <details v-if="destinations.length">
-      <summary>Evacuation points</summary>
+      <summary>{{ tr('Evacuation points') }}</summary>
       <ul class="compact-list">
         <li v-for="point in destinations" :key="point.destination_id">
           {{ point.name }} · {{ point.verification_status.replaceAll('_', ' ') }}

@@ -90,6 +90,7 @@
 .calm-card h2 { font-size: var(--font-size-lg); }
 .calm-card :is(h1, h2, p, ul, dl) { margin: 0; }
 .calm-card :is(p, small), footer, .calm-header small { color: var(--calm-muted); }
+.calm-card a:not(.calm-primary) { color: var(--calm-action); }
 .calm-card :deep(.error-message) { color: #ffb0aa; }
 .citizen-calm footer {
   display: flex;
@@ -197,3 +198,6 @@
   .calm-main--navigation .calm-action-content, .calm-route-actions { padding: .45rem .7rem; }
   .calm-main--navigation h1 { font-size: 1.35rem; }
 }
+
+.calm-header-actions { display: flex; align-items: center; gap: .4rem; }
+.calm-card { overflow-wrap: anywhere; }

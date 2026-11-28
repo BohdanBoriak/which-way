@@ -9,7 +9,8 @@ export const locationIssues: Record<BrowserLocationIssue, string> = {
   timeout: 'Getting your location took too long. Try again or select a point on the map.',
 }
 
-export const assessmentCopy: Record<LocationAssessment['status'] | 'checking', { title: string; description: string }> = {
+export const assessmentCopy: Record<LocationAssessment['status'] | 'waiting' | 'checking', { title: string; description: string }> = {
+  waiting: { title: 'Waiting for a location', description: 'Share your location or select a point to begin.' },
   checking: { title: 'Checking your location', description: 'Checking the available data for the selected location.' },
   active_hazard: { title: 'Active hazard detected', description: 'Open the incident to review the available information and route options.' },
   no_known_hazards: {
@@ -29,6 +30,7 @@ export const homeCopy = {
   locationAction: 'Use my location',
   refreshLocation: 'Update my location',
   obtaining: 'Obtaining your location…',
+  refining: 'Improving location accuracy…',
   gpsAvailable: 'Current location available',
   manualAvailable: 'Map point selected',
   accuracy: 'Estimated accuracy',
@@ -52,7 +54,8 @@ export const homeCopy = {
 
 export const demoCopy = {
   unavailable: 'Demonstration unavailable',
-  noIncident: 'A published training incident has not been configured. An operator can share a Citizen link for a completed training forecast.',
+  noIncident: 'A training incident has not been configured. Open a demonstration link shared by an operator.',
+  noForecast: 'This training incident has no published forecast yet.',
   syntheticOnly: 'This demonstration requires a synthetic training scenario.',
   home: 'Return to the location map',
 } as const

@@ -1,14 +1,17 @@
 <script setup lang="ts">
+import { language, tr } from '../shared/locale'
+import LanguageSwitch from '../shared/LanguageSwitch.vue'
 import { computed, defineAsyncComponent, defineComponent, h, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { validPosition } from '../api/routeResult'
 import type { Position } from '../api/types'
 import {
-  BrowserLocationError, locationAvailability, readBrowserLocation, type BrowserLocationIssue, type LocationSelection,
+  BrowserLocationError, locationAvailability, preferredMapAccuracy, quickMapPosition, readBrowserLocation,
+  type BrowserLocationIssue, type LocationSelection,
 } from './browserLocation'
 import { assessLocation, type LocationAssessment } from './locationAssessment'
 import { assessmentCopy, homeCopy, locationIssues } from './locationCopy'
 
-const notice = (text: string) => defineComponent({ render: () => h('p', { role: 'status' }, text) })
+const notice = (text: string) => defineComponent({ render: () => h('p', { role: 'status' }, tr(text)) })
 const LocationMap = defineAsyncComponent({
   loader: () => import('../map/LocationMap.vue'),
   loadingComponent: notice(homeCopy.mapLoading),
@@ -17,30 +20,55 @@ const LocationMap = defineAsyncComponent({
 })
 const location = ref<LocationSelection>()
 const locating = ref(false)
+const refinement = ref(false)
 const issue = ref<BrowserLocationIssue>()
 const mapReady = ref(false)
 const selecting = ref(false)
-const assessment = ref<LocationAssessment | { status: 'checking' }>({ status: 'unavailable' })
-const status = computed(() => assessmentCopy[assessment.value.status])
-const activeIncident = computed(() => assessment.value.status === 'active_hazard'
+const assessment = ref<LocationAssessment | { status: 'checking' }>()
+const status = computed(() => assessmentCopy[assessment.value?.status ?? 'waiting'])
+const activeIncident = computed(() => assessment.value?.status === 'active_hazard'
   && /^[A-Za-z0-9_-]+$/.test(assessment.value.incidentId) ? assessment.value.incidentId : '')
-const lowAccuracy = computed(() => (location.value?.accuracy ?? 0) > 100)
-const captureTime = new Intl.DateTimeFormat('en-GB', { dateStyle: 'medium', timeStyle: 'short' })
+const lowAccuracy = computed(() => (location.value?.accuracy ?? 0) > preferredMapAccuracy)
+const captureTime = computed(() => new Intl.DateTimeFormat(language.value === 'uk' ? 'uk-UA' : 'en-GB', {
+  dateStyle: 'medium', timeStyle: 'short',
+}))
 let request = 0
 let mounted = true
 
 async function locate() {
   const current = ++request
   locating.value = true
+  refinement.value = false
   selecting.value = false
   issue.value = undefined
   try {
-    const latest = await readBrowserLocation()
-    if (current === request) location.value = latest
+    const quick = await readBrowserLocation(quickMapPosition).catch((error: unknown) => {
+      if (error instanceof BrowserLocationError && ['timeout', 'position_unavailable'].includes(error.issue)) return undefined
+      throw error
+    })
+    if (current !== request) return
+    if (quick) location.value = quick
+    if (quick && quick.accuracy <= preferredMapAccuracy) return
+    refinement.value = Boolean(quick)
+
+    try {
+      const refined = await readBrowserLocation()
+      if (current === request && (!quick || refined.accuracy < quick.accuracy)) location.value = refined
+    } catch (error) {
+      if (!quick || (error instanceof BrowserLocationError && error.issue === 'permission_denied')) throw error
+    }
   } catch (error) {
     if (current === request) issue.value = error instanceof BrowserLocationError ? error.issue : 'position_unavailable'
   } finally {
     if (current === request) locating.value = false
+  }
+}
+
+function toggleSelection() {
+  selecting.value = !selecting.value
+  if (selecting.value) {
+    request++
+    locating.value = false
   }
 }
 
@@ -88,43 +116,46 @@ onBeforeUnmount(() => {
   <div class="citizen-home">
     <header class="citizen-home__header">
       <strong>WHICH WAY</strong>
-      <details class="citizen-home__help">
-        <summary>{{ homeCopy.help }}</summary>
-        <div><a href="tel:112">{{ homeCopy.call }}</a></div>
-      </details>
+      <div class="citizen-home__header-actions">
+        <LanguageSwitch />
+        <details class="citizen-home__help">
+          <summary>{{ tr(homeCopy.help) }}</summary>
+          <div><a href="tel:112">{{ tr(homeCopy.call) }}</a></div>
+        </details>
+      </div>
     </header>
     <main class="citizen-home__main">
       <div class="citizen-home__content">
         <section aria-labelledby="location-title" class="citizen-home__location">
-          <h1 id="location-title">{{ homeCopy.locationTitle }}</h1>
-          <p>{{ homeCopy.intro }}</p>
+          <h1 id="location-title">{{ tr(homeCopy.locationTitle) }}</h1>
+          <p>{{ tr(homeCopy.intro) }}</p>
           <div class="citizen-home__actions">
             <button type="button" class="citizen-home__primary" :disabled="locating" @click="locate">
-              {{ location?.source === 'geolocation' ? homeCopy.refreshLocation : homeCopy.locationAction }}
+              {{ tr(location?.source === 'geolocation' ? homeCopy.refreshLocation : homeCopy.locationAction) }}
             </button>
-            <button type="button" :disabled="!mapReady" @click="selecting = !selecting">
-              {{ selecting ? homeCopy.cancel : homeCopy.chooseMap }}
+            <button type="button" :disabled="!mapReady" @click="toggleSelection">
+              {{ tr(selecting ? homeCopy.cancel : homeCopy.chooseMap) }}
             </button>
           </div>
-          <p v-if="selecting" role="status">{{ homeCopy.pickHint }}</p>
-          <p v-if="locating" role="status">{{ homeCopy.obtaining }}</p>
-          <p v-else-if="issue" role="status">{{ locationIssues[issue] }}</p>
-          <section v-if="location" aria-label="Position details" class="citizen-home__position">
-            <strong>{{ location.source === 'geolocation' ? homeCopy.gpsAvailable : homeCopy.manualAvailable }}</strong>
-            <dl>
-              <dt>{{ homeCopy.coordinates }}</dt><dd>{{ location.coordinates[1].toFixed(5) }}°, {{ location.coordinates[0].toFixed(5) }}°</dd>
-              <template v-if="location.accuracy !== undefined">
-                <dt>{{ homeCopy.accuracy }}</dt><dd>±{{ Math.round(location.accuracy) }} m</dd>
-              </template>
-              <dt>{{ homeCopy.selectedAt }}</dt><dd>{{ captureTime.format(location.timestamp) }}</dd>
-            </dl>
-            <p v-if="lowAccuracy" role="status">{{ homeCopy.lowAccuracy }}</p>
+          <p v-if="selecting" role="status">{{ tr(homeCopy.pickHint) }}</p>
+          <p v-if="locating" role="status">{{ tr(refinement ? homeCopy.refining : homeCopy.obtaining) }}</p>
+          <p v-else-if="issue" role="status">{{ tr(locationIssues[issue]) }}</p>
+          <section class="citizen-home__assessment" aria-live="polite">
+            <h2>{{ tr(status.title) }}</h2>
+            <p>{{ tr(status.description) }}</p>
+            <RouterLink v-if="activeIncident" :to="{ name: 'citizen', query: { incident_id: activeIncident } }">{{ tr(homeCopy.openIncident) }}</RouterLink>
           </section>
-        </section>
-        <section class="citizen-home__assessment" aria-live="polite">
-          <h2>{{ status.title }}</h2>
-          <p>{{ status.description }}</p>
-          <RouterLink v-if="activeIncident" :to="{ name: 'citizen', query: { incident_id: activeIncident } }">{{ homeCopy.openIncident }}</RouterLink>
+          <section v-if="location" :aria-label="tr('Position details')" class="citizen-home__position">
+            <strong>{{ tr(location.source === 'geolocation' ? homeCopy.gpsAvailable : homeCopy.manualAvailable) }}</strong>
+            <dl>
+              <dt>{{ tr(homeCopy.coordinates) }}</dt><dd>{{ location.coordinates[1].toFixed(5) }}°, {{ location.coordinates[0].toFixed(5) }}°</dd>
+              <template v-if="location.accuracy !== undefined">
+                <dt>{{ tr(homeCopy.accuracy) }}</dt><dd>±{{ Math.round(location.accuracy) }} m</dd>
+              </template>
+              <dt>{{ tr(homeCopy.selectedAt) }}</dt><dd>{{ captureTime.format(location.timestamp) }}</dd>
+            </dl>
+            <p v-if="lowAccuracy" role="status">{{ tr(homeCopy.lowAccuracy) }}</p>
+          </section>
         </section>
       </div>
       <div class="citizen-home__map">
@@ -132,10 +163,10 @@ onBeforeUnmount(() => {
       </div>
     </main>
     <footer class="citizen-home__footer">
-      <span>{{ homeCopy.disclaimer }}</span>
+      <span>{{ tr(homeCopy.disclaimer) }}</span>
       <nav>
-        <RouterLink :to="{ name: 'demo' }">{{ homeCopy.demo }}</RouterLink>
-        <a href="/operator">{{ homeCopy.operator }}</a>
+        <RouterLink :to="{ name: 'demo' }">{{ tr(homeCopy.demo) }}</RouterLink>
+        <a href="/operator">{{ tr(homeCopy.operator) }}</a>
       </nav>
     </footer>
   </div>

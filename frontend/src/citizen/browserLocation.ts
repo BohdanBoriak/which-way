@@ -20,7 +20,13 @@ export function locationAvailability(): BrowserLocationIssue | undefined {
   if (!navigator.geolocation) return 'unsupported'
 }
 
-export function readBrowserLocation(): Promise<LocationSelection> {
+export const preferredMapAccuracy = 100
+export const quickMapPosition: PositionOptions = { maximumAge: 30_000, timeout: 5_000, enableHighAccuracy: false }
+
+// Existing route requests keep a fresh, high-accuracy fix. A cached map position is display-only.
+export function readBrowserLocation(
+  options: PositionOptions = { maximumAge: 0, timeout: 10_000, enableHighAccuracy: true },
+): Promise<LocationSelection & { source: 'geolocation'; accuracy: number }> {
   return new Promise((resolve, reject) => {
     const unavailable = locationAvailability()
     if (unavailable) {
@@ -38,6 +44,6 @@ export function readBrowserLocation(): Promise<LocationSelection> {
     }, ({ code }) => {
       const issue = code === 1 ? 'permission_denied' : code === 3 ? 'timeout' : 'position_unavailable'
       reject(new BrowserLocationError(issue))
-    }, { maximumAge: 0, timeout: 10000, enableHighAccuracy: true })
+    }, options)
   })
 }

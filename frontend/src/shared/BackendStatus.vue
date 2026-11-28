@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { tr } from './locale'
 import { onBeforeUnmount, onMounted, ref } from 'vue'
 import { getHealth } from '../api/health'
 
@@ -37,9 +38,9 @@ onBeforeUnmount(() => controller.abort())
   <span class="backend-status" :data-status="status">
     <span role="status">
       <span class="backend-status__dot" aria-hidden="true" />
-      {{ labels[status] }}
+      {{ tr(labels[status]) }}
     </span>
-    <button v-if="status === 'offline'" type="button" @click="retry">Retry connection</button>
+    <button v-if="status === 'offline'" type="button" @click="retry">{{ tr('Retry connection') }}</button>
   </span>
 </template>
 

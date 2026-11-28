@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { tr } from '../shared/locale'
 import { computed, ref } from 'vue'
 import type { ScenarioDetail, StartForecast } from '../api/types'
 import { ApiError, describeError } from '../api/client'
@@ -66,13 +67,13 @@ function submit() {
 
 <template>
   <form class="form-stack" @submit.prevent="submit">
-    <label class="field">Initial observation
+    <label class="field">{{ tr('Initial observation') }}
       <select v-model="observationIndex" required>
-        <option v-if="!scenario.initial_observations.length" value="" disabled>No catalog observations</option>
+        <option v-if="!scenario.initial_observations.length" value="" disabled>{{ tr('No catalog observations') }}</option>
         <option v-for="(observation, index) in scenario.initial_observations" :key="`${observation.source_id}/${observation.observation_id}`" :value="String(index)">
           {{ observation.observation_id }} · {{ observation.source_id }}
         </option>
-        <option v-if="scenario.scenario_type === 'synthetic'" value="synthetic">Synthetic ignition</option>
+        <option v-if="scenario.scenario_type === 'synthetic'" value="synthetic">{{ tr('Synthetic ignition') }}</option>
       </select>
     </label>
     <small v-if="available">
@@ -80,26 +81,26 @@ function submit() {
     </small>
     <template v-if="observationIndex === 'synthetic' && scenario.scenario_type === 'synthetic'">
       <div class="field-pair">
-        <label class="field">Longitude <input v-model.number="longitude" type="number" min="-180" max="180" step="any" required /></label>
-        <label class="field">Latitude <input v-model.number="latitude" type="number" min="-90" max="90" step="any" required /></label>
+        <label class="field">{{ tr('Longitude') }} <input v-model.number="longitude" type="number" min="-180" max="180" step="any" required /></label>
+        <label class="field">{{ tr('Latitude') }} <input v-model.number="latitude" type="number" min="-90" max="90" step="any" required /></label>
       </div>
-      <label class="field">Ignition time (UTC) <input v-model="ignitionTime" type="datetime-local" step="1" required /></label>
+      <label class="field">{{ tr('Ignition time (UTC)') }} <input v-model="ignitionTime" type="datetime-local" step="1" required /></label>
     </template>
-    <label class="field">Forecast reference time (UTC) <input v-model="reference" type="datetime-local" step="1" required /></label>
+    <label class="field">{{ tr('Forecast reference time (UTC)') }} <input v-model="reference" type="datetime-local" step="1" required /></label>
     <div class="field-pair">
-      <label class="field">Horizon (s) <input v-model.number="horizon" type="number" min="1" step="1" required /></label>
-      <label class="field">Frame step (s) <input v-model.number="step" type="number" min="1" step="1" required /></label>
+      <label class="field">{{ tr('Horizon (s)') }} <input v-model.number="horizon" type="number" min="1" step="1" required /></label>
+      <label class="field">{{ tr('Frame step (s)') }} <input v-model.number="step" type="number" min="1" step="1" required /></label>
     </div>
     <template v-if="scenario.scenario_type === 'synthetic'">
-      <label><input v-model="overrideWeather" type="checkbox" /> Override demo weather</label>
+      <label><input v-model="overrideWeather" type="checkbox" /> {{ tr('Override demo weather') }}</label>
       <div v-if="overrideWeather" class="field-pair">
-        <label class="field">Wind speed (m/s) <input v-model.number="windSpeed" type="number" min="0" step="any" required /></label>
-        <label class="field">Wind from (°) <input v-model.number="windFrom" type="number" min="0" max="359.999999" step="any" required /></label>
+        <label class="field">{{ tr('Wind speed (m/s)') }} <input v-model.number="windSpeed" type="number" min="0" step="any" required /></label>
+        <label class="field">{{ tr('Wind from (°)') }} <input v-model.number="windFrom" type="number" min="0" max="359.999999" step="any" required /></label>
       </div>
     </template>
-    <p v-if="error" class="error-message" role="alert">{{ error }}</p>
+    <p v-if="error" class="error-message" role="alert">{{ tr(error) }}</p>
     <button type="submit" :disabled="disabled || (!scenario.initial_observations.length && scenario.scenario_type !== 'synthetic')">
-      Run forecast
+      {{ tr('Run forecast') }}
     </button>
   </form>
 </template>

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { tr } from './locale'
 import BackendStatus from './BackendStatus.vue'
 import { mockMode } from './mode'
 defineEmits<{ retry: [] }>()
@@ -6,9 +7,9 @@ defineEmits<{ retry: [] }>()
 
 <template>
   <details v-if="mockMode" class="demo-menu">
-    <summary>Demo · synthetic</summary>
+    <summary>{{ tr('Demo · synthetic') }}</summary>
     <div class="demo-menu__panel">
-      <strong>Mock mode · Synthetic test data</strong>
+      <strong>{{ tr('Mock mode · Synthetic test data') }}</strong>
       <slot />
     </div>
   </details>
