@@ -151,6 +151,12 @@ paths:
       summary: Calculate a driving route for a pinned forecast version
       description: |
         If destination_id is omitted, select from the scenario destinations available to the pinned forecast.
+        An origin that is not a unique graph node attaches to the nearest node with an outgoing drivable
+        edge within the configured WHICH_WAY_ROUTE_ATTACH_M distance (default 1500 m, 0 disables), preferring
+        nodes whose outgoing access is not affected by the hazard at departure. The result then reports
+        origin_attachment_m and a warning. The access leg is not evaluated against the hazard and is excluded
+        from geometry, distance_m, duration_s and estimated_arrival_time. An origin farther from the road
+        network yields insufficient_data.
         Route calculations use the requested completed forecast and preserve its version in
         the result. An evaluation outside available forecast coverage yields insufficient_data.
       requestBody:
@@ -654,6 +660,13 @@ components:
               description: |
                 Smallest modeled difference between hazard arrival and time of exiting a traversed
                 road edge, over edges with a known hazard arrival. Omit when undefined.
+            origin_attachment_m:
+              type: number
+              minimum: 0
+              description: |
+                Straight-line metres from the requested origin to the road node where the route starts.
+                Present only when the origin was attached. The access leg is not evaluated against the hazard
+                and is excluded from geometry, distance and duration.
       unevaluatedProperties: false
     RouteUnavailable:
       allOf:
@@ -665,6 +678,13 @@ components:
               type: string
               enum: [no_route, insufficient_data]
             reason: { type: string, minLength: 1 }
+            origin_attachment_m:
+              type: number
+              minimum: 0
+              description: |
+                Straight-line metres from the requested origin to the road node where the route starts.
+                Present only when the origin was attached. The access leg is not evaluated against the hazard
+                and is excluded from geometry, distance and duration.
       unevaluatedProperties: false
     LocationAssessmentRequest:
       type: object

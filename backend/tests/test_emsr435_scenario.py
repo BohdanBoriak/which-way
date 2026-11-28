@@ -139,3 +139,22 @@ def test_full_historical_run_forecasts_and_routes(tmp_path, check_openapi) -> No
         assert any("not officially verified" in warning for warning in found["warnings"])
         assert all(item["status"] in ("route_found", "no_route", "insufficient_data") for item in outcomes.values())
         assert all(item.get("reason") for item in outcomes.values() if item["status"] != "route_found")
+
+        # Points off the graph (a tapped map position or a GPS fix) attach to the nearest drivable road node.
+        attached = {}
+        for identifier, start in starts.items():
+            lon, lat = start["position"]["coordinates"]
+            body = {
+                "incident_id": incident["incident_id"], "forecast_id": forecast_id,
+                "origin": {"type": "Point", "coordinates": [lon + 0.003, lat + 0.002]},
+                "departure_time": detail["reference_time"], "travel_mode": "driving",
+            }
+            response = client.post("/api/routes", json=body)
+            check_openapi(client, response, "/api/routes", "calculateRoute", request=body)
+            attached[identifier] = response.json()
+        assert all(0 < item["origin_attachment_m"] <= 1500 for item in attached.values()), attached
+        assert any(item["status"] == "route_found" for item in attached.values()), attached
+        assert all(any(w.startswith("Start attached") for w in item["warnings"]) for item in attached.values())
+        far = {**body, "origin": {"type": "Point", "coordinates": [31.5, 52.5]}}
+        outside = client.post("/api/routes", json=far).json()
+        assert outside["status"] == "insufficient_data" and "origin_outside_road_network" in outside["reason"]

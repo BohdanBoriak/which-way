@@ -22,6 +22,8 @@ The search and replay use exact rational arithmetic for the stored binary floati
 
 Set `WHICH_WAY_ROUTING_MARGIN_S` in the backend process environment before startup to configure the finite, nonnegative margin. The default is 60 seconds. This demonstration value is independent of the Road Clock exposure radius and has no empirical calibration.
 
+An origin that equals a unique graph node is used as is. Any other origin, such as a tapped map point or a GPS fix, attaches to the nearest node with at least one outgoing drivable, non-burned edge within `WHICH_WAY_ROUTE_ATTACH_M` metres (default 1500, range 0 to 5000, 0 disables attachment). Distance is planar in the scenario metric CRS and compares at millimetre resolution, with ties broken by node ID. A node with an outgoing edge that is not affected at departure is preferred over a nearer node whose outgoing edges are all affected. The straight access leg to the attached node is not part of the road graph, so the Road Clock does not evaluate it against the hazard. The result reports `origin_attachment_m` and a warning. Geometry, `distance_m`, `duration_s` and the ETA cover only the graph path from the attached node. No candidate within the distance yields `insufficient_data` with an `origin_outside_road_network` reason. The Citizen map draws the access leg as a dashed line.
+
 ## Outcomes
 
 | Outcome | Evidence |

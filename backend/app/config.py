@@ -49,6 +49,13 @@ def live_fires_enabled() -> bool:
     return value == "1"
 
 
+def route_attach_m() -> float:
+    value = float(os.environ.get("WHICH_WAY_ROUTE_ATTACH_M", "1500"))
+    if not isfinite(value) or not 0 <= value <= 5000:
+        raise ValueError("WHICH_WAY_ROUTE_ATTACH_M requires metres from 0 to 5000.")
+    return value
+
+
 def location_search_radius_m() -> float:
     value = float(os.environ.get("WHICH_WAY_LOCATION_SEARCH_RADIUS_M", "20000"))
     if not isfinite(value) or not 1000 <= value <= 100000:

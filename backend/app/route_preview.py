@@ -10,7 +10,7 @@ from app.engines.destinations import bind_destinations, unique_nodes
 from app.engines.explanations import STRATEGIES, BlockCode, Outcome, Strategy, compare_routes
 from app.forecasts.repository import StoredRoadClock
 from app.geodata.models import EntityId, UtcTime
-from app.routes import RouteFound, RouteRequest, RouteUnavailable, _conservative_float, route_departure
+from app.routes import RouteFound, RouteRequest, RouteUnavailable, _conservative_float, resolve_origin, route_departure
 
 
 class BlockingEvidence(BaseModel, extra="forbid"):
@@ -44,6 +44,7 @@ def _diagnostic_time(reference: datetime, offset: Fraction, *, upward: bool) -> 
 
 def explain_route(
     command: RouteRequest, clock: StoredRoadClock | None, outcome: RouteFound | RouteUnavailable, margin_s: float,
+    attach_m: float = 0,
 ) -> RouteExplanation:
     unavailable = RouteExplanation(comparisons=tuple(
         StrategyComparison(strategy=strategy, outcome="not_evaluated") for strategy in STRATEGIES
@@ -52,10 +53,13 @@ def explain_route(
         return unavailable
     snapshot = clock.snapshot
     _, _, departure_s = route_departure(command.departure_time, clock.reference_time)
-    node_at = unique_nodes(clock.graph)
-    origin = node_at.get(command.origin.coordinates)
-    if origin is None or not 0 <= departure_s <= clock.horizon_s:
+    if not 0 <= departure_s <= clock.horizon_s:
         return unavailable
+    resolved = resolve_origin(command, clock, departure_s, attach_m)
+    if isinstance(resolved, str):
+        return unavailable
+    origin, _ = resolved
+    node_at = unique_nodes(clock.graph)
     destination_id = outcome.destination.destination_id if isinstance(outcome, RouteFound) else command.destination_id
     goals, _ = bind_destinations(snapshot.destinations, node_at, snapshot.inputs.scenario_type, destination_id)
     if not goals or origin in goals:

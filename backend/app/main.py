@@ -18,7 +18,7 @@ from app.alerts.models import (
 )
 from app.config import (
     evacuation_preview_enabled, live_fires_enabled, location_search_radius_m, private_storage, public_artifacts_storage,
-    routing_margin_s,
+    route_attach_m, routing_margin_s,
 )
 from app.engines.contracts import Engines
 from app.engines.detection import detect
@@ -91,6 +91,7 @@ def create_app(
     )
     client_errors = {404: {"model": ErrorResponse}, 422: {"model": ErrorResponse}}
     search_radius_m = location_search_radius_m()
+    attach_m = route_attach_m()
     if fire_provider is None and live_fires_enabled():
         fire_provider = FirmsProvider()
 
@@ -224,9 +225,9 @@ def create_app(
                 raise ApiError(404, "destination_not_found", "The requested destination was not found in the pinned forecast.")
             pinned_margin = clock.snapshot.evacuation_preview_margin_s
             selected_margin = margin_s if pinned_margin is None else pinned_margin
-            result = evaluate_route(command, clock, selected_margin)
+            result = evaluate_route(command, clock, selected_margin, attach_m)
         if preview and request.query_params.getlist("include_explanation") == ["true"]:
-            explanation = explain_route(command, clock, result, selected_margin)
+            explanation = explain_route(command, clock, result, selected_margin, attach_m)
             return JSONResponse({
                 **result.model_dump(mode="json", exclude_none=True),
                 "explanation": explanation.model_dump(mode="json", exclude_none=True),

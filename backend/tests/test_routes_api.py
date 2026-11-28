@@ -63,6 +63,7 @@ def test_live_demo_route_uses_sealed_fractional_bounds_and_reconstructs_geometry
     assert body["minimum_time_margin_s"] > exposure.seconds_to_hazard - 131.5
     assert any("60 s" in item for item in body["warnings"])
     assert any("synthetic" in item for item in body["warnings"])
+    assert "origin_attachment_m" not in body and not any("attached" in item for item in body["warnings"])
     assert client.post("/api/routes", json=request).json() == body
 
 
@@ -85,7 +86,7 @@ def test_margin_json_decimal_is_conservative_even_for_a_representable_binary_val
 
 
 @pytest.mark.parametrize(("changes", "status"), [
-    ({"origin": {"type": "Point", "coordinates": [24.006001, 49.01]}}, "insufficient_data"),
+    ({"origin": {"type": "Point", "coordinates": [24.2, 49.2]}}, "insufficient_data"),
     ({"origin": {"type": "Point", "coordinates": [24.021, 49.016]}}, "insufficient_data"),
     ({"departure_time": "2026-11-27T11:59:59.9999999Z"}, "insufficient_data"),
     ({"departure_time": "2026-11-27T13:00:00.0000001Z"}, "insufficient_data"),

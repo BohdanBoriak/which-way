@@ -307,6 +307,53 @@
         "warnings": ["Synthetic test route for UI development."]
       }
     },
+    "route_found_attached_origin": {
+      "operation_id": "calculateRoute",
+      "request": {
+        "incident_id": "incident_demo_01",
+        "forecast_id": "forecast_demo_01",
+        "origin": {
+          "type": "Point",
+          "coordinates": [24.0064, 49.0101]
+        },
+        "departure_time": "2026-11-27T12:05:00Z",
+        "travel_mode": "driving",
+        "destination_id": "destination_demo_01"
+      },
+      "status": 200,
+      "response": {
+        "forecast_id": "forecast_demo_01",
+        "status": "route_found",
+        "geometry": {
+          "type": "LineString",
+          "coordinates": [
+            [24.006, 49.01],
+            [24.012, 49.011],
+            [24.021, 49.016]
+          ]
+        },
+        "destination": {
+          "destination_id": "destination_demo_01",
+          "name": "Synthetic meeting point",
+          "source": "source_demo_01",
+          "provenance": "synthetic",
+          "verification_status": "demonstration",
+          "position": {
+            "type": "Point",
+            "coordinates": [24.021, 49.016]
+          }
+        },
+        "distance_m": 1400,
+        "duration_s": 300,
+        "estimated_arrival_time": "2026-11-27T12:10:00Z",
+        "minimum_time_margin_s": 120,
+        "origin_attachment_m": 31.4,
+        "warnings": [
+          "Synthetic test route for UI development.",
+          "Start attached to the nearest road node 31 m away; the access leg to it is not evaluated against the hazard."
+        ]
+      }
+    },
     "ewss_encode_request": {
       "operation_id": "encodeAlert",
       "request": {

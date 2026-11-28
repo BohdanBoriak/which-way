@@ -10,6 +10,7 @@ from pydantic import AfterValidator, BaseModel, Field, TypeAdapter, WithJsonSche
 from pydantic.json_schema import SkipJsonSchema
 
 from app.engines.destinations import bind_destinations, unique_nodes
+from app.engines.origin import OriginAttachment, attach_origin
 from app.engines.routing import earliest_route
 from app.forecasts.models import RequestTime
 from app.forecasts.repository import StoredRoadClock
@@ -56,12 +57,14 @@ class RouteLine(BaseModel, extra="forbid"):
     coordinates: Annotated[tuple[Position, ...], Field(min_length=2)]
 
 
+NonnegativeNumber = Annotated[float, Field(ge=0, allow_inf_nan=False)]
+
+
 class RouteOutcome(BaseModel, extra="forbid"):
     forecast_id: EntityId
     warnings: tuple[Text, ...]
-
-
-NonnegativeNumber = Annotated[float, Field(ge=0, allow_inf_nan=False)]
+    # Straight-line metres from the requested origin to the attached graph node. Present only when attached.
+    origin_attachment_m: NonnegativeNumber | SkipJsonSchema[None] = None
 
 
 class RouteFound(RouteOutcome):
@@ -87,7 +90,7 @@ def route_warnings(margin_s: float, *, synthetic: bool = False, historical: bool
         "WHICH WAY is an experimental decision-support prototype. Follow current instructions from authorities.",
         f"The configured {margin_s:g} s temporal margin is a demonstration assumption without empirical validation.",
         "Driving times use the prepared road graph. Live traffic, turn restrictions and temporary closures are unverified.",
-        "Endpoints must coincide with unique graph nodes. An eligible destination does not establish on-site conditions.",
+        "Destinations must coincide with unique graph nodes. An eligible destination does not establish on-site conditions.",
     )
     if synthetic:
         return (*warnings, "The forecast and routes are for a synthetic demonstration.")
@@ -97,6 +100,42 @@ def route_warnings(margin_s: float, *, synthetic: bool = False, historical: bool
             "Historical replay: destinations are real places that are not officially verified as safe or open.",
         )
     return warnings
+
+
+def attachment_warning(distance_m: float) -> str:
+    return (
+        f"Start attached to the nearest road node {round(distance_m):d} m away; "
+        "the access leg to it is not evaluated against the hazard."
+    )
+
+
+def outside_network_reason(max_distance_m: float) -> str:
+    return (
+        f"The origin is outside the road network: no drivable road node lies within {max_distance_m:g} m "
+        "(origin_outside_road_network)."
+    )
+
+
+UNMATCHED_ORIGIN = "The origin does not identify a unique node in the pinned driving graph."
+
+
+def resolve_origin(
+    command: RouteRequest, clock: StoredRoadClock, departure_s: Fraction, attach_m: float,
+) -> tuple[str, OriginAttachment | None] | str:
+    """Return the exact origin node, or the attached node, or the reason for insufficient data."""
+    node_at = unique_nodes(clock.graph)
+    position = command.origin.coordinates
+    if position in node_at:
+        exact = node_at[position]
+        return (exact, None) if exact is not None else UNMATCHED_ORIGIN
+    if attach_m <= 0:
+        return UNMATCHED_ORIGIN
+    attached = attach_origin(
+        clock.graph, clock.edges, clock.snapshot.inputs.metric_crs, position, departure_s, attach_m,
+    )
+    if attached is None:
+        return outside_network_reason(attach_m)
+    return attached.node_id, attached
 
 
 def _conservative_float(value: Fraction) -> float:
@@ -116,24 +155,38 @@ def route_departure(departure_time: str, reference_time: datetime) -> tuple[date
     return departure, point + digits, departure_s
 
 
-def evaluate_route(command: RouteRequest, clock: StoredRoadClock, margin_s: float) -> RouteFound | RouteUnavailable:
+def evaluate_route(
+    command: RouteRequest, clock: StoredRoadClock, margin_s: float, attach_m: float = 0,
+) -> RouteFound | RouteUnavailable:
+    """Evaluate a pinned route. With attach_m > 0 an off-graph origin attaches to the nearest drivable node.
+
+    Distance, duration and arrival then cover only the graph path from the attached node.
+    """
     snapshot = clock.snapshot
     synthetic = snapshot.inputs.scenario_type == "synthetic"
     warnings = route_warnings(
         margin_s, synthetic=synthetic, historical=snapshot.inputs.scenario_type == "historical",
     )
 
+    attachment: dict[str, float] = {}
+
     def insufficient(reason: str) -> RouteUnavailable:
-        return RouteUnavailable(forecast_id=clock.forecast_id, status="insufficient_data", reason=reason, warnings=warnings)
+        return RouteUnavailable(
+            forecast_id=clock.forecast_id, status="insufficient_data", reason=reason, warnings=warnings, **attachment,
+        )
 
     departure, subsecond, departure_s = route_departure(command.departure_time, clock.reference_time)
     if not 0 <= departure_s <= clock.horizon_s:
         return insufficient("Departure is outside the published forecast horizon.")
 
+    resolved = resolve_origin(command, clock, departure_s, attach_m)
+    if isinstance(resolved, str):
+        return insufficient(resolved)
+    origin, attached = resolved
+    if attached is not None:
+        warnings = (*warnings, attachment_warning(attached.distance_m))
+        attachment["origin_attachment_m"] = round(attached.distance_m, 1)
     node_at = unique_nodes(clock.graph)
-    origin = node_at.get(command.origin.coordinates)
-    if origin is None:
-        return insufficient("The origin does not identify a unique node in the pinned driving graph.")
 
     destination_ids = {item.destination_id for item in snapshot.destinations}
     if len(destination_ids) != len(snapshot.destinations):
@@ -151,7 +204,7 @@ def evaluate_route(command: RouteRequest, clock: StoredRoadClock, margin_s: floa
         return insufficient("The available coverage, destination attachment or forecast horizon does not resolve a route.")
     if route == "no_route":
         return RouteUnavailable(
-            forecast_id=clock.forecast_id, status="no_route", warnings=warnings,
+            forecast_id=clock.forecast_id, status="no_route", warnings=warnings, **attachment,
             reason="The known directed access and hazard restrictions rule out a route to the eligible destinations.",
         )
 
@@ -162,7 +215,7 @@ def evaluate_route(command: RouteRequest, clock: StoredRoadClock, margin_s: floa
         return insufficient("The arrival time cannot be represented by the public forecast clock.")
     gap = route.minimum_margin_s
     return RouteFound(
-        forecast_id=clock.forecast_id, status="route_found", warnings=warnings,
+        forecast_id=clock.forecast_id, status="route_found", warnings=warnings, **attachment,
         geometry=RouteLine(type="LineString", coordinates=route.coordinates),
         destination=goals[route.destination_node], distance_m=route.distance_m, duration_s=duration,
         estimated_arrival_time=arrival.isoformat(timespec="seconds").removesuffix("+00:00") + subsecond + "Z",
