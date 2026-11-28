@@ -11,8 +11,9 @@
   powershell -ExecutionPolicy Bypass -File deploy\local\up.ps1            # local only, http://127.0.0.1:8080
   powershell -ExecutionPolicy Bypass -File deploy\local\up.ps1 -Public    # plus a public https://*.trycloudflare.com URL
   powershell -ExecutionPolicy Bypass -File deploy\local\up.ps1 -Down      # stop (data volumes are kept)
+  powershell -ExecutionPolicy Bypass -File deploy\local\up.ps1 -Historical  # existing stack: also seed the EMSR435 replay once
 #>
-param([switch]$Public, [switch]$Down, [switch]$NoBuild)
+param([switch]$Public, [switch]$Down, [switch]$NoBuild, [switch]$Historical)
 $ErrorActionPreference = 'Stop'
 $root = (Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path
 Set-Location $root
@@ -51,6 +52,8 @@ Invoke-Docker @compose config --quiet
 if (-not $NoBuild) { Invoke-Docker @compose build backend frontend }
 Invoke-Docker @compose up --detach --wait --wait-timeout 120 backend frontend
 Invoke-Docker @compose run --rm seed
+# A stack seeded before the historical scenario existed already has the demo, so seed EMSR435 explicitly (run once).
+if ($Historical) { Invoke-Docker @compose run --rm seed python /seed/seed_demo.py http://backend:8000 --historical }
 
 $port = ((Get-Content '.env.local' | Where-Object { $_ -match '^WHICH_WAY_FRONTEND_PORT=' }) -replace '^WHICH_WAY_FRONTEND_PORT=', '')
 if (-not $port) { $port = '8080' }

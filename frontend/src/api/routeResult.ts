@@ -5,6 +5,8 @@ import { id, nonempty, nonnegative, record, utcTimestamp } from './validation'
 export function eligibleDestination(destination: Destination, scenario: ScenarioType | undefined) {
   return destination.verification_status === 'officially_verified'
     || (scenario === 'synthetic' && destination.verification_status === 'demonstration' && destination.provenance === 'synthetic')
+    // Historical replays route to real places that are not officially verified; the backend adds a warning to the route.
+    || (scenario === 'historical' && destination.verification_status === 'unverified' && destination.provenance === 'observed')
 }
 
 export function verifyRouteDestination(route: RouteResult, scenario: ScenarioType, destinations: readonly Destination[]) {

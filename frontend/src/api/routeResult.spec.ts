@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import fixtures from '../../../contracts/examples/api.json?raw'
-import { parseComparedRoutes, parseRouteResult, verifyRouteDestination } from './routeResult'
+import { eligibleDestination, parseComparedRoutes, parseRouteResult, verifyRouteDestination } from './routeResult'
 import type { Destination, RouteRequest } from './types'
 
 const { cases } = JSON.parse(fixtures)
@@ -75,5 +75,18 @@ describe('operator route comparisons', () => {
       .toThrow('comparison could not be verified')
     expect(() => parseComparedRoutes({ ...accepted, explanation: { ...explanation, comparisons: [{ ...first, geometry: accepted.geometry }, ...rest] } }, request))
       .toThrow('comparison could not be verified')
+  })
+})
+
+describe('destination eligibility', () => {
+  const real = {
+    destination_id: 'emsr435_leliv', name: 'Leliv checkpoint', source: 'source_osm', provenance: 'observed',
+    verification_status: 'unverified', position: { type: 'Point', coordinates: [30.1, 51.3] },
+  } as Destination
+
+  it('accepts unverified real destinations only in historical replays', () => {
+    expect(eligibleDestination(real, 'historical')).toBe(true)
+    expect(eligibleDestination(real, 'current')).toBe(false)
+    expect(eligibleDestination(real, 'synthetic')).toBe(false)
   })
 })
