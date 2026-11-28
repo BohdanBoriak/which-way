@@ -4,9 +4,11 @@ import { formatUtc, atOffset } from '../shared/time'
 import { forecastDestinations, type ForecastData } from './artifacts'
 import { observationLegend, roadLegend } from './layers'
 
-const props = defineProps<{ data: ForecastData; lockFrame?: boolean; frameLabel?: string }>()
+const props = defineProps<{ data: ForecastData; lockFrame?: boolean; frameLabel?: string; operator?: boolean }>()
 const offset = defineModel<number>({ required: true })
 const manifest = computed(() => props.data.manifest)
+const displayedLayers = computed(() => manifest.value.layers.filter(({ role }) =>
+  role !== 'critical_roads' && (props.operator || role !== 'evacuation_deadlines')))
 const hazard = computed(() => props.data.layers.find((layer) => layer.role === 'hazard_forecast'))
 const destinations = computed(() => forecastDestinations(props.data))
 const missingRoles = computed(() =>
@@ -24,7 +26,7 @@ const roleNames = {
 <template>
   <section class="panel" aria-label="Published forecast">
     <h2>Published forecast</h2>
-    <p><code>{{ manifest.forecast_id }}</code> · {{ manifest.scenario_type }}</p>
+    <p><code>{{ manifest.forecast_id }}</code> · {{ manifest.scenario_type }} · Manifest {{ manifest.schema_version }}</p>
     <dl class="metadata">
       <dt>Reference time</dt><dd>{{ formatUtc(manifest.forecast_reference_time) }}</dd>
       <dt>Created</dt><dd>{{ formatUtc(manifest.created_at) }}</dd>
@@ -43,7 +45,7 @@ const roleNames = {
     <details open>
       <summary>Layers and data freshness</summary>
       <ul class="compact-list">
-        <li v-for="layer in manifest.layers" :key="layer.id">{{ layer.title }} · {{ layer.provenance.join(', ') }}</li>
+        <li v-for="layer in displayedLayers" :key="layer.id">{{ layer.title }} · {{ layer.provenance.join(', ') }}</li>
         <li v-for="role in missingRoles" :key="role">{{ roleNames[role] }} unavailable</li>
       </ul>
       <ul class="compact-list">

@@ -99,6 +99,7 @@ export function useOperator() {
     if (current.forecast_id === null) return
     const data = await loadForecastData({ ...current, forecast_id: current.forecast_id }, signal)
     if (!signal.aborted) {
+      if (data.manifest.scenario_type !== scenario.value?.scenario_type) throw new ApiError('Could not verify the forecast scenario type.')
       forecast.value = data
       offset.value = 0
     }

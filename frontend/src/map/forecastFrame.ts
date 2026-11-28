@@ -1,4 +1,4 @@
-import type { Manifest } from '../map/artifacts'
+import type { Manifest } from './artifacts'
 
 export function frameForDeparture(manifest: Manifest, departure: string) {
   const seconds = (Date.parse(departure) - Date.parse(manifest.forecast_reference_time)) / 1000

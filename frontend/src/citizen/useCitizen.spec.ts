@@ -82,6 +82,38 @@ describe('citizen routing', () => {
     expect(state.route.value?.status).toBe('insufficient_data')
   })
 
+  it('uses the exercise clock and prepared start without GPS and withholds unverified destinations', async () => {
+    const getCurrentPosition = vi.fn()
+    vi.stubGlobal('isSecureContext', true)
+    vi.stubGlobal('navigator', { onLine: true, geolocation: { getCurrentPosition } })
+    const state = await activeCitizen({ ...manifest, schema_version: '1.1' })
+    state.confirmManual(23, 50)
+    if (found.status !== 'route_found') throw new Error('Expected a found route fixture')
+    citizenApi.route.mockResolvedValueOnce({
+      ...found, destination: { ...found.destination, provenance: 'observed', verification_status: 'unverified' },
+    })
+    await state.calculate()
+    expect(citizenApi.route).toHaveBeenCalledWith(expect.objectContaining({
+      departure_time: '2026-11-27T12:00:00Z', origin: { type: 'Point', coordinates: [24.006, 49.01] },
+    }), expect.anything())
+    expect(getCurrentPosition).not.toHaveBeenCalled()
+    expect(state.route.value).toBeUndefined()
+    expect(state.routeError.value).toContain('destination could not be verified')
+  })
+
+  it('revalidates and recalculates the same model request after reconnecting', async () => {
+    const state = await activeCitizen()
+    citizenApi.route.mockResolvedValue(found)
+    await state.calculate()
+    window.dispatchEvent(new Event('offline'))
+    expect(state.route.value).toBeUndefined()
+    window.dispatchEvent(new Event('online'))
+    await flushPromises()
+    expect(citizenApi.confirmForecast).toHaveBeenCalledTimes(1)
+    expect(citizenApi.route.mock.calls[1]?.[0]).toEqual(citizenApi.route.mock.calls[0]?.[0])
+    expect(state.state.value).toBe('route_available')
+  })
+
   it('rejects a response tagged with the wrong forecast ID', async () => {
     const state = await activeCitizen()
     citizenApi.route.mockResolvedValue({ ...found, forecast_id: 'wrong' })

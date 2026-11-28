@@ -1,5 +1,5 @@
 import { apiGet, apiPost } from './client'
-import { parseRouteResult } from './routeResult'
+import { parseComparedRoutes, parseRouteResult } from './routeResult'
 import type {
   DecodeAlertRequest, DecodeAlertResult, EncodeAlertRequest, EncodeAlertResult, Forecast, Incident,
   RouteRequest, Scenario, ScenarioDetail, StartForecast,
@@ -21,6 +21,8 @@ export const api = {
     apiGet<Forecast>(`/api/forecasts/${encodeURIComponent(id)}`, signal),
   route: async (body: RouteRequest, signal?: AbortSignal) =>
     parseRouteResult(await apiPost<unknown>('/api/routes', body, signal), body),
+  compareRoutes: async (body: RouteRequest, signal?: AbortSignal) =>
+    parseComparedRoutes(await apiPost<unknown>('/api/routes?include_explanation=true', body, signal), body),
   encodeAlert: (body: EncodeAlertRequest, signal?: AbortSignal) =>
     apiPost<EncodeAlertResult>('/api/alerts/encode', body, signal),
   decodeAlert: (body: DecodeAlertRequest, signal?: AbortSignal) =>

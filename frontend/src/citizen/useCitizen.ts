@@ -1,13 +1,13 @@
 import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch, type Ref } from 'vue'
 import { ApiError, describeError, isConnectionError } from '../api/client'
 import { api } from '../api/operations'
-import { validPosition } from '../api/routeResult'
+import { eligibleDestination, validPosition } from '../api/routeResult'
 import type { Incident, Point, ScenarioDetail } from '../api/types'
 import { confirmPublishedForecast, forecastDestinations, loadForecastData, type ForecastData } from '../map/artifacts'
 import { mockMode } from '../shared/mode'
 import { atOffset, fromUtcInput, utcInput } from '../shared/time'
 import { actionState, initialAction, transition, type ActionEvent } from './action/engine'
-import { frameForDeparture } from './routeFrame'
+import { frameForDeparture } from '../map/forecastFrame'
 
 function readCurrentPosition(): Promise<Point> {
   return new Promise((resolve, reject) => navigator.geolocation.getCurrentPosition(
@@ -47,11 +47,13 @@ export function useCitizen(incidentId: Ref<string>, demoAlert = ref(false)) {
 
   const state = computed(() => actionState(action.value))
   const route = computed(() => action.value.route ?? undefined)
-  const destinations = computed(() => forecastDestinations(forecast.value))
+  const destinations = computed(() => forecastDestinations(forecast.value)
+    .filter((destination) => eligibleDestination(destination, scenario.value?.scenario_type)))
   const origins = computed(() => scenario.value?.demonstration_start_positions ?? [])
   const currentScenario = computed(() => scenario.value?.scenario_type === 'current')
+  const syntheticScenario = computed(() => scenario.value?.scenario_type === 'synthetic')
   const point = computed(() => {
-    if (start.value === 'manual') return manualPosition.value
+    if (start.value === 'manual' && !syntheticScenario.value) return manualPosition.value
     return origins.value.find(({ id }) => id === start.value)?.position
   })
   const canLocate = !mockMode && window.isSecureContext && Boolean(navigator.geolocation)
@@ -155,6 +157,9 @@ export function useCitizen(incidentId: Ref<string>, demoAlert = ref(false)) {
       if (controller.signal.aborted) return
       if (result.forecast_id !== current.forecast_id) throw new ApiError('Route response belongs to a different forecast.')
       if (result.status === 'route_found') {
+        if (!eligibleDestination(result.destination, current.scenario_type)) {
+          throw new ApiError('The route destination could not be verified for this scenario.')
+        }
         const frame = frameForDeparture(current, departureTime)
         if (frame === undefined || frameForDeparture(current, result.estimated_arrival_time) === undefined) {
           throw new ApiError('The route falls outside the published forecast window.')
@@ -242,7 +247,12 @@ export function useCitizen(incidentId: Ref<string>, demoAlert = ref(false)) {
           const manifest = data.manifest
           forecast.value = data
           if (!departure.value && !currentScenario.value) {
-            departure.value = utcInput(atOffset(manifest.forecast_reference_time, Math.min(300, manifest.forecast_horizon_s)))
+            const initialOffset = syntheticScenario.value && !mockMode ? 0 : Math.min(300, manifest.forecast_horizon_s)
+            departure.value = utcInput(atOffset(manifest.forecast_reference_time, initialOffset))
+            if (!mockMode && manifest.scenario_id === 'scenario_demo_01'
+              && destinations.value.some(({ destination_id }) => destination_id === 'destination_demo_01')) {
+              destination.value = 'destination_demo_01'
+            }
           }
           if (destination.value && !destinations.value.some((item) => item.destination_id === destination.value)) {
             destination.value = ''
@@ -280,6 +290,7 @@ export function useCitizen(incidentId: Ref<string>, demoAlert = ref(false)) {
   }
 
   function confirmManual(longitude: number, latitude: number) {
+    if (syntheticScenario.value) return
     if (!validPosition([longitude, latitude])) {
       locationError.value = 'Enter valid longitude and latitude values.'
       return
@@ -333,7 +344,7 @@ export function useCitizen(incidentId: Ref<string>, demoAlert = ref(false)) {
 
   return {
     incident, scenario, forecast, offset, routeDeparture, verifiedAt, origins, start, departure, destination, destinations,
-    currentScenario, manualPosition, locating, locationError, canLocate, point, route, loading, routing,
+    currentScenario, syntheticScenario, manualPosition, locating, locationError, canLocate, point, route, loading, routing,
     loadError, routeError, state, action, dispatch, refresh, calculate, confirmManual,
   }
 }

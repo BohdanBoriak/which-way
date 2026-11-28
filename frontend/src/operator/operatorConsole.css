@@ -119,6 +119,7 @@
   .operator-actions select { width: 100%; }
   .operator-header .operator-primary { margin-inline-start: 0; }
   .operator-overview { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); }
+  .operator-overview--deadlines { grid-template-rows: minmax(0, 1fr) minmax(0, 1fr); }
   .operator-sidebar { padding: .35rem .75rem; border-right: 0; }
   .operator-sidebar :deep(.road-console) { display: none; }
   .operator-alert { gap: .55rem; }

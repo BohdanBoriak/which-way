@@ -2,14 +2,18 @@
 import { computed, ref } from 'vue'
 import type { ScenarioDetail, StartForecast } from '../api/types'
 import { ApiError, describeError } from '../api/client'
+import { mockMode } from '../shared/mode'
 import { formatUtc, fromUtcInput, utcInput } from '../shared/time'
 
 const props = defineProps<{ scenario: ScenarioDetail; disabled: boolean }>()
 const emit = defineEmits<{ start: [request: StartForecast] }>()
-const observationIndex = ref(props.scenario.initial_observations.length ? '0' : 'synthetic')
+const demoScenario = !mockMode && props.scenario.scenario_id === 'scenario_demo_01'
+const demoObservation = props.scenario.initial_observations.findIndex(({ observation_id, source_id }) =>
+  observation_id === 'observation_demo_01' && source_id === 'source_demo_01')
+const observationIndex = ref(props.scenario.initial_observations.length ? String(demoScenario ? Math.max(0, demoObservation) : 0) : 'synthetic')
 const available = computed(() => props.scenario.initial_observations[Number(observationIndex.value)])
 const reference = ref(utcInput(props.scenario.reference_time))
-const horizon = ref(1800)
+const horizon = ref(demoScenario ? 3600 : 1800)
 const step = ref(900)
 const [west, south, east, north] = props.scenario.bounds
 const longitude = ref(Number(((west + east) / 2).toFixed(5)))

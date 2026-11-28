@@ -1,5 +1,5 @@
 import { ApiError } from './client'
-import type { RouteRequest, RouteResult } from './types'
+import type { ComparedRoutes, Destination, RouteComparison, RouteRequest, RouteResult, ScenarioType } from './types'
 
 function record(value: unknown): Record<string, unknown> | undefined {
   return value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : undefined
@@ -8,6 +8,16 @@ function record(value: unknown): Record<string, unknown> | undefined {
 const nonempty = (value: unknown) => typeof value === 'string' && value.trim().length > 0
 const id = (value: unknown) => typeof value === 'string' && /^[A-Za-z0-9_-]+$/.test(value)
 const nonnegative = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value) && value >= 0
+
+function utcTimestamp(value: unknown): value is string {
+  return typeof value === 'string' && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z$/.test(value)
+    && Number.isFinite(Date.parse(value)) && new Date(value).toISOString().slice(0, 19) === value.slice(0, 19)
+}
+
+export function eligibleDestination(destination: Destination, scenario: ScenarioType | undefined) {
+  return destination.verification_status === 'officially_verified'
+    || (scenario === 'synthetic' && destination.verification_status === 'demonstration' && destination.provenance === 'synthetic')
+}
 
 export function validPosition(value: unknown): value is [number, number] {
   return Array.isArray(value) && value.length === 2
@@ -40,8 +50,7 @@ export function parseRouteResult(value: unknown, request: RouteRequest): RouteRe
   }
 
   const line = record(result.geometry)
-  const eta = typeof result.estimated_arrival_time === 'string' && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z$/.test(result.estimated_arrival_time)
-    ? Date.parse(result.estimated_arrival_time) : NaN
+  const eta = utcTimestamp(result.estimated_arrival_time) ? Date.parse(result.estimated_arrival_time) : NaN
   if (result.status !== 'route_found' || line?.type !== 'LineString' || !Array.isArray(line.coordinates)
     || line.coordinates.length < 2 || !line.coordinates.every(validPosition)
     || !validDestination(result.destination, request.destination_id)
@@ -51,4 +60,40 @@ export function parseRouteResult(value: unknown, request: RouteRequest): RouteRe
     throw invalid()
   }
   return result as RouteResult
+}
+
+const strategies = ['fastest', 'static', 'adaptive']
+const outcomes = ['route_found', 'no_route', 'insufficient_data', 'not_evaluated']
+const constraints = ['horizon_exceeded', 'coverage_unknown', 'already_affected', 'hazard_deadline']
+
+function validComparison(value: unknown, index: number) {
+  const entry = record(value)
+  if (!entry || entry.strategy !== strategies[index] || typeof entry.outcome !== 'string' || !outcomes.includes(entry.outcome)
+    || (entry.duration_s !== undefined && (!nonnegative(entry.duration_s) || !Number.isInteger(entry.duration_s)))
+    || (entry.minimum_time_margin_s !== undefined && (typeof entry.minimum_time_margin_s !== 'number'
+      || !Number.isFinite(entry.minimum_time_margin_s)))) return false
+  if (entry.first_blocking_constraint === undefined) return true
+  const blocker = record(entry.first_blocking_constraint)
+  return blocker && typeof blocker.code === 'string' && constraints.includes(blocker.code) && id(blocker.edge_id)
+    && (blocker.exit_time === undefined || utcTimestamp(blocker.exit_time))
+    && (blocker.hazard_arrival_time === undefined || utcTimestamp(blocker.hazard_arrival_time))
+    && (blocker.margin_s === undefined || nonnegative(blocker.margin_s))
+}
+
+export function parseComparedRoutes(value: unknown, request: RouteRequest): ComparedRoutes {
+  const route = parseRouteResult(value, request)
+  const extension = record(value)?.explanation
+  if (extension === undefined) return { route }
+  const explanation = record(extension)
+  const destination = explanation?.destination_id
+  const comparisons = explanation?.comparisons
+  if (!explanation || !Array.isArray(comparisons) || comparisons.length !== strategies.length
+    || !comparisons.every(validComparison)
+    || (destination !== undefined && (!id(destination)
+      || (request.destination_id && destination !== request.destination_id)
+      || (route.status === 'route_found' && destination !== route.destination.destination_id)))) {
+    throw new ApiError('The routing comparison could not be verified.')
+  }
+  // Baseline records are diagnostics. Only the separately validated route can supply geometry.
+  return { route, explanation: { destination_id: destination as string | undefined, comparisons: comparisons as RouteComparison[] } }
 }

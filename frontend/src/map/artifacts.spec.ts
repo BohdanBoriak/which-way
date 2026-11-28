@@ -5,16 +5,26 @@ import hazardFixture from '../../../contracts/examples/forecasts/forecast_demo_0
 import roadsFixture from '../../../contracts/examples/forecasts/forecast_demo_01/road-clock.geojson?raw'
 import observationsFixture from '../../../contracts/examples/forecasts/forecast_demo_01/observations.geojson?raw'
 import destinationsFixture from '../../../contracts/examples/forecasts/forecast_demo_01/evacuation-points.geojson?raw'
+import previewManifestFixture from '../../../contracts/examples/forecasts/forecast_analysis_demo_01/manifest.json?raw'
+import previewHazardFixture from '../../../contracts/examples/forecasts/forecast_analysis_demo_01/hazard.geojson?raw'
+import deadlineFixture from '../../../contracts/examples/forecasts/forecast_analysis_demo_01/evacuation-deadlines.geojson?raw'
 import { forecastDestinations, loadForecastData, type Manifest } from './artifacts'
 import canonicalGeoSchema from '../../../contracts/schemas/geojson.schema.json?raw'
 import canonicalManifestSchema from '../../../contracts/schemas/forecast-manifest.schema.json?raw'
+import canonicalPreviewSchema from '../../../contracts/schemas/forecast-manifest-1.1.schema.json?raw'
+import canonicalEvacuationSchema from '../../../contracts/schemas/evacuation-layers.schema.json?raw'
 import packagedGeoSchema from './schemas/geojson.schema.json?raw'
 import packagedManifestSchema from './schemas/forecast-manifest.schema.json?raw'
+import packagedPreviewSchema from './schemas/forecast-manifest-1.1.schema.json?raw'
+import packagedEvacuationSchema from './schemas/evacuation-layers.schema.json?raw'
 import { mapFeatures, roadLegend } from './layers'
+import { deadlineLegend } from './deadlines'
 
 const expected = { incident_id: 'incident_demo_01', forecast_id: 'forecast_demo_01', scenario_id: 'scenario_demo_01' }
 const base = '/data/forecasts/forecast_demo_01/'
 const completed: unknown = JSON.parse(examples).cases.forecast_completed.response
+const previewIdentity = { ...expected, forecast_id: 'forecast_analysis_demo_01' }
+const previewBase = '/data/forecasts/forecast_analysis_demo_01/'
 
 function mockForecast(overrides: Record<string, unknown> = {}) {
   const fixtures: Record<string, unknown> = {
@@ -33,10 +43,23 @@ function mockForecast(overrides: Record<string, unknown> = {}) {
 
 afterEach(() => vi.unstubAllGlobals())
 
+function mockPreview(deadlines = JSON.parse(deadlineFixture), manifest = JSON.parse(previewManifestFixture)) {
+  return mockForecast({
+    '/api/forecasts/forecast_analysis_demo_01': {
+      ...completed as object, forecast_id: previewIdentity.forecast_id, manifest_url: previewBase + 'manifest.json',
+    },
+    [previewBase + 'manifest.json']: manifest,
+    [previewBase + 'hazard.geojson']: JSON.parse(previewHazardFixture),
+    [previewBase + 'evacuation-deadlines.geojson']: deadlines,
+  })
+}
+
 describe('published forecast', () => {
-  it('packages the canonical 1.0 schemas in the frontend build context', () => {
+  it('packages the four canonical schemas in the frontend build context', () => {
     expect(JSON.parse(packagedGeoSchema)).toEqual(JSON.parse(canonicalGeoSchema))
     expect(JSON.parse(packagedManifestSchema)).toEqual(JSON.parse(canonicalManifestSchema))
+    expect(JSON.parse(packagedPreviewSchema)).toEqual(JSON.parse(canonicalPreviewSchema))
+    expect(JSON.parse(packagedEvacuationSchema)).toEqual(JSON.parse(canonicalEvacuationSchema))
   })
 
   it('draws the scenario bounds as a closed outline before any forecast is published', () => {
@@ -94,5 +117,44 @@ describe('published forecast', () => {
     manifest.layers = [manifest.layers[1]!, manifest.layers[1]!]
     mockForecast({ [base + 'manifest.json']: manifest })
     await expect(loadForecastData(expected)).rejects.toThrow('duplicate layers')
+  })
+
+  it('loads matching preview layers, skips deferred roles and keeps deadlines operator-only', async () => {
+    const fetch = mockPreview()
+    const data = await loadForecastData(previewIdentity)
+    expect(data.manifest.schema_version).toBe('1.1')
+    expect(data.layers.map(({ role }) => role)).toEqual(['hazard_forecast', 'evacuation_deadlines'])
+    expect(fetch.mock.calls.map(([path]) => path)).not.toContain(previewBase + 'critical-roads.geojson')
+    expect(fetch.mock.calls.map(([path]) => path)).not.toContain(previewBase + 'evacuation-analytics.json')
+    expect(mapFeatures(data, 0).features.some(({ properties }) => properties?.role === 'evacuation_deadlines')).toBe(false)
+    const colors = (second: string) => mapFeatures(data, 0, undefined, undefined, undefined, 0, `2026-11-27T12:10:${second}Z`)
+      .features.filter(({ properties }) => properties?.role === 'evacuation_deadlines').map(({ properties }) => properties?.color)
+    expect(colors('00')).toEqual([deadlineLegend.deadline_open.color, deadlineLegend.no_route.color, deadlineLegend.insufficient_data.color])
+    expect(colors('01')[0]).toBe(deadlineLegend.deadline_passed.color)
+  })
+
+  it.each([
+    [{ node_id: 'demo_node_2' }, 'duplicate evacuation deadline node'],
+    [{ forecast_id: 'other' }, 'belongs to another forecast'],
+    [{ latest_departure_time: '2026-11-27T12:30:01Z' }, 'outside the forecast horizon'],
+    [{ latest_departure_time: '2026-11-27T11:59:59Z' }, 'outside the forecast horizon'],
+    [{ latest_departure_time: '2026-11-27T12:00:00.001Z' }, 'mismatched evacuation_deadlines'],
+    [{ latest_departure_time: '2026-11-31T12:00:00Z' }, 'mismatched evacuation_deadlines'],
+    [{ status: 'no_route' }, 'mismatched evacuation_deadlines'],
+    [{ provenance: 'modeled' }, 'inconsistent evacuation_deadlines provenance'],
+  ])('rejects invalid preview deadline data %j', async (updates, error) => {
+    const deadlines = JSON.parse(deadlineFixture)
+    Object.assign(deadlines.features[0].properties, updates)
+    mockPreview(deadlines)
+    await expect(loadForecastData(previewIdentity)).rejects.toThrow(error)
+  })
+
+  it('rejects a non-point deadline and a different collection forecast ID', async () => {
+    const deadlines = JSON.parse(deadlineFixture)
+    mockPreview({ ...deadlines, forecast_id: 'other' })
+    await expect(loadForecastData(previewIdentity)).rejects.toThrow('mismatched evacuation_deadlines')
+    deadlines.features[0].geometry = { type: 'LineString', coordinates: [[24.006, 49.01], [24.012, 49.011]] }
+    mockPreview(deadlines)
+    await expect(loadForecastData(previewIdentity)).rejects.toThrow('mismatched evacuation_deadlines')
   })
 })

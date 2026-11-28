@@ -1,17 +1,19 @@
 <script setup lang="ts">
-import { onBeforeUnmount, ref, shallowRef } from 'vue'
+import { computed, onBeforeUnmount, ref, shallowRef, useTemplateRef } from 'vue'
+import { useRouter } from 'vue-router'
 import { ApiError, describeError } from '../api/client'
 import { api } from '../api/operations'
 import type { Bounds, DecodeAlertResult, EncodeAlertResult } from '../api/types'
 import { mockMode } from '../shared/mode'
 import { atOffset, formatUtc, fromUtcInput, utcInput } from '../shared/time'
 
-const props = defineProps<{ bounds: Bounds; referenceTime: string }>()
+const props = defineProps<{ bounds: Bounds; referenceTime: string; scenarioId: string; incidentId?: string }>()
 const [west, south, east, north] = props.bounds
+const demoScenario = props.scenarioId === 'scenario_demo_01'
 const reference = ref(utcInput(props.referenceTime))
 const onset = ref(utcInput(atOffset(props.referenceTime, 900)).slice(0, 16))
-const longitude = ref(Number(((west + east) / 2).toFixed(5)))
-const latitude = ref(Number(((south + north) / 2).toFixed(5)))
+const longitude = ref(demoScenario ? 24.018 : Number(((west + east) / 2).toFixed(5)))
+const latitude = ref(demoScenario ? 49.026 : Number(((south + north) / 2).toFixed(5)))
 const major = ref(1000)
 const minor = ref(750)
 const azimuth = ref(0)
@@ -23,19 +25,36 @@ const encoded = shallowRef<{ response: EncodeAlertResult; reference: string }>()
 const decoded = shallowRef<{ response: DecodeAlertResult; reference: string }>()
 const controller = new AbortController()
 const demonstration = { specification_version: '1.2', demonstration_only: true } as const
+const router = useRouter()
+const decodePanel = useTemplateRef('decode-panel')
+const linkField = useTemplateRef('citizen-link')
+const copyMessage = ref('')
+const citizenTo = computed(() => props.incidentId && /^[A-Za-z0-9_-]+$/.test(props.incidentId)
+  ? { name: 'citizen', query: { incident_id: props.incidentId } } : undefined)
+const citizenUrl = computed(() => citizenTo.value
+  ? new URL(router.resolve(citizenTo.value).href, window.location.origin).href : '')
+
+function validateDemonstration(response: EncodeAlertResult | DecodeAlertResult) {
+  if (response?.demonstration_only !== true || response.specification_version !== '1.2'
+    || response.validation?.status !== 'valid' || !Array.isArray(response.validation.warnings)
+    || !response.validation.warnings.every((warning) => typeof warning === 'string')) {
+    throw new ApiError('Invalid demonstration response.')
+  }
+}
 
 async function run(mode: 'encode' | 'decode') {
   if (busy.value) return
   busy.value = true
   error.value = ''
+  copyMessage.value = ''
   if (mode === 'encode') encoded.value = undefined
-  else decoded.value = undefined
+  decoded.value = undefined
   try {
     const reference_time = fromUtcInput(reference.value)
     if (mode === 'decode') {
       const response = await api.decodeAlert({ ...demonstration, reference_time, encoded_message: payload.value.trim() }, controller.signal)
       if (!controller.signal.aborted) {
-        if (response.demonstration_only !== true || response.specification_version !== '1.2') throw new ApiError('Invalid demonstration response.')
+        validateDemonstration(response)
         decoded.value = { response, reference: reference_time }
       }
     } else {
@@ -53,7 +72,10 @@ async function run(mode: 'encode' | 'decode') {
         },
       }, controller.signal)
       if (!controller.signal.aborted) {
-        if (response.demonstration_only !== true || response.specification_version !== '1.2') throw new ApiError('Invalid demonstration response.')
+        validateDemonstration(response)
+        if (typeof response.encoded_message !== 'string' || !/^[A-Za-z0-9+/]+={0,2}$/.test(response.encoded_message)) {
+          throw new ApiError('Invalid CAMF payload.')
+        }
         encoded.value = { response, reference: reference_time }
         payload.value = response.encoded_message
       }
@@ -65,13 +87,33 @@ async function run(mode: 'encode' | 'decode') {
   }
 }
 
+function decodeEncoded() {
+  if (!encoded.value) return
+  reference.value = utcInput(encoded.value.reference)
+  payload.value = encoded.value.response.encoded_message
+  if (decodePanel.value) decodePanel.value.open = true
+  void run('decode')
+}
+
+async function copyCitizenLink() {
+  if (!citizenUrl.value) return
+  try {
+    await navigator.clipboard.writeText(citizenUrl.value)
+    copyMessage.value = 'Citizen link copied.'
+  } catch {
+    linkField.value?.focus()
+    linkField.value?.select()
+    copyMessage.value = 'The link is selected. Use your browser’s copy command.'
+  }
+}
+
 onBeforeUnmount(() => controller.abort())
 </script>
 
 <template>
   <section class="panel">
     <h2>Galileo EWSS</h2>
-    <p class="demo-label">CAMF Issue 1.2 · Local demonstration only</p>
+    <p class="alert-demo-label"><strong>Test / Demonstration only</strong> · Galileo EWSS CAMF Issue 1.2 · Local encoding and decoding</p>
     <p v-if="mockMode">The contract fixtures cover an encode request and an invalid decode. A verified CAMF payload is pending.</p>
     <label class="field">CAMF reference time (UTC)
       <input v-model="reference" form="encode-alert" type="datetime-local" step="1" required />
@@ -93,11 +135,13 @@ onBeforeUnmount(() => controller.abort())
       </form>
       <div v-if="encoded" role="status">
         <p>Demonstration only · CAMF {{ encoded.response.specification_version }} · {{ formatUtc(encoded.reference) }}</p>
+        <p>Base64 payload</p>
         <pre class="payload">{{ encoded.response.encoded_message }}</pre>
         <p v-for="warning in encoded.response.validation.warnings" :key="warning">{{ warning }}</p>
+        <button type="button" :disabled="busy" @click="decodeEncoded">Decode encoded payload</button>
       </div>
     </details>
-    <details>
+    <details ref="decode-panel">
       <summary>Decode demonstration message</summary>
       <form class="form-stack" @submit.prevent="run('decode')">
         <label class="field">Base64 payload <textarea v-model="payload" rows="2" required /></label>
@@ -117,6 +161,21 @@ onBeforeUnmount(() => controller.abort())
         <p v-for="warning in decoded.response.validation.warnings" :key="warning">{{ warning }}</p>
       </div>
     </details>
+    <section v-if="citizenTo && (encoded || decoded)" aria-label="Citizen handoff">
+      <h3>Citizen handoff</h3>
+      <p>This browser link opens the incident independently of the CAMF payload.</p>
+      <label class="field">Citizen link <input ref="citizen-link" :value="citizenUrl" readonly /></label>
+      <div class="actions">
+        <RouterLink :to="citizenTo" target="_blank" rel="noopener">Open Citizen Interface</RouterLink>
+        <button type="button" class="secondary" @click="copyCitizenLink">Copy Citizen link</button>
+      </div>
+      <p v-if="copyMessage" role="status">{{ copyMessage }}</p>
+    </section>
     <p v-if="error" class="error-message" role="alert">{{ error }}</p>
   </section>
 </template>
+
+<style scoped>
+.alert-demo-label { color: #ffda73; }
+.field + .actions { margin-top: .5rem; }
+</style>

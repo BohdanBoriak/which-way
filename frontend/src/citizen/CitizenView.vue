@@ -29,7 +29,7 @@ const linkError = computed(() => {
 })
 const {
   incident, scenario, forecast, offset, routeDeparture, verifiedAt, origins, start, departure, destination, destinations,
-  currentScenario, manualPosition, locating, locationError, canLocate, point, route, loading, routing,
+  currentScenario, syntheticScenario, manualPosition, locating, locationError, canLocate, point, route, loading, routing,
   loadError, routeError, state, action, dispatch, refresh, calculate, confirmManual,
 } = useCitizen(incidentId, demoAlert)
 const localTime = (value: string) => new Date(value).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })
@@ -39,6 +39,7 @@ const title = useTemplateRef('title')
 const longitude = ref<number | ''>('')
 const latitude = ref<number | ''>('')
 const simulatedHelp = ref(false)
+const trainingScenario = computed(() => mockMode || syntheticScenario.value)
 const routeFound = computed(() => {
   if (state.value !== 'route_available' && state.value !== 'evacuating') return undefined
   return route.value?.status === 'route_found' ? route.value : undefined
@@ -52,7 +53,9 @@ const needsRouteInputs = computed(() =>
 )
 const canRequestRoute = computed(() => currentScenario.value ? canLocate : Boolean(point.value && departure.value))
 const copy = computed(() => {
-  if (state.value === 'assistance_required') return guidance.assistance_required
+  if (state.value === 'assistance_required') return trainingScenario.value
+    ? { title: 'Practice requesting help', description: 'This training action simulates a call to 112.' }
+    : guidance.assistance_required
   if (linkError.value) return { title: 'Open an incident link', description: '' }
   if (action.value.officialInstruction) return { title: 'Follow the official instruction', description: action.value.officialInstruction }
   if (state.value === 'route_available' && routeFound.value) {
@@ -74,7 +77,7 @@ function openHelp() {
   dispatch({ type: 'assistance_changed', needed: true })
 }
 
-const autoDemoReady = computed(() => mockMode && !currentScenario.value && state.value === 'location_required'
+const autoDemoReady = computed(() => trainingScenario.value && !currentScenario.value && state.value === 'location_required'
   && needsRouteInputs.value && canRequestRoute.value && !loading.value)
 let autoDemoStarted = false
 watch([incidentId, autoDemoReady], ([id, ready], [previousId]) => {
@@ -92,7 +95,7 @@ watch(state, () => title.value?.focus({ preventScroll: true }), { flush: 'post' 
     <header class="calm-header">
       <div class="calm-brand">
         <strong>WHICH WAY</strong>
-        <small v-if="mockMode || scenario?.scenario_type === 'synthetic'">Training scenario</small>
+        <small v-if="trainingScenario">Training scenario</small>
       </div>
       <button type="button" @click="openHelp">Emergency help</button>
     </header>
@@ -109,8 +112,9 @@ watch(state, () => title.value?.focus({ preventScroll: true }), { flush: 'post' 
           <p v-if="copy.description">{{ copy.description }}</p>
 
           <template v-if="state === 'assistance_required'">
-            <button v-if="mockMode" class="calm-primary" type="button" @click="simulatedHelp = true">Simulate calling 112</button>
-            <a v-else class="calm-primary" href="tel:112">Call 112 in Ukraine</a>
+            <button v-if="trainingScenario" class="calm-primary" type="button" @click="simulatedHelp = true">Simulate calling 112</button>
+            <a v-else-if="!incidentId || scenario" class="calm-primary" href="tel:112">Call 112 in Ukraine</a>
+            <p v-else>Emergency number in Ukraine · 112. The scenario is awaiting confirmation.</p>
             <p v-if="simulatedHelp" role="status">Simulation only. No call was made.</p>
             <button type="button" @click="dispatch({ type: 'assistance_changed', needed: false })">Return to incident</button>
           </template>
@@ -137,6 +141,7 @@ watch(state, () => title.value?.focus({ preventScroll: true }), { flush: 'post' 
                 <p>Destination · {{ routeFound.destination.name }} · {{ routeFound.destination.verification_status.replaceAll('_', ' ') }}</p>
                 <p>Departure used for this calculation · {{ formatUtc(routeDeparture) }}</p>
                 <p>Estimated arrival · {{ formatUtc(routeFound.estimated_arrival_time) }}</p>
+                <p>Map orientation uses the initial route segment. The marker shows the route’s starting point.</p>
                 <p v-if="forecast">Forecast version <code>{{ forecast.manifest.forecast_id }}</code> · {{ forecast.manifest.scenario_type }}
                   · created {{ formatUtc(forecast.manifest.created_at) }} · confirmed {{ formatUtc(verifiedAt) }}</p>
                 <ul v-if="forecast" class="compact-list">
@@ -153,7 +158,8 @@ watch(state, () => title.value?.focus({ preventScroll: true }), { flush: 'post' 
                 <li v-for="warning in route.warnings" :key="warning">{{ warning }}</li>
               </ul>
             </template>
-            <Teleport v-if="!currentScenario && (mockMode ? Boolean(forecast) : needsRouteInputs)" to="#citizen-demo-options" :disabled="!mockMode">
+            <Teleport v-if="!currentScenario && (trainingScenario ? Boolean(forecast) : needsRouteInputs)"
+              to="#citizen-demo-options" :disabled="!mockMode">
               <details class="calm-details">
                 <summary>Demo and advanced route options</summary>
                 <div class="calm-fields">
@@ -161,7 +167,7 @@ watch(state, () => title.value?.focus({ preventScroll: true }), { flush: 'post' 
                   <select v-model="start" required>
                     <option value="" disabled>Select a starting position</option>
                     <option v-for="origin in origins" :key="origin.id" :value="origin.id">{{ origin.name }} · synthetic</option>
-                    <option v-if="manualPosition" value="manual">Manually entered coordinates</option>
+                    <option v-if="!trainingScenario && manualPosition" value="manual">Manually entered coordinates</option>
                   </select>
                 </label>
                 <label class="field">Departure time (UTC)
@@ -177,7 +183,7 @@ watch(state, () => title.value?.focus({ preventScroll: true }), { flush: 'post' 
                   </select>
                 </label>
                 </div>
-                <form class="calm-fields" @submit.prevent="confirmManual(Number(longitude), Number(latitude))">
+                <form v-if="!trainingScenario" class="calm-fields" @submit.prevent="confirmManual(Number(longitude), Number(latitude))">
                   <label class="field">Longitude <input v-model.number="longitude" type="number" min="-180" max="180" step="any" required /></label>
                   <label class="field">Latitude <input v-model.number="latitude" type="number" min="-90" max="90" step="any" required /></label>
                   <button type="submit">Confirm coordinates</button>

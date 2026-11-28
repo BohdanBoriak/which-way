@@ -2,6 +2,7 @@ import type { FeatureCollection } from 'geojson'
 import type { ExpressionSpecification, MapLibreMap } from 'maplibre-gl'
 import type { Bounds, LineString } from '../api/types'
 import type { ForecastData, ObservationType, RoadProperties, RoadStatus } from './artifacts'
+import { deadlineLegend, deadlineState } from './deadlines'
 
 export const roadLegend: Record<RoadStatus, { label: string; color: string }> = {
   already_affected: { label: 'Affected at selected time', color: '#ef493f' },
@@ -36,7 +37,7 @@ export function initialRouteBearing(route?: LineString) {
 }
 
 export function mapFeatures(data: ForecastData | undefined, offset: number, route?: LineString, bounds?: Bounds,
-  bearing?: number, roadOffset = offset): FeatureCollection {
+  bearing?: number, roadOffset = offset, deadlineTime?: string, deadlineNode?: string): FeatureCollection {
   const collection: FeatureCollection = { type: 'FeatureCollection', features: [] }
   if (bounds) {
     const [west, south, east, north] = bounds
@@ -46,6 +47,17 @@ export function mapFeatures(data: ForecastData | undefined, offset: number, rout
     })
   }
   for (const layer of data?.layers ?? []) {
+    if (layer.role === 'evacuation_deadlines') {
+      if (deadlineTime) {
+        for (const feature of layer.features) {
+          const color = deadlineLegend[deadlineState(feature.properties, deadlineTime)].color
+          collection.features.push({ ...feature, properties: {
+            ...feature.properties, role: layer.role, color, selected: feature.properties.node_id === deadlineNode,
+          } })
+        }
+      }
+      continue
+    }
     for (const feature of layer.features) {
       if ('offset_s' in feature.properties && feature.properties.offset_s !== offset) continue
       const properties = { ...feature.properties, role: layer.role, color: '' }
@@ -151,6 +163,13 @@ export function addForecastLayers(map: MapLibreMap, navigation = false) {
   map.addLayer({
     id: 'destinations', type: 'circle', source, filter: ['==', ['get', 'role'], 'evacuation_points'],
     paint: { 'circle-color': navigation ? '#62f5cb' : '#087c8d', 'circle-radius': 7, 'circle-stroke-color': '#fff', 'circle-stroke-width': 2 },
+  })
+  map.addLayer({
+    id: 'evacuation-deadlines', type: 'circle', source, filter: ['==', ['get', 'role'], 'evacuation_deadlines'],
+    paint: {
+      'circle-color': featureColor, 'circle-radius': ['case', ['==', ['get', 'selected'], true], 10, 7],
+      'circle-stroke-color': '#161d21', 'circle-stroke-width': 2,
+    },
   })
   if (navigationImages) {
     map.addLayer({

@@ -73,6 +73,24 @@ export type RouteResult = { forecast_id: string; warnings: string[] } &
     estimated_arrival_time: string
     minimum_time_margin_s?: number
   } | { status: 'no_route' | 'insufficient_data'; reason: string })
+
+export type RouteComparison = {
+  strategy: 'fastest' | 'static' | 'adaptive'
+  outcome: RouteResult['status'] | 'not_evaluated'
+  duration_s?: number
+  minimum_time_margin_s?: number
+  first_blocking_constraint?: {
+    code: 'horizon_exceeded' | 'coverage_unknown' | 'already_affected' | 'hazard_deadline'
+    edge_id: string
+    exit_time?: string
+    hazard_arrival_time?: string
+    margin_s?: number
+  }
+}
+export type ComparedRoutes = {
+  route: RouteResult
+  explanation?: { destination_id?: string; comparisons: RouteComparison[] }
+}
 type AlertDemonstration = { specification_version: '1.2'; demonstration_only: true }
 type AlertFields = {
   hazard_type: 'wildfire'

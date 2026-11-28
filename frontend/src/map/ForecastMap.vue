@@ -10,7 +10,9 @@ import { addForecastLayers, forecastSource, initialRouteBearing, mapFeatures } f
 const props = withDefaults(defineProps<{
   data?: ForecastData; bounds?: Bounds; offset: number; roadOffset?: number; route?: LineString
   destination?: Destination; label: string; navigation?: boolean; dark?: boolean; active?: boolean
+  deadlineTime?: string; deadlineNode?: string
 }>(), { active: true })
+const emit = defineEmits<{ selectDeadline: [nodeId: string] }>()
 const map = shallowRef<MapLibreMap>()
 const routeUp = ref(true)
 const darkMap = computed(() => props.dark || props.navigation)
@@ -21,12 +23,19 @@ const roadTime = new Intl.DateTimeFormat('uk-UA', { hour: '2-digit', minute: '2-
 
 function ready(instance: MapLibreMap) {
   addForecastLayers(instance, darkMap.value)
+  if (!props.navigation) {
+    instance.on('click', 'evacuation-deadlines', ({ features }) => {
+      const nodeId = features?.[0]?.properties.node_id
+      if (props.deadlineTime && typeof nodeId === 'string') emit('selectDeadline', nodeId)
+    })
+  }
   map.value = instance
 }
 
-watch([map, () => props.data, () => props.bounds, () => props.offset, () => props.roadOffset, () => props.route, bearing], () => {
+watch([map, () => props.data, () => props.bounds, () => props.offset, () => props.roadOffset, () => props.route, bearing,
+  () => props.deadlineTime, () => props.deadlineNode], () => {
   map.value?.getSource<GeoJSONSource>(forecastSource)?.setData(
-    mapFeatures(props.data, props.offset, props.route, props.bounds, bearing.value, props.roadOffset),
+    mapFeatures(props.data, props.offset, props.route, props.bounds, bearing.value, props.roadOffset, props.deadlineTime, props.deadlineNode),
   )
 })
 
@@ -86,8 +95,9 @@ watch([map, () => props.data, () => props.destination], ([instance, data, destin
   <div class="forecast-map" :class="{ 'forecast-map--dark': darkMap }">
     <MapView :label="label" :offline="mockMode" :dark="darkMap" :centered="navigation && Boolean(route)" @ready="ready" />
     <template v-if="map && darkMap">
-      <button v-if="navigation && bearing !== undefined" type="button" class="route-orientation" :aria-pressed="routeUp" @click="routeUp = !routeUp">
-        Route up <span v-if="!routeUp" aria-hidden="true">· North up</span>
+      <button v-if="navigation && bearing !== undefined" type="button" class="route-orientation"
+        aria-label="Orient to the initial route segment" :aria-pressed="routeUp" @click="routeUp = !routeUp">
+        {{ routeUp ? 'Route start up' : 'North up' }}
       </button>
       <span v-if="navigation && bearing !== undefined" class="map-origin-tag">Start</span>
       <ul v-if="route || hasHazard" class="route-map-key" aria-label="Map layers">

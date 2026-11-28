@@ -1,0 +1,57 @@
+<script setup lang="ts">
+import { computed } from 'vue'
+import type { ForecastData } from '../map/artifacts'
+import { deadlineLegend, deadlineState } from '../map/deadlines'
+import { formatUtc, utcInput } from '../shared/time'
+
+const props = defineProps<{ forecast?: ForecastData; time?: string; error: string }>()
+const emit = defineEmits<{ time: [input: string] }>()
+const nodeId = defineModel<string>({ required: true })
+const layer = computed(() => props.forecast?.layers.find((layer) => layer.role === 'evacuation_deadlines'))
+const selected = computed(() => layer.value?.features.find(({ properties }) => properties.node_id === nodeId.value)?.properties)
+</script>
+
+<template>
+  <section aria-label="Evacuation Deadline Map">
+    <h2>Evacuation Deadline Map</h2>
+    <p v-if="!layer" role="status">This forecast has no published departure deadlines. The layer is available with Manifest 1.1 preview.</p>
+    <template v-else-if="time">
+      <p>Model output for planning. Deadlines include the displayed UTC second. Coverage and admissibility depend on the forecast.</p>
+      <label class="field">Model time (UTC)
+        <input type="datetime-local" step="1" :value="utcInput(time)" @change="emit('time', ($event.target as HTMLInputElement).value)" />
+      </label>
+      <p v-if="error" class="deadline-error" role="alert">{{ error }}</p>
+      <p v-if="!layer.features.length" role="status">No deadline nodes are published for this forecast.</p>
+      <template v-else>
+        <label class="field">Road network node
+          <select v-model="nodeId">
+            <option value="">Select a node or tap the map</option>
+            <option v-for="{ properties } in layer.features" :key="properties.node_id">{{ properties.node_id }}</option>
+          </select>
+        </label>
+        <dl v-if="selected" class="metadata">
+          <dt>Node</dt><dd>{{ selected.node_id }}</dd>
+          <dt>Latest departure</dt><dd>{{ selected.latest_departure_time ? formatUtc(selected.latest_departure_time) : 'Unavailable' }}</dd>
+          <dt>Status</dt><dd>{{ deadlineLegend[deadlineState(selected, time)].label }}</dd>
+          <dt>Provenance</dt><dd>{{ selected.provenance }}</dd>
+          <dt>Forecast</dt><dd><code>{{ selected.forecast_id }}</code></dd>
+          <dt>Model time</dt><dd>{{ formatUtc(time) }}</dd>
+        </dl>
+        <ul class="compact-list deadline-legend" aria-label="Deadline statuses">
+          <li v-for="item in deadlineLegend" :key="item.label">
+            <i class="legend-swatch" aria-hidden="true" :style="{ background: item.color }" /> {{ item.label }}
+          </li>
+        </ul>
+      </template>
+    </template>
+  </section>
+</template>
+
+<style scoped>
+h2 { margin: 0; }
+p, .metadata, .deadline-legend { margin: .5rem 0; font-size: .875rem; }
+.field { margin-block: .5rem; }
+.field :is(input, select) { min-height: 44px; color: #eaf0f3; background: #141c20; border-color: #617079; }
+.metadata { grid-template-columns: minmax(0, auto) minmax(0, 1fr); overflow-wrap: anywhere; }
+.deadline-error { color: #ffb7ac; }
+</style>

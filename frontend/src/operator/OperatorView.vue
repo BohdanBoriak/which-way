@@ -1,14 +1,18 @@
 <script setup lang="ts">
-import { computed, nextTick, ref, useTemplateRef, watch } from 'vue'
+import { computed, nextTick, ref, shallowRef, useTemplateRef, watch } from 'vue'
+import type { LineString } from '../api/types'
+import { frameForDeparture } from '../map/forecastFrame'
 import ForecastMap from '../map/ForecastMap.vue'
 import ForecastDetails from '../map/ForecastDetails.vue'
 import ModeStatus from '../shared/ModeStatus.vue'
 import StatusMessage from '../shared/StatusMessage.vue'
 import { mockMode } from '../shared/mode'
+import { atOffset, formatUtc, fromUtcInput } from '../shared/time'
 import AlertForm from './AlertForm.vue'
+import DeadlinePanel from './DeadlinePanel.vue'
 import ForecastForm from './ForecastForm.vue'
 import OperatorRoadClock from './OperatorRoadClock.vue'
-import PlannedAnalysis from './PlannedAnalysis.vue'
+import RouteComparison from './RouteComparison.vue'
 import ScenarioDetails from './ScenarioDetails.vue'
 import { useOperator } from './useOperator'
 
@@ -18,10 +22,25 @@ const {
   createIncident, startForecast, retryPolling, refresh, stopPolling,
 } = useOperator()
 const incidentHeading = useTemplateRef('incident-heading')
-type Workspace = 'map' | 'roads' | 'scenario' | 'incident' | 'forecast' | 'layers' | 'analysis' | 'alerts'
+type Workspace = 'map' | 'roads' | 'scenario' | 'incident' | 'forecast' | 'layers' | 'analysis' | 'comparison' | 'alerts'
 const workspace = ref<Workspace>('map')
-const tools = ['scenario', 'forecast', 'layers', 'analysis', 'alerts'] as const
+const tools = ['scenario', 'forecast', 'layers', 'analysis', 'comparison', 'alerts'] as const
 const selectedTool = computed(() => tools.find((tool) => tool === workspace.value) ?? '')
+const mapWorkspace = computed(() => workspace.value === 'map' || workspace.value === 'analysis')
+const deadlineNode = ref('')
+const deadlineOverride = ref('')
+const deadlineError = ref('')
+const deadlineTime = computed(() => workspace.value === 'analysis' && forecast.value
+  ? deadlineOverride.value || atOffset(forecast.value.manifest.forecast_reference_time, offset.value) : undefined)
+const comparedRoute = shallowRef<LineString>()
+const comparedDeparture = ref('')
+const showComparedRoute = computed(() => workspace.value === 'map' && comparedRoute.value && comparedDeparture.value
+  && forecast.value && frameForDeparture(forecast.value.manifest, comparedDeparture.value) === offset.value)
+const roadOffset = computed(() => {
+  const time = deadlineTime.value ?? (showComparedRoute.value ? comparedDeparture.value : undefined)
+  return time && forecast.value
+    ? (Date.parse(time) - Date.parse(forecast.value.manifest.forecast_reference_time)) / 1000 : undefined
+})
 
 watch(() => incident.value?.incident_id, async (id) => {
   if (!id) return
@@ -36,7 +55,12 @@ watch([listError, scenarioError], ([list, details]) => {
   if (list || details) workspace.value = 'scenario'
 })
 watch(forecast, (data) => {
+  deadlineNode.value = ''
+  deadlineOverride.value = ''
+  deadlineError.value = ''
+  setComparedRoute(undefined)
   if (data && workspace.value === 'forecast') workspace.value = 'map'
+  if (!data && ['comparison', 'layers'].includes(workspace.value)) workspace.value = 'map'
 })
 
 async function openIncident() {
@@ -46,6 +70,43 @@ async function openIncident() {
 
 function selectTool(event: Event) {
   workspace.value = (event.target as HTMLSelectElement).value as Workspace
+}
+
+function changeFrame(frame: number) {
+  deadlineOverride.value = ''
+  deadlineError.value = ''
+  offset.value = frame
+}
+
+function setDeadlineTime(value: string) {
+  const manifest = forecast.value?.manifest
+  if (!manifest) return
+  if (!value) {
+    changeFrame(offset.value)
+    return
+  }
+  try {
+    const time = fromUtcInput(value)
+    const frame = frameForDeparture(manifest, time)
+    if (frame === undefined) throw new RangeError()
+    offset.value = frame
+    deadlineOverride.value = time
+    deadlineError.value = ''
+  } catch {
+    deadlineError.value = 'Enter a model time within the published forecast window. The map retains the last valid time.'
+  }
+}
+
+function setComparedRoute(geometry: LineString | undefined, departure = '') {
+  comparedRoute.value = geometry
+  comparedDeparture.value = geometry ? departure : ''
+}
+
+function openComparedRoute() {
+  if (!forecast.value) return
+  const frame = frameForDeparture(forecast.value.manifest, comparedDeparture.value)
+  if (frame !== undefined) changeFrame(frame)
+  workspace.value = 'map'
 }
 </script>
 
@@ -71,8 +132,9 @@ function selectTool(event: Event) {
             <option value="scenario">Сценарій і дані</option>
             <option v-if="incident" value="forecast">Запуск прогнозу</option>
             <option v-if="forecast" value="layers">Шари прогнозу</option>
-            <option v-if="incident" value="analysis">Аналіз евакуації</option>
-            <option v-if="mockMode && scenario" value="alerts">Galileo EWSS</option>
+            <option v-if="incident" value="analysis">Карта дедлайнів</option>
+            <option v-if="forecast && scenario" value="comparison">Порівняння маршрутів</option>
+            <option v-if="scenario && (incident || mockMode)" value="alerts">Galileo EWSS</option>
           </select>
         </label>
         <button v-if="incident" type="button" :aria-pressed="workspace === 'incident'" @click="workspace = 'incident'">Інцидент</button>
@@ -81,29 +143,36 @@ function selectTool(event: Event) {
       <ModeStatus @retry="fetchScenarios" />
     </header>
 
-    <main class="operator-main" :class="{ 'operator-main--map': workspace === 'map' }">
-      <div v-show="workspace === 'map'" class="operator-overview" :class="{ 'operator-overview--forecast': forecast }">
+    <main class="operator-main" :class="{ 'operator-main--map': mapWorkspace }">
+      <div v-show="mapWorkspace" class="operator-overview"
+        :class="{ 'operator-overview--forecast': forecast, 'operator-overview--deadlines': workspace === 'analysis' }">
         <aside class="operator-sidebar">
-          <div v-if="scenario" class="operator-alert">
-            <span class="operator-alert-icon" aria-hidden="true">⚠</span>
-            <div>
-              <strong>Лісова пожежа</strong>
-              <span>{{ scenario.scenario_type === 'synthetic' ? 'Навчальний сценарій' : scenario.name }}</span>
+          <DeadlinePanel v-if="workspace === 'analysis'" v-model="deadlineNode"
+            :forecast="forecast" :time="deadlineTime" :error="deadlineError" @time="setDeadlineTime" />
+          <template v-else>
+            <div v-if="scenario" class="operator-alert">
+              <span class="operator-alert-icon" aria-hidden="true">⚠</span>
+              <div>
+                <strong>Лісова пожежа</strong>
+                <span>{{ scenario.scenario_type === 'synthetic' ? 'Навчальний сценарій' : scenario.name }}</span>
+              </div>
             </div>
-          </div>
-          <button v-else type="button" class="operator-link" @click="workspace = 'scenario'">Відкрити каталог сценаріїв</button>
-          <OperatorRoadClock :forecast="forecast" :offset="offset" compact />
+            <button v-else type="button" class="operator-link" @click="workspace = 'scenario'">Відкрити каталог сценаріїв</button>
+            <OperatorRoadClock :forecast="forecast" :offset="offset" compact />
+            <p v-if="showComparedRoute">Adaptive departure · {{ formatUtc(comparedDeparture) }}</p>
+          </template>
         </aside>
         <ForecastMap class="operator-map" label="Operator map" :bounds="scenario?.bounds" :data="forecast"
-          :offset="offset" :active="workspace === 'map'" dark />
+          :offset="offset" :road-offset="roadOffset" :active="mapWorkspace" :route="showComparedRoute ? comparedRoute : undefined"
+          :deadline-time="deadlineTime" :deadline-node="deadlineNode" @select-deadline="deadlineNode = $event" dark />
         <p v-if="scenario" class="operator-map-label">{{ scenario.name }}</p>
       </div>
-      <div v-show="workspace === 'map' || workspace === 'roads'" class="operator-timeline"
-        :class="{ 'operator-timeline--overview': workspace === 'map' }">
-        <OperatorRoadClock :forecast="forecast" v-model:offset="offset" />
+      <div v-show="mapWorkspace || workspace === 'roads'" class="operator-timeline"
+        :class="{ 'operator-timeline--overview': mapWorkspace }">
+        <OperatorRoadClock :forecast="forecast" :offset="offset" @update:offset="changeFrame" />
       </div>
 
-      <div v-show="workspace !== 'map' && workspace !== 'roads'" id="operator-tools" class="operator-tools">
+      <div v-show="!mapWorkspace && workspace !== 'roads'" id="operator-tools" class="operator-tools">
         <section v-show="workspace === 'scenario'" class="panel">
           <h2>Wildfire scenario</h2>
           <StatusMessage :loading="loadingScenarios || loadingScenario" :error="listError || scenarioError"
@@ -144,9 +213,13 @@ function selectTool(event: Event) {
           <StatusMessage v-if="workspace === 'forecast'" :loading="busy && !polling" :error="actionError"
             :empty="!forecast ? 'No published forecast is displayed.' : ''" />
         </section>
-        <ForecastDetails v-if="forecast" v-show="workspace === 'layers'" v-model="offset" :data="forecast" lock-frame frame-label="Вибраний кадр прогнозу" />
-        <PlannedAnalysis v-if="incident" v-show="workspace === 'analysis'" />
-        <AlertForm v-if="mockMode && scenario" v-show="workspace === 'alerts'" :key="forecast?.manifest.forecast_id ?? scenario.scenario_id"
+        <ForecastDetails v-if="forecast" v-show="workspace === 'layers'" v-model="offset" :data="forecast"
+          lock-frame operator frame-label="Вибраний кадр прогнозу" />
+        <RouteComparison v-if="forecast && scenario" v-show="workspace === 'comparison'" :key="forecast.manifest.forecast_id"
+          :forecast="forecast" :scenario="scenario" @route="setComparedRoute" @show-map="openComparedRoute" />
+        <AlertForm v-if="scenario && (incident || mockMode)" v-show="workspace === 'alerts'"
+          :key="forecast?.manifest.forecast_id ?? (incident?.incident_id || scenario.scenario_id)"
+          :scenario-id="scenario.scenario_id" :incident-id="incident?.incident_id"
           :bounds="forecast?.manifest.bounds ?? scenario.bounds"
           :reference-time="forecast?.manifest.forecast_reference_time ?? scenario.reference_time" />
       </div>
