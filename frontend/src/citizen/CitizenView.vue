@@ -7,6 +7,7 @@ import type { Destination, Position } from '../api/types'
 import ModeStatus from '../shared/ModeStatus.vue'
 import MapDialog from '../shared/MapDialog.vue'
 import ScenarioNotice from '../shared/ScenarioNotice.vue'
+import ScenarioProvenance from '../shared/ScenarioProvenance.vue'
 import CitizenRouteCard from './CitizenRouteCard.vue'
 import StatusMessage from '../shared/StatusMessage.vue'
 import { mockMode } from '../shared/mode'
@@ -66,7 +67,6 @@ const routeRoadOffset = computed(() => forecast.value && routeDeparture.value
 const title = useTemplateRef('title')
 const longitude = ref<number | ''>('')
 const latitude = ref<number | ''>('')
-const simulatedHelp = ref(false)
 const editingStart = ref(false)
 const selectingStart = ref(false)
 const mapReady = ref(false)
@@ -78,6 +78,9 @@ const incidentDetails = useTemplateRef('incident-details')
 const startDialog = useTemplateRef('start-dialog')
 const chooseStart = useTemplateRef('choose-start')
 const trainingScenario = computed(() => props.demonstration || mockMode || syntheticScenario.value)
+// Labels follow the loaded scenario type, so a historical replay on /demo is not called training.
+const trainingLabel = computed(() => scenario.value ? syntheticScenario.value : trainingScenario.value)
+const provenanceSources = computed(() => forecast.value?.manifest.sources ?? scenario.value?.data_sources ?? [])
 const routeFound = computed(() => {
   if (state.value !== 'route_available' && state.value !== 'evacuating') return undefined
   return route.value?.status === 'route_found' ? route.value : undefined
@@ -101,9 +104,7 @@ const routeGuidance = computed(() => showingSteps.value && routeFound.value ? [
 ] : undefined)
 const arrived = computed(() => state.value === 'arrived')
 const copy = computed(() => {
-  if (state.value === 'assistance_required') return trainingScenario.value
-    ? { title: 'Practice requesting help', description: 'This training action simulates a call to 112.' }
-    : guidance.assistance_required
+  if (state.value === 'assistance_required') return guidance.assistance_required
   if (linkError.value) return { title: props.demonstration ? demoCopy.unavailable : 'Open an incident link', description: '' }
   if (resolvingDemo.value) return { title: 'Checking demonstration availability', description: '' }
   if (action.value.officialInstruction) return { title: 'Follow the official instruction', description: action.value.officialInstruction }
@@ -130,7 +131,6 @@ function routeWarning(warning: string) {
 }
 
 function openHelp() {
-  simulatedHelp.value = false
   dispatch({ type: 'assistance_changed', needed: true })
 }
 
@@ -200,7 +200,8 @@ watch(showMap, (visible) => { if (!visible) { mapReady.value = false; selectingS
     <header class="calm-header">
       <div class="calm-brand">
         <strong><span aria-hidden="true">❯❯</span> WHICH WAY</strong>
-        <small v-if="trainingScenario">{{ tr('Training scenario') }}</small>
+        <small v-if="trainingLabel">{{ tr('Training scenario') }}</small>
+        <small v-else-if="scenario?.scenario_type === 'historical'">{{ tr('Historical replay') }}</small>
       </div>
       <div class="calm-header-actions">
         <LanguageSwitch />
@@ -214,7 +215,7 @@ watch(showMap, (visible) => { if (!visible) { mapReady.value = false; selectingS
           :title="tr(copy.title)"
           :duration="tr('{minutes} min {seconds} s', { minutes: Math.floor(routeFound.duration_s / 60), seconds: routeFound.duration_s % 60 })"
           :arrival="localTime(routeFound.estimated_arrival_time)" :confirming="state === 'evacuating'"
-          :warnings="!trainingScenario && Boolean(routeFound.warnings.length)" :guidance="routeGuidance"
+          :warnings="!trainingLabel && Boolean(routeFound.warnings.length)" :guidance="routeGuidance"
           @steps="setSteps(true)" @close-steps="setSteps(false)" @begin="confirmRouteStart" @arrival="confirmArrival"
           @start="toggleStartOptions" @details="routeDetails?.open()" />
         <div v-if="arrived" class="calm-action-content calm-arrival">
@@ -225,16 +226,23 @@ watch(showMap, (visible) => { if (!visible) { mapReady.value = false; selectingS
         </div>
         <div v-else class="calm-action-content">
           <h1 v-if="!routeFound || editingStart" id="citizen-title" ref="title" tabindex="-1">{{ tr(editingStart ? 'Change starting point' : copy.title) }}</h1>
-          <p v-if="demonstration && !routeFound" class="calm-training">{{ tr('Training data, forecast and routes') }}</p>
+          <p v-if="demonstration && !routeFound && trainingLabel" class="calm-training">{{ tr('Training data, forecast and routes') }}</p>
+          <p v-else-if="!routeFound && scenario?.scenario_type === 'historical'" class="calm-training">{{ tr('Recorded data from a past wildfire · model forecast and routes') }}</p>
           <p v-if="copy.description && !routeFound">{{ tr(copy.description) }}</p>
+          <details v-if="scenario && !routeFound && state !== 'assistance_required'" class="calm-provenance">
+            <summary>{{ tr('Where this data comes from') }}</summary>
+            <ScenarioProvenance :scenario-type="scenario.scenario_type" :sources="provenanceSources"
+              :limitations="forecast?.manifest.limitations" :model="forecast ? forecast.manifest.model : undefined" />
+          </details>
 
           <template v-if="state === 'assistance_required'">
-            <button v-if="trainingScenario" class="calm-primary" type="button" @click="simulatedHelp = true">{{ tr('Simulate calling 112') }}</button>
-            <a v-else-if="!incidentId || scenario" class="calm-primary" href="tel:112">{{ tr('Call 112 in Ukraine') }}</a>
+            <p v-if="!incidentId || scenario"><a class="calm-help-call" href="tel:112">{{ tr('Call 112 in Ukraine') }}</a></p>
             <p v-else>{{ tr('Emergency number in Ukraine · 112. The scenario is awaiting confirmation.') }}</p>
-            <p v-if="simulatedHelp" role="status">{{ tr('Simulation only. No call was made.') }}</p>
-            <RouterLink v-if="mockMode && incidentId" :to="{ name: 'demo-alert', query: { incident_id: incidentId } }">{{ tr('Simulated alert') }}</RouterLink>
-            <a v-if="mockMode" href="/operator">{{ tr('Operator Dashboard') }}</a>
+            <p v-if="trainingLabel"><small>{{ tr('This is a training scenario. Call 112 only in a real emergency.') }}</small></p>
+            <p v-if="mockMode" class="calm-help-links">
+              <RouterLink v-if="incidentId" :to="{ name: 'demo-alert', query: { incident_id: incidentId } }">{{ tr('Simulated alert') }}</RouterLink>
+              <a href="/operator">{{ tr('Operator Dashboard') }}</a>
+            </p>
             <button type="button" @click="dispatch({ type: 'assistance_changed', needed: false })">{{ tr('Return to incident') }}</button>
           </template>
 
@@ -264,11 +272,8 @@ watch(showMap, (visible) => { if (!visible) { mapReady.value = false; selectingS
                 <p>{{ tr('Map orientation uses the initial route segment. The marker shows the route’s starting point.') }}</p>
                 <p v-if="forecast">{{ tr('Forecast version') }} <code>{{ forecast.manifest.forecast_id }}</code> · {{ forecast.manifest.scenario_type }}
                   · {{ tr('created') }} {{ formatUtc(forecast.manifest.created_at) }} · {{ tr('confirmed') }} {{ formatUtc(verifiedAt) }}</p>
-                <ul v-if="forecast" class="compact-list">
-                  <li v-for="source in forecast.manifest.sources" :key="source.source_id">
-                    {{ source.name }} · {{ source.provenance }} · {{ tr('observed') }} {{ formatUtc(source.observed_at) }}
-                  </li>
-                </ul>
+                <ScenarioProvenance v-if="forecast" compact :scenario-type="forecast.manifest.scenario_type" :sources="forecast.manifest.sources"
+                  :limitations="forecast.manifest.limitations" :model="forecast.manifest.model" />
                 <p v-if="verifiedAt" class="calm-freshness">{{ tr('Experimental model · checked {time}', { time: localTime(verifiedAt) }) }}</p>
               </MapDialog>
             </template>
@@ -341,6 +346,8 @@ watch(showMap, (visible) => { if (!visible) { mapReady.value = false; selectingS
           <MapDialog v-if="incident && !routeFound" ref="incident-details" :title="tr('Incident details')">
             <p>{{ tr('Incident') }} <code>{{ incident.incident_id }}</code> · {{ incident.status }}</p>
             <p v-if="scenario">{{ scenario.name }}</p>
+            <ScenarioProvenance v-if="scenario" :scenario-type="scenario.scenario_type" :sources="provenanceSources"
+              :limitations="forecast?.manifest.limitations" :model="forecast ? forecast.manifest.model : undefined" />
             <ForecastDetails v-if="visibleForecast" v-model="offset" :data="visibleForecast" />
             <template v-if="scenario && !forecast">
               <h2>{{ tr('Demonstration starting positions') }}</h2>
@@ -365,7 +372,7 @@ watch(showMap, (visible) => { if (!visible) { mapReady.value = false; selectingS
         <p v-if="scenario && !routeFound && !arrived" class="calm-map-name">{{ scenario.name }}</p>
       </section>
       <ScenarioNotice class="calm-notice" :notice-key="showMap && visibleForecast && !arrived ? incidentId : undefined"
-        :message="tr(trainingScenario ? 'Wildfire training scenario' : 'Wildfire forecast')" />
+        :message="tr(trainingLabel ? 'Wildfire training scenario' : scenario?.scenario_type === 'historical' ? 'Historical wildfire replay' : 'Wildfire forecast')" />
     </main>
     <footer v-if="!showMap">{{ tr('Experimental decision-support prototype. Follow official instructions from emergency services.') }}</footer>
   </div>
