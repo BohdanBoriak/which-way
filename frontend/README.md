@@ -1,6 +1,17 @@
 # WHICH WAY frontend
 
-The shared Vue application serves the Operator Dashboard at `/operator` and the Citizen Interface at `/citizen?incident_id=…`.
+The public Citizen location screen is available at `/` and `/citizen`. Incident links remain at
+`/citizen?incident_id=…`. Operator sign-in navigates directly to `/operator` so the release proxy can
+enforce authentication.
+
+The location screen uses browser geolocation over HTTPS (or trusted localhost) and supports manual map
+selection. It holds the selected coordinates in memory. Location assessment stays unavailable until an
+approved backend endpoint exists.
+
+To enable `/demo` for a live build, set `VITE_DEMO_INCIDENT_ID` to the ID of a published **synthetic**
+incident before running Vite or building the frontend. The demo uses that incident's backend forecast,
+prepared starting point and route API. Without a configured ID, the entry explains how to obtain a
+training-incident link from an operator. The linked Citizen flow continues to work independently.
 
 ## Run the synthetic demonstration
 

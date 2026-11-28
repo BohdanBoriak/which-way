@@ -29,6 +29,7 @@ async function renderAt(path: string) {
   await router.isReady()
   const wrapper = mount(App, { global: { plugins: [router] } })
   mounted.push(wrapper)
+  await vi.waitFor(() => expect(wrapper.find('h1').exists()).toBe(true))
   await flushPromises()
   return { wrapper, router }
 }
@@ -49,6 +50,7 @@ describe('app routes', () => {
   afterEach(() => {
     for (const wrapper of mounted.splice(0)) wrapper.unmount()
     vi.unstubAllGlobals()
+    vi.unstubAllEnvs()
   })
 
   it('renders the Operator Dashboard at /operator', async () => {
@@ -79,14 +81,18 @@ describe('app routes', () => {
 
   it('renders the Citizen Interface at /citizen', async () => {
     const { wrapper } = await renderAt('/citizen')
-    expect(wrapper.find('[aria-label="Evacuation map"]').exists()).toBe(false)
+    expect(wrapper.get('h1').text()).toBe('Your location')
     expect(wrapper.text()).toContain('Experimental decision-support prototype')
     expect(wrapper.text()).toContain('Emergency help')
+    expect(wrapper.get('a[href="/operator"]').text()).toBe('Operator sign-in')
+    expect(wrapper.get('a[href="/demo"]').text()).toBe('Demonstration')
   })
 
-  it('redirects the root path to /operator', async () => {
-    const { router } = await renderAt('/')
-    expect(router.currentRoute.value.path).toBe('/operator')
+  it.each(['/', '/unknown'])('opens the public location screen from %s without fetching operator data', async (path) => {
+    const { router, wrapper } = await renderAt(path)
+    expect(router.currentRoute.value.path).toBe('/')
+    expect(wrapper.get('h1').text()).toBe('Your location')
+    expect(fetch).not.toHaveBeenCalled()
   })
 
   it('takes the returned incident ID to Citizen Interface while the forecast is unpublished', async () => {
@@ -108,6 +114,7 @@ describe('app routes', () => {
     const href = wrapper.get('a[href^="/citizen"]').attributes('href')!
     expect(href).toBe(`/citizen?incident_id=${incident.incident_id}`)
     await router.push(href)
+    await vi.waitFor(() => expect(wrapper.text()).toContain(incident.incident_id))
     await flushPromises()
     expect(wrapper.text()).toContain(incident.incident_id)
     expect(wrapper.text()).toContain('No forecast has been published yet.')
@@ -120,25 +127,48 @@ describe('app routes', () => {
 
   it('keeps emergency help available when the incident link is missing', async () => {
     const { wrapper } = await renderAt('/citizen')
-    await wrapper.findAll('button').find((button) => button.text() === 'Emergency help')!.trigger('click')
-    expect(wrapper.get('[data-action-state]').attributes('data-action-state')).toBe('assistance_required')
+    expect(wrapper.get('summary').text()).toBe('Emergency help')
     expect(wrapper.get('a[href="tel:112"]').text()).toContain('Call 112 in Ukraine')
   })
 
   it('does not expose the simulated alert route in live mode', async () => {
     const { router } = await renderAt('/demo/alert?incident_id=incident_demo_01')
-    expect(router.currentRoute.value.path).toBe('/operator')
+    expect(router.currentRoute.value.fullPath).toBe('/')
     expect(router.hasRoute('demo-alert')).toBe(false)
   })
 
   it.each([
-    ['/citizen', 'missing an incident ID'],
+    ['/citizen?incident_id=', 'invalid incident ID'],
     ['/citizen?incident_id=bad%2Fid', 'invalid incident ID'],
     ['/citizen?incident_id=first&incident_id=second', 'invalid incident ID'],
   ])('rejects an incomplete or invalid link at %s without requesting an incident', async (path, message) => {
     const { wrapper } = await renderAt(path)
     expect(wrapper.get('[role="alert"]').text()).toContain(message)
     expect(vi.mocked(fetch).mock.calls.map(([url]) => url)).toEqual(['/api/health'])
+  })
+
+  it('opens the demonstration without requesting real geolocation or falling back to a fixture', async () => {
+    const getCurrentPosition = vi.fn()
+    vi.stubGlobal('isSecureContext', true)
+    vi.stubGlobal('navigator', { onLine: true, geolocation: { getCurrentPosition } })
+    vi.stubEnv('VITE_DEMO_INCIDENT_ID', '')
+    const { wrapper } = await renderAt('/demo')
+    expect(wrapper.get('h1').text()).toBe('Demonstration unavailable')
+    expect(wrapper.text()).toContain('Training scenario')
+    expect(getCurrentPosition).not.toHaveBeenCalled()
+    expect(vi.mocked(fetch).mock.calls.map(([path]) => path)).toEqual(['/api/health'])
+  })
+
+  it('rejects a current incident configured as the demonstration before loading its forecast', async () => {
+    const getCurrentPosition = vi.fn()
+    vi.stubGlobal('isSecureContext', true)
+    vi.stubGlobal('navigator', { onLine: true, geolocation: { getCurrentPosition } })
+    vi.stubEnv('VITE_DEMO_INCIDENT_ID', incident.incident_id)
+    vi.mocked(fetch).mockImplementation(async (path) => path === `/api/scenarios/${scenario.scenario_id}`
+      ? Response.json({ ...scenario, scenario_type: 'current' }) : reply(String(path)))
+    const { wrapper } = await renderAt('/demo')
+    expect(wrapper.get('[role="alert"]').text()).toContain('requires a synthetic training scenario')
+    expect(getCurrentPosition).not.toHaveBeenCalled()
   })
 
   it('explains a missing incident without opening a synthetic one', async () => {

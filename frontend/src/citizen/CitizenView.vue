@@ -1,11 +1,12 @@
 <script setup lang="ts">
-import { computed, defineAsyncComponent, defineComponent, h, ref, useTemplateRef, watch } from 'vue'
+import { computed, defineAsyncComponent, defineComponent, h, ref, toRef, useTemplateRef, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import ModeStatus from '../shared/ModeStatus.vue'
 import StatusMessage from '../shared/StatusMessage.vue'
 import { mockMode } from '../shared/mode'
 import { formatUtc } from '../shared/time'
 import { guidance } from './action/presentation'
+import { demoCopy } from './locationCopy'
 import { useCitizen } from './useCitizen'
 
 const ForecastMap = defineAsyncComponent({
@@ -16,13 +17,15 @@ const ForecastMap = defineAsyncComponent({
 })
 const ForecastDetails = defineAsyncComponent(() => import('../map/ForecastDetails.vue'))
 const navigation = useRoute()
+const props = withDefaults(defineProps<{ demonstration?: boolean }>(), { demonstration: false })
 const incidentId = computed(() => {
-  const id = navigation.query.incident_id
+  const id = props.demonstration ? import.meta.env.VITE_DEMO_INCIDENT_ID : navigation.query.incident_id
   return typeof id === 'string' && /^[A-Za-z0-9_-]+$/.test(id) ? id : ''
 })
 const demoAlert = computed(() => mockMode && Boolean(incidentId.value) && navigation.query.demo_alert === '1')
 const linkError = computed(() => {
   if (incidentId.value) return ''
+  if (props.demonstration) return demoCopy.noIncident
   return navigation.query.incident_id === undefined
     ? 'This link is missing an incident ID. Open the Citizen Interface from the Operator Dashboard.'
     : 'This link has an invalid incident ID. Open a current link from the Operator Dashboard.'
@@ -31,7 +34,7 @@ const {
   incident, scenario, forecast, offset, routeDeparture, verifiedAt, origins, start, departure, destination, destinations,
   currentScenario, syntheticScenario, manualPosition, locating, locationError, canLocate, point, route, loading, routing,
   loadError, routeError, state, action, dispatch, refresh, calculate, confirmManual,
-} = useCitizen(incidentId, demoAlert)
+} = useCitizen(incidentId, demoAlert, toRef(props, 'demonstration'))
 const localTime = (value: string) => new Date(value).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })
 const routeRoadOffset = computed(() => forecast.value && routeDeparture.value
   ? (Date.parse(routeDeparture.value) - Date.parse(forecast.value.manifest.forecast_reference_time)) / 1000 : undefined)
@@ -39,7 +42,7 @@ const title = useTemplateRef('title')
 const longitude = ref<number | ''>('')
 const latitude = ref<number | ''>('')
 const simulatedHelp = ref(false)
-const trainingScenario = computed(() => mockMode || syntheticScenario.value)
+const trainingScenario = computed(() => props.demonstration || mockMode || syntheticScenario.value)
 const routeFound = computed(() => {
   if (state.value !== 'route_available' && state.value !== 'evacuating') return undefined
   return route.value?.status === 'route_found' ? route.value : undefined
@@ -56,7 +59,7 @@ const copy = computed(() => {
   if (state.value === 'assistance_required') return trainingScenario.value
     ? { title: 'Practice requesting help', description: 'This training action simulates a call to 112.' }
     : guidance.assistance_required
-  if (linkError.value) return { title: 'Open an incident link', description: '' }
+  if (linkError.value) return { title: props.demonstration ? demoCopy.unavailable : 'Open an incident link', description: '' }
   if (action.value.officialInstruction) return { title: 'Follow the official instruction', description: action.value.officialInstruction }
   if (state.value === 'route_available' && routeFound.value) {
     return { ...guidance.route_available, title: `Route to ${routeFound.value.destination.name}` }
@@ -101,7 +104,7 @@ watch(state, () => title.value?.focus({ preventScroll: true }), { flush: 'post' 
     </header>
     <ModeStatus v-if="mockMode">
       <RouterLink v-if="incidentId" :to="{ name: 'demo-alert', query: { incident_id: incidentId } }">Simulated alert</RouterLink>
-      <RouterLink :to="{ name: 'operator' }">Operator Dashboard</RouterLink>
+      <a href="/operator">Operator Dashboard</a>
       <div id="citizen-demo-options" />
     </ModeStatus>
     <main class="calm-main" :class="{ 'calm-main--navigation': showMap, 'calm-main--route': routeFound }">
@@ -127,6 +130,7 @@ watch(state, () => title.value?.focus({ preventScroll: true }), { flush: 'post' 
 
           <template v-else>
             <StatusMessage :loading="loading && !forecast" :error="linkError || loadError" />
+            <RouterLink v-if="demonstration" to="/">{{ demoCopy.home }}</RouterLink>
 
             <template v-if="routeFound">
               <dl class="calm-route">

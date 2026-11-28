@@ -182,7 +182,7 @@ describe('citizen routing', () => {
     vi.useFakeTimers({ toFake: ['Date'] })
     vi.setSystemTime(new Date('2026-11-27T12:05:00Z'))
     let longitude = 24.01
-    const getCurrentPosition = vi.fn((success) => success({ coords: { longitude, latitude: 49.01 } }))
+    const getCurrentPosition = vi.fn((success) => success({ coords: { longitude, latitude: 49.01, accuracy: 15 }, timestamp: Date.now() }))
     vi.stubGlobal('isSecureContext', true)
     vi.stubGlobal('navigator', { onLine: true, geolocation: { getCurrentPosition } })
     const state = await activeCitizen({ ...manifest, scenario_type: 'current' })

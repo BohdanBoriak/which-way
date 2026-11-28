@@ -1,10 +1,11 @@
 import { createRouter, createWebHistory, type RouterHistory } from 'vue-router'
 
+const citizenEntry = () => import('../citizen/CitizenEntry.vue')
+
 export function createAppRouter(history: RouterHistory = createWebHistory()) {
   return createRouter({
     history,
     routes: [
-      { path: '/', redirect: '/operator' },
       {
         path: '/operator',
         name: 'operator',
@@ -13,17 +14,19 @@ export function createAppRouter(history: RouterHistory = createWebHistory()) {
       },
       {
         path: '/citizen',
+        alias: '/',
         name: 'citizen',
-        component: () => import('../citizen/CitizenView.vue'),
+        component: citizenEntry,
         meta: { title: 'Citizen' },
       },
+      { path: '/demo', name: 'demo', component: citizenEntry, props: { demonstration: true }, meta: { title: 'Demonstration' } },
       ...(import.meta.env.MODE === 'mock' ? [{
         path: '/demo/alert',
         name: 'demo-alert',
         component: () => import('../citizen/AlertSimulation.vue'),
         meta: { title: 'Simulated emergency alert' },
       }] : []),
-      { path: '/:pathMatch(.*)*', redirect: '/operator' },
+      { path: '/:pathMatch(.*)*', redirect: { path: '/', query: {}, hash: '' } },
     ],
   })
 }

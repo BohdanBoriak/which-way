@@ -4,24 +4,14 @@ import { api } from '../api/operations'
 import { eligibleDestination, validPosition, verifyRouteDestination } from '../api/routeResult'
 import type { Incident, Point, ScenarioDetail } from '../api/types'
 import { confirmPublishedForecast, forecastDestinations, loadForecastData, type ForecastData } from '../map/artifacts'
+import { frameForDeparture } from '../map/forecastFrame'
 import { mockMode } from '../shared/mode'
 import { atOffset, fromUtcInput, utcInput } from '../shared/time'
 import { actionState, initialAction, transition, type ActionEvent } from './action/engine'
-import { frameForDeparture } from '../map/forecastFrame'
+import { BrowserLocationError, locationAvailability, readBrowserLocation } from './browserLocation'
+import { demoCopy, locationIssues } from './locationCopy'
 
-function readCurrentPosition(): Promise<Point> {
-  return new Promise((resolve, reject) => navigator.geolocation.getCurrentPosition(
-    ({ coords }) => {
-      const coordinates = [coords.longitude, coords.latitude]
-      if (validPosition(coordinates)) resolve({ type: 'Point', coordinates })
-      else reject(new ApiError('Your current location could not be verified.'))
-    },
-    ({ code }) => reject(new ApiError(code === 1 ? 'Location permission was declined.' : 'Your current location could not be obtained.')),
-    { maximumAge: 0, timeout: 10000 },
-  ))
-}
-
-export function useCitizen(incidentId: Ref<string>, demoAlert = ref(false)) {
+export function useCitizen(incidentId: Ref<string>, demoAlert = ref(false), demonstration = ref(false)) {
   const incident = ref<Incident>()
   const scenario = ref<ScenarioDetail>()
   const forecast = shallowRef<ForecastData>()
@@ -56,7 +46,7 @@ export function useCitizen(incidentId: Ref<string>, demoAlert = ref(false)) {
     if (start.value === 'manual' && !syntheticScenario.value) return manualPosition.value
     return origins.value.find(({ id }) => id === start.value)?.position
   })
-  const canLocate = !mockMode && window.isSecureContext && Boolean(navigator.geolocation)
+  const canLocate = !mockMode && locationAvailability() === undefined
 
   function dispatch(event: ActionEvent) {
     action.value = transition(action.value, event)
@@ -134,6 +124,7 @@ export function useCitizen(incidentId: Ref<string>, demoAlert = ref(false)) {
     if (!current || routing.value || loading.value || !action.value.forecastReady || !action.value.connected
       || action.value.stale || action.value.officialInstruction || action.value.progress === 'arrived') return
     const live = currentScenario.value
+    if (demonstration.value && !syntheticScenario.value) return
     if (live ? !canLocate : !point.value || !departure.value) return
     cancelRoute()
     dispatch({ type: 'route_request_changed' })
@@ -142,7 +133,9 @@ export function useCitizen(incidentId: Ref<string>, demoAlert = ref(false)) {
     routing.value = true
     try {
       locating.value = live
-      const origin = live ? await readCurrentPosition() : point.value
+      const origin: Point | undefined = live
+        ? { type: 'Point', coordinates: (await readBrowserLocation()).coordinates }
+        : point.value
       if (!origin || controller.signal.aborted) return
       locating.value = false
       checkForecastWindow()
@@ -169,8 +162,9 @@ export function useCitizen(incidentId: Ref<string>, demoAlert = ref(false)) {
     } catch (error) {
       if (!controller.signal.aborted) {
         if (isConnectionError(error)) markDisconnected()
-        routeError.value = error instanceof ApiError && error.status === 404 && !error.code
-          ? 'Driving routing is not available from this backend yet.' : describeError(error)
+        routeError.value = error instanceof BrowserLocationError ? locationIssues[error.issue]
+          : error instanceof ApiError && error.status === 404 && !error.code
+            ? 'Driving routing is not available from this backend yet.' : describeError(error)
       }
     } finally {
       if (routeRequest === controller) {
@@ -230,6 +224,7 @@ export function useCitizen(incidentId: Ref<string>, demoAlert = ref(false)) {
         const detail = await api.scenario(current.scenario_id, signal)
         if (signal.aborted) return
         if (detail.scenario_id !== current.scenario_id) throw new ApiError('Could not verify the scenario for this incident.')
+        if (demonstration.value && detail.scenario_type !== 'synthetic') throw new ApiError(demoCopy.syntheticOnly)
         scenario.value = detail
         start.value = detail.demonstration_start_positions[0]?.id ?? ''
       }
@@ -311,7 +306,7 @@ export function useCitizen(incidentId: Ref<string>, demoAlert = ref(false)) {
     if (incident.value) void refresh()
   }
 
-  watch([incidentId, demoAlert], () => {
+  watch([incidentId, demoAlert, demonstration], () => {
     reset()
     if (demoAlert.value) dispatch({ type: 'demo_alert_opened' })
     if (!navigator.onLine) markDisconnected()

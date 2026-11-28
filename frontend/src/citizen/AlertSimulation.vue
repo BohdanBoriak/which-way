@@ -19,7 +19,7 @@ const incidentId = computed(() => {
         :to="{ name: 'citizen', query: { incident_id: incidentId, demo_alert: '1' } }">
         Open Citizen Interface
       </RouterLink>
-      <RouterLink v-else :to="{ name: 'operator' }">Open Operator Dashboard to create a demo incident</RouterLink>
+      <a v-else href="/operator">Open Operator Dashboard to create a demo incident</a>
     </section>
   </main>
 </template>

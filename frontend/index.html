@@ -5,9 +5,17 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta name="description" content="WHICH WAY: experimental wildfire evacuation decision-support prototype" />
     <title>WHICH WAY</title>
+    <style>
+      #app-startup { margin: 1.5rem; font: 1rem system-ui, sans-serif }
+      #app:not(:empty) + #app-startup { display: none }
+    </style>
   </head>
   <body>
     <div id="app"></div>
+    <main id="app-startup">
+      <h1>WHICH WAY</h1>
+      <p>Loading the Citizen Interface. If it does not open, <a href="/">reload the page</a>.</p>
+    </main>
     <script type="module" src="/src/main.ts"></script>
   </body>
 </html>
