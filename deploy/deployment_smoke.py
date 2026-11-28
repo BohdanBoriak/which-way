@@ -16,6 +16,7 @@ from urllib.request import Request, urlopen
 from uuid import uuid4
 
 from backend.scripts.smoke_mvp import FORECAST
+from deploy.checkpoint_smoke import checkpoint_operation
 from deploy.deploy_release import BASE, FILES, REPOS, REQUEST, ROLES, SOURCE, Deployment, DeploymentError, Site, image_info, read_json, write_json
 
 
@@ -172,7 +173,8 @@ def run_case(directory, ugv):
         assert {role: item["Image"] for role, item in deployment.containers(old).items()} == before_ids
         assert request(site, f"/api/incidents/{incident}")["forecast_id"] == forecast["forecast_id"]
         assert request(site, forecast["manifest_url"]) == manifest
-        assert (next(site.backups.iterdir()) / "db-state/state/checksums.json").is_file()
+        checkpoint = next(site.backups.iterdir()) / "db-state"
+        checkpoint_operation(before_refs["backend"], checkpoint, "assert-receipt")
         print("PASS: 503 acceptance failure restored the exact previous image pair, intact forecast, and resource limits.")
 
         nginx.write_bytes(good_nginx)
@@ -186,7 +188,11 @@ def run_case(directory, ugv):
         assert request(site, forecast["manifest_url"]) == manifest
         print("PASS: successful activation and manual same-volume rollback preserved a newly created incident.")
     finally:
-        deployment.compose(old, "down")
+        try:
+            for checkpoint in site.backups.glob("pre-*/db-state"):
+                checkpoint_operation(before_refs["backend"], checkpoint, "clean")
+        finally:
+            deployment.compose(old, "down")
 
 
 def main():

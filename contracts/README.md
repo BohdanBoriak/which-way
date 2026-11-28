@@ -6,7 +6,15 @@
 - [HTTP fixtures](examples/api.json) and the [example forecast manifest](examples/forecasts/forecast_demo_01/manifest.json) provide synthetic test data.
 - The [frontend handoff](../docs/FRONTEND_HANDOFF.md) defines request sequences and the rules spanning API responses and files.
 
-From the repository root, run `python contracts/check_contracts.py` in a tooling environment with `openapi-spec-validator==0.9.0` installed. The checker validates OpenAPI, JSON schemas, and HTTP and artifact fixtures, including the standalone [synthetic 1.1 bundle](examples/forecasts/forecast_analysis_demo_01/manifest.json). Backend and frontend runtime dependencies are independent of this check.
+From the repository root, create a Python 3.12 tooling environment and install the pinned checker dependencies.
+
+```sh
+python3.12 -m venv .venv/contracts
+.venv/contracts/bin/python -m pip install -r contracts/requirements.lock
+.venv/contracts/bin/python contracts/check_contracts.py
+```
+
+On Windows, create the environment with `py -3.12 -m venv .venv\contracts` and run the same install and checker commands with `.\.venv\contracts\Scripts\python.exe`. The checker validates OpenAPI, JSON schemas and HTTP and artifact fixtures, including the [synthetic 1.1 bundle](examples/forecasts/forecast_analysis_demo_01/manifest.json). The development lock includes direct and transitive dependencies. The production backend image installs only backend runtime dependencies.
 
 ## Conventions
 

@@ -52,3 +52,20 @@ R1 starts from `f8a4e6b7d273a3a6041106d98f81e9bb13f93dc9`.
 | PASS | Repository diff | `git diff --check` passed. |
 | NOT RUN | Live GitHub, GHCR and VPS acceptance | Hosted dispatch, private Git key access, registry publication, VPS digest pulls and production deployment require operator execution after review. |
 | BLOCKED | First production activation | Run the private Git preflight and staged GHCR bootstrap before enabling automation. [First-release sequence](CI_CD.md#github-configuration-and-ghcr-migration) |
+
+## WW-11-R2 hosted CI fixes
+
+The first hosted run completed backend pytest and the frontend job. The backend contract step reported a missing `openapi_spec_validator`. The release smoke hit permission errors when the unprivileged runner opened and tried to remove a root-owned checkpoint directory. [Hosted run](https://github.com/BohdanBoriak/which-way/actions/runs/46157279274)
+
+Local verification used a disposable Ubuntu WSL checkout on ext4, running as UID 1000 with Docker access. A direct bind-mount probe confirmed that Docker creates the private test directory with UID 0 and mode 0700, and that UID 1000 cannot read the fixture inside.
+
+| Status | Check | R2 evidence |
+| --- | --- | --- |
+| PASS | WW11-R03 | Reproduced the missing module with backend test dependencies alone. In a fresh Python 3.12.3 virtual environment with no checker imports initially available, the standalone lock passed `pip check` and validated 20 HTTP fixtures across 12 operations and two artifact bundles. The built release backend image had neither OpenAPI validator installed. |
+| PASS | Backend CI | 479 tests passed in a separate backend-only Python 3.12 environment. |
+| PASS | Frontend CI | Node 24.22.3 ran `npm ci`, typecheck, 78 tests, build and the production-only audit. The audit found zero production vulnerabilities. |
+| PASS | Bootstrap regressions | Nine private Git and release binding tests passed. |
+| PASS | Restricted Docker build | Images built from 0700 directories and 0600 files. Backend health passed as UID/GID 10001 and Nginx could read frontend assets. |
+| PASS | WW11-R04 release and deployment smoke | The release smoke rejected a corrupted receipt, verified the restored checkpoint, and restored the original forecast plus the original image IDs. It also checked both manifest versions. The deployment smoke rejected the 503 candidate, restored the prior pair and verified that manual rollback retained a new incident. The shared integration temporary directory was empty after both harnesses completed as UID 1000. Only the short-lived checkpoint helpers used container root. |
+| PASS | Static validation | Linux `actionlint` 1.7.11, `bash -n` and `git diff --check` passed. |
+| NOT RUN | Hosted rerun and production | The fixes were verified locally. No updated hosted workflow or deployment ran. |

@@ -26,11 +26,17 @@ jobs:
         with:
           python-version: '3.12'
           cache: pip
-          cache-dependency-path: backend/requirements.lock
+          cache-dependency-path: |
+            backend/requirements.lock
+            contracts/requirements.lock
       - run: python -m pip install -c backend/requirements.lock './backend[test]'
       - run: python -m pytest
         working-directory: backend
-      - run: python contracts/check_contracts.py
+      - name: Validate contracts in a dedicated tooling environment
+        run: |
+          python -m venv "$RUNNER_TEMP/contracts-env"
+          "$RUNNER_TEMP/contracts-env/bin/python" -m pip install -r contracts/requirements.lock
+          "$RUNNER_TEMP/contracts-env/bin/python" contracts/check_contracts.py
 
   frontend:
     runs-on: ubuntu-24.04
