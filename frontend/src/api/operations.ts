@@ -2,10 +2,13 @@ import { apiGet, apiPost } from './client'
 import { parseComparedRoutes, parseRouteResult } from './routeResult'
 import type {
   DecodeAlertRequest, DecodeAlertResult, EncodeAlertRequest, EncodeAlertResult, Forecast, Incident,
-  RouteRequest, Scenario, ScenarioDetail, StartForecast,
+  Point, RouteRequest, Scenario, ScenarioDetail, StartForecast,
 } from './types'
 
 export const api = {
+  assessLocation: (body: { position: Point; source: 'geolocation' | 'manual'; accuracy_m: number | null; observed_at: string }, signal: AbortSignal) =>
+    apiPost<unknown>('/api/location/assessment', body, signal),
+  demo: (signal: AbortSignal) => apiGet<unknown>('/api/demo', signal),
   scenarios: (signal?: AbortSignal) => apiGet<Scenario[]>('/api/scenarios', signal),
   scenario: (id: string, signal?: AbortSignal) =>
     apiGet<ScenarioDetail>(`/api/scenarios/${encodeURIComponent(id)}`, signal),

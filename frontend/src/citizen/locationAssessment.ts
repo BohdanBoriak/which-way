@@ -1,4 +1,4 @@
-import { apiPost } from '../api/client'
+import { api } from '../api/operations'
 import { validPosition } from '../api/routeResult'
 import type { Position } from '../api/types'
 import { id, nonempty, nonnegative, record, utcTimestamp } from '../api/validation'
@@ -18,10 +18,10 @@ type CoverageReason = typeof coverageReasons[number]
 const unavailableReasons = ['provider_unavailable', 'live_observations_disabled', 'assessment_failed']
 
 export type LocationAssessment =
-  | { status: 'active_hazard'; incidentId: string }
-  | { status: 'nearby_observations'; count: number; observations: ThermalObservation[]; attribution: string }
+  | { status: 'active_hazard'; incidentId: string; firstHazardAt: string }
+  | { status: 'nearby_observations'; count: number; radiusM: number; observations: ThermalObservation[]; attribution: string }
   | { status: 'insufficient_coverage'; reason: CoverageReason }
-  | { status: 'no_known_hazards' | 'unavailable' }
+  | { status: 'unavailable'; reason?: string }
 
 function parseSource(value: unknown) {
   const source = record(value)
@@ -82,33 +82,36 @@ function parseAssessment(value: unknown, source: LocationSelection['source']): L
   const { status, reason, incident_id, forecast_id, first_hazard_at, observation_count: count } = result
   if (status === 'active_hazard') {
     if (reason === null && id(incident_id) && id(forecast_id) && utcTimestamp(first_hazard_at)) {
-      return { status, incidentId: incident_id }
+      return { status, incidentId: incident_id, firstHazardAt: first_hazard_at }
     }
     return
   }
   if (incident_id !== null || forecast_id !== null || first_hazard_at !== null) return
   if (status === 'nearby_observations' && reason === null && data && observations.length) {
-    return { status, count, observations, attribution: data.attribution }
+    return { status, count, radiusM: result.effective_search_radius_m, observations, attribution: data.attribution }
   }
-  if (status === 'no_known_hazards' && reason === null && data && count === 0) return { status }
+  if (status === 'no_known_hazards' && reason === null && data && count === 0) {
+    // Older FIRMS servers exposed this status without confirmed spatial coverage.
+    return { status: 'insufficient_coverage', reason: 'coverage_unverified' }
+  }
   if (status === 'insufficient_coverage') {
     const knownReason = coverageReasons.find((candidate) => candidate === reason)
     if (knownReason && (knownReason !== 'coverage_unverified' || (data && count === 0))) {
       return { status, reason: knownReason }
     }
   }
-  if (status === 'unavailable' && typeof reason === 'string' && unavailableReasons.includes(reason)) return { status }
+  if (status === 'unavailable' && typeof reason === 'string' && unavailableReasons.includes(reason)) return { status, reason }
 }
 
 export async function assessLocation(location: LocationSelection, signal: AbortSignal): Promise<LocationAssessment> {
   signal.throwIfAborted()
   try {
-    const result = await apiPost<unknown>('/api/location/assessment', {
+    const result = await api.assessLocation({
       position: { type: 'Point', coordinates: location.coordinates },
       source: location.source,
       accuracy_m: location.accuracy ?? null,
       observed_at: new Date(location.timestamp).toISOString(),
-    }, signal)
+    }, AbortSignal.any([signal, AbortSignal.timeout(35_000)]))
     signal.throwIfAborted()
     return parseAssessment(result, location.source) ?? { status: 'unavailable' }
   } catch {

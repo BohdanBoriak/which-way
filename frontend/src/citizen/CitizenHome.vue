@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import { language, tr } from '../shared/locale'
 import LanguageSwitch from '../shared/LanguageSwitch.vue'
-import { computed, defineAsyncComponent, defineComponent, h, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import MapDialog from '../shared/MapDialog.vue'
+import { computed, defineAsyncComponent, defineComponent, h, onBeforeUnmount, onMounted, ref, useTemplateRef, watch } from 'vue'
 import { validPosition } from '../api/routeResult'
 import type { Position } from '../api/types'
 import {
@@ -9,7 +10,7 @@ import {
   type BrowserLocationIssue, type LocationSelection,
 } from './browserLocation'
 import { assessLocation, type LocationAssessment } from './locationAssessment'
-import { assessmentCopy, homeCopy, locationIssues, observationCopy } from './locationCopy'
+import { assessmentCopy, assessmentReasons, homeCopy, locationIssues, observationCopy } from './locationCopy'
 
 const notice = (text: string) => defineComponent({ render: () => h('p', { role: 'status' }, tr(text)) })
 const LocationMap = defineAsyncComponent({
@@ -23,19 +24,32 @@ const locating = ref(false)
 const refinement = ref(false)
 const issue = ref<BrowserLocationIssue>()
 const mapReady = ref(false)
+const details = useTemplateRef('details')
+const help = useTemplateRef('help')
 const selecting = ref(false)
 const assessment = ref<LocationAssessment | { status: 'checking' }>()
+const assessmentRetry = ref(0)
 const status = computed(() => assessmentCopy[assessment.value?.status ?? 'waiting'])
-const activeIncident = computed(() => assessment.value?.status === 'active_hazard' ? assessment.value.incidentId : '')
+const mapStatus = computed(() => {
+  if (selecting.value) return 'Tap the map to place your starting point.'
+  if (locating.value) return refinement.value ? homeCopy.refining : homeCopy.obtaining
+  if (assessment.value) return status.value.title
+  if (issue.value === 'permission_denied') return 'Location permission was denied. Choose a point on the map.'
+  if (issue.value) return 'Location is unavailable. Choose a point on the map.'
+  return 'Choose a point to check nearby wildfire information.'
+})
+const activeHazard = computed(() => assessment.value?.status === 'active_hazard' ? assessment.value : undefined)
 const nearby = computed(() => assessment.value?.status === 'nearby_observations' ? assessment.value : undefined)
-const unverified = computed(() => assessment.value?.status === 'insufficient_coverage'
-  && assessment.value.reason === 'coverage_unverified')
+const assessmentReason = computed(() => {
+  const result = assessment.value
+  return result && 'reason' in result && result.reason && Object.hasOwn(assessmentReasons, result.reason)
+    ? assessmentReasons[result.reason] : undefined
+})
 const lowAccuracy = computed(() => (location.value?.accuracy ?? 0) > preferredMapAccuracy)
-const locale = computed(() => language.value === 'uk' ? 'uk-UA' : 'en-GB')
-const captureTime = computed(() => new Intl.DateTimeFormat(locale.value, {
+const captureTime = computed(() => new Intl.DateTimeFormat(language.value === 'uk' ? 'uk-UA' : 'en-GB', {
   dateStyle: 'medium', timeStyle: 'short',
 }))
-const observationDistance = computed(() => new Intl.NumberFormat(locale.value, {
+const observationDistance = computed(() => new Intl.NumberFormat(language.value === 'uk' ? 'uk-UA' : 'en-GB', {
   style: 'unit', unit: 'meter', maximumFractionDigits: 1,
 }))
 let request = 0
@@ -87,7 +101,7 @@ function select(coordinates: Position) {
   location.value = { coordinates, source: 'manual', timestamp: Date.now() }
 }
 
-watch(location, async (position, _, onCleanup) => {
+watch([location, assessmentRetry], async ([position], _, onCleanup) => {
   if (!position) {
     assessment.value = undefined
     return
@@ -124,48 +138,61 @@ onBeforeUnmount(() => {
 <template>
   <div class="citizen-home">
     <header class="citizen-home__header">
-      <strong>WHICH WAY</strong>
-      <div class="citizen-home__header-actions">
-        <LanguageSwitch />
-        <details class="citizen-home__help">
-          <summary>{{ tr(homeCopy.help) }}</summary>
-          <div><a href="tel:112">{{ tr(homeCopy.call) }}</a></div>
-        </details>
-      </div>
+      <strong><span aria-hidden="true">»</span> WHICH WAY</strong>
+      <nav :aria-label="tr('Navigation')">
+        <RouterLink :to="{ name: 'demo' }">{{ tr(homeCopy.demo) }}</RouterLink>
+        <button type="button" aria-haspopup="dialog" @click="help?.open()">{{ tr('Help') }}</button>
+      </nav>
     </header>
     <main class="citizen-home__main">
-      <div class="citizen-home__content">
-        <section aria-labelledby="location-title" class="citizen-home__location">
-          <h1 id="location-title">{{ tr(homeCopy.locationTitle) }}</h1>
-          <p>{{ tr(homeCopy.intro) }}</p>
-          <div class="citizen-home__actions">
-            <button type="button" class="citizen-home__primary" :disabled="locating" @click="locate">
-              {{ tr(location?.source === 'geolocation' ? homeCopy.refreshLocation : homeCopy.locationAction) }}
-            </button>
-            <button type="button" :disabled="!mapReady" @click="toggleSelection">
-              {{ tr(selecting ? homeCopy.cancel : homeCopy.chooseMap) }}
-            </button>
-          </div>
-          <p v-if="selecting" role="status">{{ tr(homeCopy.pickHint) }}</p>
-          <p v-if="locating" role="status">{{ tr(refinement ? homeCopy.refining : homeCopy.obtaining) }}</p>
-          <p v-else-if="issue" role="status">{{ tr(locationIssues[issue]) }}</p>
-          <section class="citizen-home__assessment" aria-live="polite">
-            <h2>{{ tr(status.title) }}</h2>
-            <p>{{ tr(unverified ? observationCopy.unverified : status.description) }}</p>
-            <RouterLink v-if="activeIncident" :to="{ name: 'citizen', query: { incident_id: activeIncident } }">{{ tr(homeCopy.openIncident) }}</RouterLink>
+      <div class="citizen-home__map">
+        <LocationMap :location="location" :observations="nearby?.observations" :selecting="selecting"
+          @ready="mapReady = true" @selected="select" />
+      </div>
+      <section aria-labelledby="location-title" class="citizen-home__panel">
+        <h1 id="location-title">{{ tr(homeCopy.locationTitle) }}</h1>
+        <p class="citizen-home__status" role="status">{{ tr(mapStatus) }}</p>
+        <div class="citizen-home__actions">
+          <button type="button" class="citizen-home__primary" :disabled="locating" @click="locate">
+            {{ tr(location?.source === 'geolocation' ? homeCopy.refreshLocation : homeCopy.locationAction) }}
+          </button>
+          <button type="button" :disabled="!mapReady" @click="toggleSelection">
+            {{ tr(selecting ? homeCopy.cancel : homeCopy.chooseMap) }}
+          </button>
+        </div>
+        <div v-if="activeHazard || nearby || location || issue" class="citizen-home__links">
+          <RouterLink v-if="activeHazard" :to="{ name: 'citizen', query: { incident_id: activeHazard.incidentId } }">{{ tr(homeCopy.openIncident) }}</RouterLink>
+          <button v-if="location && assessment?.status === 'unavailable'" type="button" @click="assessmentRetry++">{{ tr('Retry assessment') }}</button>
+          <button type="button" aria-haspopup="dialog" @click="details?.open()">{{ tr('Location details') }}</button>
+        </div>
+      </section>
+    </main>
+    <MapDialog ref="help" :title="tr(homeCopy.help)">
+      <p>{{ tr(homeCopy.disclaimer) }}</p>
+      <p><a href="tel:112">{{ tr(homeCopy.call) }}</a></p>
+      <p><a href="/operator">{{ tr(homeCopy.operator) }}</a></p>
+      <LanguageSwitch />
+    </MapDialog>
+    <MapDialog ref="details" :title="tr('Location details')">
+          <section>
+            <h3>{{ tr(status.title) }}</h3>
+            <p>{{ tr(assessmentReason ?? status.description) }}</p>
+            <p v-if="issue">{{ tr(locationIssues[issue]) }}</p>
+            <template v-if="activeHazard">
+              <p>{{ tr('First modeled impact') }} · {{ captureTime.format(new Date(activeHazard.firstHazardAt)) }}</p>
+            </template>
             <template v-if="nearby">
-              <p>{{ tr(observationCopy.total, { count: nearby.count }) }}</p>
+              <p>{{ tr(observationCopy.total, { count: nearby.count }) }} · {{ tr('Search radius') }} {{ nearby.radiusM / 1000 }} km</p>
               <p v-if="nearby.count > nearby.observations.length">
                 {{ tr(observationCopy.listLimit, { shown: nearby.observations.length, count: nearby.count }) }}
               </p>
               <details>
-                <summary>{{ tr('Satellite observation details') }}</summary>
-                <ul class="compact-list">
-                  <li v-for="observation in nearby.observations" :key="observation.id">
-                    {{ tr(observationCopy.distance, { distance: observationDistance.format(observation.distanceM) }) }} ·
-                    <time :datetime="observation.observedAt">{{ captureTime.format(new Date(observation.observedAt)) }}</time><br />
-                    {{ tr(observationCopy.source, { source: observation.source }) }} ·
-                    {{ tr(observationCopy.confidence, { confidence: tr(observation.confidence) }) }}
+                <summary>{{ tr('Satellite observations') }}</summary>
+                <ul>
+                  <li v-for="item in nearby.observations" :key="item.id">
+                    {{ tr(observationCopy.distance, { distance: observationDistance.format(item.distanceM) }) }} ·
+                    <time :datetime="item.observedAt">{{ captureTime.format(new Date(item.observedAt)) }}</time><br />
+                    {{ tr(observationCopy.source, { source: item.source }) }} · {{ tr(observationCopy.confidence, { confidence: tr(item.confidence) }) }}
                   </li>
                 </ul>
               </details>
@@ -183,20 +210,7 @@ onBeforeUnmount(() => {
             </dl>
             <p v-if="lowAccuracy" role="status">{{ tr(homeCopy.lowAccuracy) }}</p>
           </section>
-        </section>
-      </div>
-      <div class="citizen-home__map">
-        <LocationMap :location="location" :selecting="selecting" :observations="nearby?.observations"
-          @ready="mapReady = true" @selected="select" />
-      </div>
-    </main>
-    <footer class="citizen-home__footer">
-      <span>{{ tr(homeCopy.disclaimer) }}</span>
-      <nav>
-        <RouterLink :to="{ name: 'demo' }">{{ tr(homeCopy.demo) }}</RouterLink>
-        <a href="/operator">{{ tr(homeCopy.operator) }}</a>
-      </nav>
-    </footer>
+    </MapDialog>
   </div>
 </template>
 

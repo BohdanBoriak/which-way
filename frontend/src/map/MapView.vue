@@ -36,6 +36,21 @@ const map = shallowRef<MapLibreMap | null>(null)
 const error = ref<string | null>(null)
 const basemapNotice = ref(false)
 let initialStyleTimer: number | undefined
+
+function colorDarkBasemap(instance: MapLibreMap) {
+  for (const layer of instance.getStyle().layers) {
+    const source = 'source-layer' in layer ? layer['source-layer'] : undefined
+    if (layer.type === 'background') instance.setPaintProperty(layer.id, 'background-color', '#091e2c')
+    if (layer.type === 'fill' && source === 'water') instance.setPaintProperty(layer.id, 'fill-color', '#0d5261')
+    if (layer.type === 'fill' && source === 'building') instance.setPaintProperty(layer.id, 'fill-color', '#20394e')
+    if (layer.type === 'fill' && source === 'park') instance.setPaintProperty(layer.id, 'fill-color', '#133d39')
+    if (layer.type === 'line' && source === 'transportation' && !layer.id.includes('casing')) {
+      instance.setPaintProperty(layer.id, 'line-color', ['match', ['get', 'class'],
+        ['motorway', 'trunk', 'primary', 'secondary'], '#65819b', '#35536b'])
+    }
+    if (layer.type === 'symbol' && source === 'place') instance.setPaintProperty(layer.id, 'text-color', '#b6cadd')
+  }
+}
 watch(() => props.centered, (centered) => {
   const instance = map.value
   if (!instance) return
@@ -59,7 +74,7 @@ onMounted(() => {
   const backgroundStyle: StyleSpecification = {
     version: 8,
     sources: {},
-    layers: [{ id: 'background', type: 'background', paint: { 'background-color': props.dark ? '#101b20' : '#e8edf0' } }],
+    layers: [{ id: 'background', type: 'background', paint: { 'background-color': props.dark ? '#091e2c' : '#e8edf0' } }],
   }
   try {
     let mapLoaded = false
@@ -69,6 +84,7 @@ onMounted(() => {
       style: backgroundOnly ? backgroundStyle : props.dark ? 'https://tiles.openfreemap.org/styles/dark' : props.styleUrl,
       center: props.center,
       zoom: props.zoom,
+      attributionControl: { compact: true },
       dragRotate: !props.dark,
       pitchWithRotate: !props.dark,
       dragPan: !props.centered,
@@ -79,6 +95,18 @@ onMounted(() => {
     })
     if (props.dark) instance.touchZoomRotate.disableRotation()
     instance.addControl(new NavigationControl({ showCompass: !props.dark }), 'top-right')
+    function initializeAttribution() {
+      const mapContainer = container.value
+      const toggle = mapContainer?.querySelector<HTMLElement>('.maplibregl-compact-show summary')
+      if (!mapContainer || !toggle) return
+      if (mapContainer.clientWidth <= 740 || window.matchMedia('(pointer: coarse)').matches) toggle.click()
+      instance.off('styledata', initializeAttribution)
+      instance.off('sourcedata', initializeAttribution)
+    }
+    // Attribution becomes available with the source metadata, before the first tiles finish.
+    instance.on('styledata', initializeAttribution)
+    instance.on('sourcedata', initializeAttribution)
+    initializeAttribution()
     function useBackground() {
       if (mapLoaded || backgroundOnly) return
       window.clearTimeout(initialStyleTimer)
@@ -91,6 +119,7 @@ onMounted(() => {
       window.clearTimeout(initialStyleTimer)
       mapLoaded = true
       error.value = null
+      if (props.dark && !backgroundOnly) colorDarkBasemap(instance)
       emit('ready', instance)
     })
     instance.on('error', () => {
@@ -151,6 +180,9 @@ defineExpose({ map })
 .map-view--dark :deep(.maplibregl-ctrl-icon) { filter: invert(1); }
 .map-view--dark :deep(.maplibregl-ctrl-group button + button) { border-color: #40525a; }
 .map-view--dark :deep(.maplibregl-ctrl-group button:hover) { background: #293a42; }
+.map-view--dark :deep(.maplibregl-ctrl-attrib) { background: #102536ed; color: #bdcfde; }
+.map-view--dark :deep(.maplibregl-ctrl-attrib a) { color: #d5e7f3; }
+.map-view--dark :deep(.maplibregl-ctrl-attrib-button) { filter: invert(1); }
 .map-view--dark .map-view__notice,
 .map-view--dark .map-view__error { background: #101b20; color: #eef4f5; }
 

@@ -3,6 +3,8 @@ import { ApiError, describeError } from '../api/client'
 import { api } from '../api/operations'
 import type { Forecast, Incident, Scenario, ScenarioDetail, StartForecast } from '../api/types'
 import { loadForecastData, type ForecastData } from '../map/artifacts'
+import { discoverDemo } from '../citizen/demoIncident'
+import { mockMode } from '../shared/mode'
 
 function waitForPoll(signal: AbortSignal) {
   return new Promise<void>((resolve) => {
@@ -80,6 +82,10 @@ export function useOperator() {
       if (controller.signal.aborted) return
       if (result.scenario_id !== id) throw new ApiError('Could not verify the selected scenario.')
       scenario.value = result
+      if (mockMode && result.scenario_type === 'synthetic') {
+        const demo = await discoverDemo(controller.signal).catch(() => undefined)
+        if (demo?.scenarioId === id && !controller.signal.aborted) await refreshPublished(demo.incidentId, controller.signal)
+      }
     } catch (error) {
       if (!controller.signal.aborted) scenarioError.value = describeError(error)
     } finally {
@@ -147,7 +153,7 @@ export function useOperator() {
   }
 
   function createIncident() {
-    if (!scenario.value || incident.value) return
+    if (!scenario.value || incident.value || loadingScenario.value) return
     return run(async (signal) => {
       const id = scenarioId.value
       const created = await api.createIncident(id, signal)
@@ -155,6 +161,16 @@ export function useOperator() {
       if (created.scenario_id !== id) throw new ApiError('Could not verify the incident for this scenario.')
       incident.value = created
       await refreshPublished(created.incident_id, signal)
+    })
+  }
+
+  function loadTrainingIncident() {
+    if (scenario.value?.scenario_type !== 'synthetic' || incident.value || loadingScenario.value) return
+    return run(async (signal) => {
+      const demo = await discoverDemo(signal)
+      if (signal.aborted) return
+      if (!demo || demo.scenarioId !== scenarioId.value) throw new ApiError('No published training forecast is available for this scenario.')
+      await refreshPublished(demo.incidentId, signal)
     })
   }
 
@@ -219,6 +235,6 @@ export function useOperator() {
   return {
     scenarios, scenarioId, scenario, incident, forecast, offset, jobId, jobStatus, loadingScenarios,
     loadingScenario, busy, polling, listError, scenarioError, actionError, fetchScenarios, selectScenario,
-    createIncident, startForecast, retryPolling, refresh, stopPolling: () => work?.abort(),
+    createIncident, loadTrainingIncident, startForecast, retryPolling, refresh, stopPolling: () => work?.abort(),
   }
 }

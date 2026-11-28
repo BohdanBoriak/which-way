@@ -20,9 +20,11 @@ describe('location assessment', () => {
     const fetch = vi.fn(async () => Response.json({ ...noKnown, position_source: source }))
     vi.stubGlobal('fetch', fetch)
     const { signal } = new AbortController()
-    await expect(assessLocation({ ...location, source, accuracy }, signal)).resolves.toEqual({ status: 'no_known_hazards' })
+    await expect(assessLocation({ ...location, source, accuracy }, signal)).resolves.toEqual({
+      status: 'insufficient_coverage', reason: 'coverage_unverified',
+    })
     expect(fetch).toHaveBeenCalledExactlyOnceWith('/api/location/assessment', expect.objectContaining({
-      method: 'POST', cache: 'no-store', signal,
+      method: 'POST', cache: 'no-store', signal: expect.any(AbortSignal),
       body: JSON.stringify({
         position: { type: 'Point', coordinates: [24.006, 49.01] },
         source, accuracy_m: accuracy ?? null, observed_at: '2026-11-27T11:58:35.420Z',
@@ -33,7 +35,7 @@ describe('location assessment', () => {
   it.each([
     [active, { status: 'active_hazard', incidentId: active.incident_id }],
     [nearby, { status: 'nearby_observations', count: 2, attribution: nearby.observation_data.attribution }],
-    [noKnown, { status: 'no_known_hazards' }],
+    [noKnown, { status: 'insufficient_coverage', reason: 'coverage_unverified' }],
     [cases.location_insufficient_coverage.response, { status: 'insufficient_coverage' }],
     [cases.location_coverage_unverified.response, { status: 'insufficient_coverage', reason: 'coverage_unverified' }],
     [cases.location_unavailable.response, { status: 'unavailable' }],

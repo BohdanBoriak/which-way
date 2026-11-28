@@ -20,11 +20,19 @@ const { cases } = JSON.parse(apiFixtures)
 const sample = (accuracy: number) => ({
   coords: { longitude: 24.006, latitude: 49.01, accuracy }, timestamp: Date.UTC(2026, 10, 27, 12),
 })
+const firms = {
+  provider: 'nasa_firms', attribution: 'NASA FIRMS', max_observation_age_s: 86_400, latest_observation_at: '2026-11-27T11:55:00Z',
+  sources: [{ source_id: 'viirs_source', name: 'NASA FIRMS VIIRS', status: 'current', updated_at: '2026-11-27T11:55:00Z',
+    dataset_reference: 'NASA VIIRS' }],
+}
+const manualAssessment = {
+  position_source: 'manual', assessed_at: '2026-11-27T12:00:00Z', search_radius_m: 20_000, effective_search_radius_m: 20_000,
+  observation_data: firms, observation_count: 0, observations: [], incident_id: null, forecast_id: null, first_hazard_at: null,
+  limitations: ['Coverage is limited.'],
+}
 
 async function renderHome(state?: PermissionState, getCurrentPosition?: Geolocation['getCurrentPosition'], secure = true) {
-  const fetch = vi.fn<(path: string, options: RequestInit) => Promise<Response>>(
-    async () => new Response(null, { status: 503 }),
-  )
+  const fetch = vi.fn<typeof globalThis.fetch>(async () => new Response(null, { status: 503 }))
   vi.stubGlobal('fetch', fetch)
   vi.stubGlobal('isSecureContext', secure)
   vi.stubGlobal('navigator', {
@@ -43,7 +51,7 @@ afterEach(() => {
 })
 
 describe('Citizen location screen', () => {
-  it.each(['granted', 'prompt'] as const)('requests a quick position on %s and assesses it', async (state) => {
+  it.each(['granted', 'prompt'] as const)('assesses a quick position on %s and shows unavailable on API failure', async (state) => {
     const getPosition = vi.fn((success) => success(sample(18)))
     const { wrapper, fetch } = await renderHome(state, getPosition)
     expect(getPosition).toHaveBeenCalledWith(expect.any(Function), expect.any(Function),
@@ -53,13 +61,28 @@ describe('Citizen location screen', () => {
     expect(wrapper.text()).toContain('±18 m')
     expect(wrapper.text()).toContain('Position recorded')
     expect(wrapper.text()).toContain('Location assessment unavailable')
-    expect(fetch).toHaveBeenCalledTimes(1)
-    expect(fetch.mock.calls[0]?.[0]).toBe('/api/location/assessment')
+    expect(fetch).toHaveBeenCalledOnce()
+    expect(fetch).toHaveBeenCalledWith('/api/location/assessment', expect.objectContaining({
+      method: 'POST', cache: 'no-store',
+      body: JSON.stringify({ position: { type: 'Point', coordinates: [24.006, 49.01] }, source: 'geolocation',
+        accuracy_m: 18, observed_at: '2026-11-27T12:00:00.000Z' }),
+    }))
   })
 
   it('keeps the manual map selection available when permission is denied', async () => {
     const getPosition = vi.fn()
     const { wrapper, fetch } = await renderHome('denied', getPosition)
+    fetch.mockResolvedValueOnce(Response.json({
+      ...manualAssessment,
+      status: 'nearby_observations',
+      reason: null,
+      observation_count: 1,
+      observations: [{
+        observation_id: 'viirs_1', observation_type: 'thermal_anomaly', provenance: 'observed',
+        source_id: 'viirs_source', confidence: 'nominal', frp_mw: null,
+        position: { type: 'Point', coordinates: [24.03, 49.03] }, observed_at: '2026-11-27T11:55:00Z', distance_m: 990,
+      }],
+    }))
     expect(wrapper.text()).toContain('Location permission was denied')
     expect(wrapper.text()).toContain('Waiting for a location')
     expect(getPosition).not.toHaveBeenCalled()
@@ -69,9 +92,23 @@ describe('Citizen location screen', () => {
     expect(wrapper.text()).toContain('Map point selected')
     expect(wrapper.text()).toContain('49.02600°, 24.01800°')
     expect(wrapper.text()).not.toContain('Estimated accuracy')
-    expect(wrapper.text()).toContain('Location assessment unavailable')
-    expect(fetch).toHaveBeenCalledTimes(1)
-    expect(fetch.mock.calls[0]?.[0]).toBe('/api/location/assessment')
+    expect(wrapper.text()).toContain('Nearby satellite thermal anomalies')
+    expect(wrapper.text()).toContain('NASA FIRMS')
+    expect(fetch).toHaveBeenCalledWith('/api/location/assessment', expect.objectContaining({
+      method: 'POST', body: expect.stringContaining('"source":"manual","accuracy_m":null'),
+    }))
+  })
+
+  it('reports unverified FIRMS coverage without implying the location is safe', async () => {
+    const { wrapper, fetch } = await renderHome('denied', vi.fn())
+    fetch.mockResolvedValueOnce(Response.json({
+      ...manualAssessment, status: 'insufficient_coverage', reason: 'coverage_unverified',
+    }))
+    await wrapper.findAll('button').find((button) => button.text() === 'Choose on map')!.trigger('click')
+    await wrapper.findAll('button').find((button) => button.text() === 'Tap map')!.trigger('click')
+    await flushPromises()
+    expect(wrapper.text()).toContain('Coverage is unconfirmed')
+    expect(wrapper.text()).not.toContain('No known active hazards')
   })
 
   it('supports an explicit location request and reports low accuracy and refresh', async () => {
@@ -117,11 +154,11 @@ describe('Citizen location screen', () => {
       await wrapper.findAll('button').find((button) => button.text() === 'Tap map')!.trigger('click')
       if (selection === 0) expect(wrapper.text()).toContain('Checking your location')
     }
-    expect(fetch.mock.calls[0]?.[1].signal?.aborted).toBe(true)
+    expect(fetch.mock.calls[0]?.[1]?.signal?.aborted).toBe(true)
     finishFirst(Response.json({ ...cases.location_active_hazard.response, position_source: 'manual' }))
     await flushPromises()
     expect(wrapper.text()).toContain('Coverage is unconfirmed, so hazards may still be present.')
-    expect(wrapper.find('.citizen-home__assessment a').exists()).toBe(false)
+    expect(wrapper.findAllComponents(RouterLinkStub).some((item) => item.text() === 'Open incident')).toBe(false)
   })
 
   it('shows the backend incident link exclusively for a validated active hazard', async () => {

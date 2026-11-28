@@ -1,14 +1,18 @@
 <script setup lang="ts">
 import LanguageSwitch from '../shared/LanguageSwitch.vue'
 import { language, tr } from '../shared/locale'
-import { computed, defineAsyncComponent, defineComponent, h, ref, toRef, useTemplateRef, watch } from 'vue'
+import { computed, defineAsyncComponent, defineComponent, h, nextTick, ref, toRef, useTemplateRef, watch } from 'vue'
 import { useRoute } from 'vue-router'
+import type { Destination, Position } from '../api/types'
 import ModeStatus from '../shared/ModeStatus.vue'
+import MapDialog from '../shared/MapDialog.vue'
+import ScenarioNotice from '../shared/ScenarioNotice.vue'
+import CitizenRouteCard from './CitizenRouteCard.vue'
 import StatusMessage from '../shared/StatusMessage.vue'
 import { mockMode } from '../shared/mode'
 import { formatUtc } from '../shared/time'
 import { guidance } from './action/presentation'
-import { parseIncidentId, resolveConfiguredDemo, type ConfiguredDemo } from './demoIncident'
+import { discoverDemo, parseIncidentId } from './demoIncident'
 import { demoCopy } from './locationCopy'
 import { useCitizen } from './useCitizen'
 
@@ -21,29 +25,28 @@ const ForecastMap = defineAsyncComponent({
 const ForecastDetails = defineAsyncComponent(() => import('../map/ForecastDetails.vue'))
 const navigation = useRoute()
 const props = withDefaults(defineProps<{ demonstration?: boolean }>(), { demonstration: false })
-const configuredDemo = ref<ConfiguredDemo>()
+const discoveredDemo = ref<Awaited<ReturnType<typeof discoverDemo>>>()
 const resolvingDemo = ref(false)
-watch([() => props.demonstration, () => navigation.query.incident_id], async ([demo, requested], _, onCleanup) => {
-  configuredDemo.value = undefined
+const demoRetry = ref(0)
+watch([() => props.demonstration, () => navigation.query.incident_id, demoRetry], async ([demo, requested], _, onCleanup) => {
+  discoveredDemo.value = undefined
   resolvingDemo.value = demo && requested === undefined
   if (!resolvingDemo.value) return
   const controller = new AbortController()
   onCleanup(() => controller.abort())
   try {
-    const result = await resolveConfiguredDemo(controller.signal)
-    if (!controller.signal.aborted) configuredDemo.value = result
+    const result = await discoverDemo(controller.signal)
+    if (!controller.signal.aborted) discoveredDemo.value = result
   } catch {
-    // An unavailable configuration leaves the explicit demo fallback visible.
+    // Keep the unavailable state and allow discovery to be retried.
   } finally {
     if (!controller.signal.aborted) resolvingDemo.value = false
   }
 }, { immediate: true })
 const incidentId = computed(() => {
   const requested = navigation.query.incident_id
-  return props.demonstration && requested === undefined ? configuredDemo.value?.incidentId ?? '' : parseIncidentId(requested)
+  return props.demonstration && requested === undefined ? discoveredDemo.value?.incidentId ?? '' : parseIncidentId(requested)
 })
-const demoRoutesUnavailable = computed(() => props.demonstration && navigation.query.incident_id === undefined
-  && configuredDemo.value?.routeDataAvailable === false)
 const demoAlert = computed(() => mockMode && Boolean(incidentId.value) && navigation.query.demo_alert === '1')
 const linkError = computed(() => {
   if (incidentId.value || resolvingDemo.value) return ''
@@ -64,6 +67,16 @@ const title = useTemplateRef('title')
 const longitude = ref<number | ''>('')
 const latitude = ref<number | ''>('')
 const simulatedHelp = ref(false)
+const editingStart = ref(false)
+const selectingStart = ref(false)
+const mapReady = ref(false)
+const routeCard = useTemplateRef('route-card')
+const showingSteps = ref(false)
+const arrivedDestination = ref<Destination>()
+const routeDetails = useTemplateRef('route-details')
+const incidentDetails = useTemplateRef('incident-details')
+const startDialog = useTemplateRef('start-dialog')
+const chooseStart = useTemplateRef('choose-start')
 const trainingScenario = computed(() => props.demonstration || mockMode || syntheticScenario.value)
 const routeFound = computed(() => {
   if (state.value !== 'route_available' && state.value !== 'evacuating') return undefined
@@ -72,11 +85,21 @@ const routeFound = computed(() => {
 const visibleForecast = computed(() => action.value.forecastReady && action.value.connected && !action.value.stale ? forecast.value : undefined)
 const showMap = computed(() => Boolean(incident.value && (props.demonstration ? visibleForecast.value : scenario.value || visibleForecast.value)
   && state.value !== 'assistance_required' && state.value !== 'alert_received'))
+const demoRoutingUnavailable = computed(() => discoveredDemo.value?.routeDataAvailable === false
+  && discoveredDemo.value.forecastId === forecast.value?.manifest.forecast_id)
 const needsRouteInputs = computed(() =>
-  !demoRoutesUnavailable.value && action.value.forecastReady && Boolean(forecast.value)
+  action.value.forecastReady && Boolean(forecast.value) && !demoRoutingUnavailable.value
   && ['location_required', 'route_invalidated', 'no_route', 'insufficient_data'].includes(state.value),
 )
-const canRequestRoute = computed(() => currentScenario.value ? canLocate : Boolean(point.value && departure.value))
+const canRequestRoute = computed(() => currentScenario.value ? canLocate || Boolean(manualPosition.value) : Boolean(point.value && departure.value))
+const routeStartLabel = computed(() => manualPosition.value && currentScenario.value ? 'Selected map point'
+  : currentScenario.value ? 'Confirmed GPS position' : origins.value.find(({ id }) => id === start.value)?.name ?? 'Starting position')
+const routeGuidance = computed(() => showingSteps.value && routeFound.value ? [
+  tr('Start at {position}.', { position: tr(routeStartLabel.value) }),
+  tr('Follow the highlighted driving route on the map.'),
+  tr('Confirm arrival at {destination}.', { destination: routeFound.value.destination.name }),
+] : undefined)
+const arrived = computed(() => state.value === 'arrived')
 const copy = computed(() => {
   if (state.value === 'assistance_required') return trainingScenario.value
     ? { title: 'Practice requesting help', description: 'This training action simulates a call to 112.' }
@@ -84,7 +107,7 @@ const copy = computed(() => {
   if (linkError.value) return { title: props.demonstration ? demoCopy.unavailable : 'Open an incident link', description: '' }
   if (resolvingDemo.value) return { title: 'Checking demonstration availability', description: '' }
   if (action.value.officialInstruction) return { title: 'Follow the official instruction', description: action.value.officialInstruction }
-  if (state.value === 'route_available' && routeFound.value) {
+  if (routeFound.value) {
     return { ...guidance.route_available, title: tr('Route to {destination}', { destination: routeFound.value.destination.name }) }
   }
   if (state.value === 'forecast_unavailable') {
@@ -94,9 +117,9 @@ const copy = computed(() => {
     if (incident.value?.forecast_id) return { title: 'Forecast data is unavailable', description: 'Refresh to check the published data.' }
   }
   if (state.value === 'location_required' && currentScenario.value) {
-    return { title: 'Confirm your current location', description: 'We use a fresh location to check an experimental driving route.' }
+    return { title: 'Confirm your starting point', description: 'Use a fresh GPS position or pick a starting point on the map.' }
   }
-  if (demoRoutesUnavailable.value && visibleForecast.value) return { title: 'Training forecast', description: '' }
+  if (demoRoutingUnavailable.value && visibleForecast.value) return { title: 'Training forecast', description: '' }
   return guidance[state.value]
 })
 
@@ -111,6 +134,48 @@ function openHelp() {
   dispatch({ type: 'assistance_changed', needed: true })
 }
 
+async function setSteps(visible: boolean) {
+  showingSteps.value = visible
+  await nextTick()
+  routeCard.value?.focusHeading()
+}
+
+function confirmRouteStart() {
+  showingSteps.value = false
+  dispatch({ type: 'evacuation_started' })
+}
+
+function confirmArrival() {
+  if (state.value !== 'evacuating' || !routeFound.value) return
+  arrivedDestination.value = routeFound.value.destination
+  dispatch({ type: 'arrival_confirmed' })
+}
+
+async function toggleStartOptions() {
+  if (!currentScenario.value) {
+    startDialog.value?.open()
+    return
+  }
+  editingStart.value = !editingStart.value
+  selectingStart.value = false
+  if (!editingStart.value) return
+  await nextTick()
+  chooseStart.value?.focus()
+}
+
+function useMapStart(position: Position) {
+  confirmManual(...position)
+  selectingStart.value = false
+}
+
+function requestRoute(useGeolocation = false) {
+  startDialog.value?.close()
+  if (useGeolocation) manualPosition.value = undefined
+  selectingStart.value = false
+  editingStart.value = false
+  void calculate()
+}
+
 const autoDemoReady = computed(() => trainingScenario.value && !currentScenario.value && state.value === 'location_required'
   && needsRouteInputs.value && canRequestRoute.value && !loading.value)
 let autoDemoStarted = false
@@ -121,40 +186,55 @@ watch([incidentId, autoDemoReady], ([id, ready], [previousId]) => {
     void calculate()
   }
 }, { immediate: true })
-watch(state, () => title.value?.focus({ preventScroll: true }), { flush: 'post' })
+watch(state, () => {
+  if (title.value) title.value.focus({ preventScroll: true })
+  else routeCard.value?.focusHeading()
+}, { flush: 'post' })
+watch(routeFound, (route) => { if (!route) showingSteps.value = false })
+watch(incidentId, () => { editingStart.value = false; selectingStart.value = false; arrivedDestination.value = undefined })
+watch(showMap, (visible) => { if (!visible) { mapReady.value = false; selectingStart.value = false } })
 </script>
 
 <template>
   <div class="citizen-calm citizen-calm--app" :class="{ 'citizen-calm--demo': mockMode }">
     <header class="calm-header">
       <div class="calm-brand">
-        <strong>WHICH WAY</strong>
+        <strong><span aria-hidden="true">❯❯</span> WHICH WAY</strong>
         <small v-if="trainingScenario">{{ tr('Training scenario') }}</small>
       </div>
       <div class="calm-header-actions">
         <LanguageSwitch />
-        <button type="button" @click="openHelp">{{ tr('Emergency help') }}</button>
+        <button type="button" class="calm-help" @click="openHelp"><span aria-hidden="true">?</span> {{ tr('Help') }}</button>
       </div>
     </header>
-    <ModeStatus v-if="mockMode">
-      <RouterLink v-if="incidentId" :to="{ name: 'demo-alert', query: { incident_id: incidentId } }">{{ tr('Simulated alert') }}</RouterLink>
-      <a href="/operator">{{ tr('Operator Dashboard') }}</a>
-      <div id="citizen-demo-options" />
-    </ModeStatus>
-    <main class="calm-main" :class="{ 'calm-main--navigation': showMap, 'calm-main--route': routeFound }">
+    <main class="calm-main" :class="{ 'calm-main--navigation': showMap, 'calm-main--route': routeFound && !editingStart,
+      'calm-main--guidance': routeGuidance, 'calm-main--arrived': arrived }">
       <section class="calm-card calm-action-card" :data-action-state="state" aria-labelledby="citizen-title">
-        <div class="calm-action-content">
-          <p v-if="routeFound && forecast" class="calm-hazard-label"><span aria-hidden="true">⚠</span> {{ tr('Wildfire forecast') }}</p>
+        <CitizenRouteCard v-if="routeFound && !editingStart" ref="route-card"
+          :title="tr(copy.title)"
+          :duration="tr('{minutes} min {seconds} s', { minutes: Math.floor(routeFound.duration_s / 60), seconds: routeFound.duration_s % 60 })"
+          :arrival="localTime(routeFound.estimated_arrival_time)" :confirming="state === 'evacuating'"
+          :warnings="!trainingScenario && Boolean(routeFound.warnings.length)" :guidance="routeGuidance"
+          @steps="setSteps(true)" @close-steps="setSteps(false)" @begin="confirmRouteStart" @arrival="confirmArrival"
+          @start="toggleStartOptions" @details="routeDetails?.open()" />
+        <div v-if="arrived" class="calm-action-content calm-arrival">
           <h1 id="citizen-title" ref="title" tabindex="-1">{{ tr(copy.title) }}</h1>
-          <p v-if="demonstration" class="calm-training">{{ tr('Training data') }}</p>
-          <p v-if="copy.description">{{ tr(copy.description) }}</p>
-          <p v-if="demoRoutesUnavailable" role="status">{{ tr(demoCopy.noRoutes) }}</p>
+          <strong v-if="arrivedDestination">{{ arrivedDestination.name }}</strong>
+          <p>{{ tr(copy.description) }}</p>
+          <RouterLink class="calm-primary" to="/">{{ tr(demoCopy.home) }}</RouterLink>
+        </div>
+        <div v-else class="calm-action-content">
+          <h1 v-if="!routeFound || editingStart" id="citizen-title" ref="title" tabindex="-1">{{ tr(editingStart ? 'Change starting point' : copy.title) }}</h1>
+          <p v-if="demonstration && !routeFound" class="calm-training">{{ tr('Training data, forecast and routes') }}</p>
+          <p v-if="copy.description && !routeFound">{{ tr(copy.description) }}</p>
 
           <template v-if="state === 'assistance_required'">
             <button v-if="trainingScenario" class="calm-primary" type="button" @click="simulatedHelp = true">{{ tr('Simulate calling 112') }}</button>
             <a v-else-if="!incidentId || scenario" class="calm-primary" href="tel:112">{{ tr('Call 112 in Ukraine') }}</a>
             <p v-else>{{ tr('Emergency number in Ukraine · 112. The scenario is awaiting confirmation.') }}</p>
             <p v-if="simulatedHelp" role="status">{{ tr('Simulation only. No call was made.') }}</p>
+            <RouterLink v-if="mockMode && incidentId" :to="{ name: 'demo-alert', query: { incident_id: incidentId } }">{{ tr('Simulated alert') }}</RouterLink>
+            <a v-if="mockMode" href="/operator">{{ tr('Operator Dashboard') }}</a>
             <button type="button" @click="dispatch({ type: 'assistance_changed', needed: false })">{{ tr('Return to incident') }}</button>
           </template>
 
@@ -166,18 +246,18 @@ watch(state, () => title.value?.focus({ preventScroll: true }), { flush: 'post' 
 
           <template v-else>
             <StatusMessage :loading="resolvingDemo || (loading && !forecast)" :error="linkError || loadError" />
-            <RouterLink v-if="demonstration" to="/">{{ tr(demoCopy.home) }}</RouterLink>
+            <button v-if="demonstration && linkError && navigation.query.incident_id === undefined" type="button"
+              class="calm-primary" @click="demoRetry++">{{ tr('Retry demonstration') }}</button>
+            <RouterLink v-if="demonstration && !routeFound" to="/">{{ tr(demoCopy.home) }}</RouterLink>
+            <p v-if="demoRoutingUnavailable" role="status">{{ tr(demoCopy.noRoutes) }}</p>
 
             <template v-if="routeFound">
-              <dl class="calm-route">
-                <div><dt>{{ tr('Driving time') }}</dt><dd>{{ tr('{minutes} min {seconds} s', { minutes: Math.floor(routeFound.duration_s / 60), seconds: routeFound.duration_s % 60 }) }}</dd></div>
-                <div><dt>{{ tr('Estimated arrival') }}</dt><dd>{{ tr('{time} local', { time: localTime(routeFound.estimated_arrival_time) }) }}</dd></div>
-              </dl>
-              <ul v-if="routeFound.warnings.length" class="compact-list calm-warnings">
-                <li v-for="warning in routeFound.warnings" :key="warning">{{ routeWarning(warning) }}</li>
-              </ul>
-              <details v-if="routeDeparture" class="calm-details">
-                <summary>{{ tr('Route and forecast details') }}</summary>
+              <MapDialog ref="route-details" :title="tr('Route and forecast details')">
+                <p v-if="scenario">{{ tr('Scenario') }} · {{ scenario.name }}</p>
+                <p v-if="copy.description">{{ tr(copy.description) }}</p>
+                <ul v-if="routeFound.warnings.length" class="compact-list calm-warnings">
+                  <li v-for="warning in routeFound.warnings" :key="warning">{{ routeWarning(warning) }}</li>
+                </ul>
                 <p>{{ tr('Destination') }} · {{ routeFound.destination.name }} · {{ routeFound.destination.verification_status.replaceAll('_', ' ') }}</p>
                 <p>{{ tr('Departure used for this calculation') }} · {{ formatUtc(routeDeparture) }}</p>
                 <p>{{ tr('Estimated arrival') }} · {{ formatUtc(routeFound.estimated_arrival_time) }}</p>
@@ -189,7 +269,8 @@ watch(state, () => title.value?.focus({ preventScroll: true }), { flush: 'post' 
                     {{ source.name }} · {{ source.provenance }} · {{ tr('observed') }} {{ formatUtc(source.observed_at) }}
                   </li>
                 </ul>
-              </details>
+                <p v-if="verifiedAt" class="calm-freshness">{{ tr('Experimental model · checked {time}', { time: localTime(verifiedAt) }) }}</p>
+              </MapDialog>
             </template>
 
             <template v-if="needsRouteInputs">
@@ -198,10 +279,11 @@ watch(state, () => title.value?.focus({ preventScroll: true }), { flush: 'post' 
                 <li v-for="warning in route.warnings" :key="warning">{{ routeWarning(warning) }}</li>
               </ul>
             </template>
-            <Teleport v-if="!demoRoutesUnavailable && !currentScenario && (trainingScenario ? Boolean(forecast) : needsRouteInputs)"
-              to="#citizen-demo-options" :disabled="!mockMode">
-              <details class="calm-details">
-                <summary>{{ tr('Demo and advanced route options') }}</summary>
+            <template v-if="!currentScenario && !demoRoutingUnavailable && (trainingScenario ? Boolean(forecast) : needsRouteInputs)">
+              <button v-if="!routeFound" class="calm-text-button" type="button" @click="toggleStartOptions">
+                {{ tr('Route options') }}
+              </button>
+              <MapDialog ref="start-dialog" :title="tr('Route options')">
                 <div class="calm-fields">
                 <label class="field">{{ tr('Starting position') }}
                   <select v-model="start" required>
@@ -229,32 +311,37 @@ watch(state, () => title.value?.focus({ preventScroll: true }), { flush: 'post' 
                   <button type="submit">{{ tr('Confirm coordinates') }}</button>
                 </form>
                 <StatusMessage :error="locationError" />
-              </details>
-            </Teleport>
-            <template v-if="needsRouteInputs">
-              <p v-if="currentScenario"><small>{{ tr(canLocate
-                ? 'Your browser requests location permission. Each route check uses a new position.'
-                : 'Location is unavailable here. Open this page in a secure browser to request a route.') }}</small></p>
-              <button class="calm-primary" type="button" :disabled="routing || loading || !canRequestRoute" @click="calculate">
-                {{ tr(locating ? 'Confirming location…' : currentScenario ? 'Use my location and check route' : 'Find driving route') }}
+                <button class="calm-primary" type="button" :disabled="routing || loading || !canRequestRoute"
+                  @click="requestRoute()">{{ tr('Find driving route') }}</button>
+              </MapDialog>
+            </template>
+            <template v-if="needsRouteInputs || (editingStart && routeFound && currentScenario)">
+              <p v-if="selectingStart" role="status">{{ tr('Select the starting point on the map.') }}</p>
+              <p v-else-if="currentScenario && manualPosition">{{ tr('Map starting point selected') }}</p>
+              <button v-if="currentScenario && canLocate" class="calm-primary" type="button" :disabled="routing || loading"
+                @click="requestRoute(true)">{{ tr(locating ? 'Confirming location…' : 'Use my location and check route') }}</button>
+              <button v-if="!currentScenario || manualPosition" class="calm-primary" type="button"
+                :disabled="routing || loading || !canRequestRoute || selectingStart" @click="requestRoute()">
+                {{ tr('Find driving route') }}
+              </button>
+              <button v-if="currentScenario && mapReady" ref="choose-start" type="button" :aria-pressed="selectingStart"
+                @click="selectingStart = !selectingStart">
+                {{ tr(selectingStart ? 'Cancel' : 'Choose start on map') }}
               </button>
               <p><small>{{ tr('Driving only. Follow official instructions from emergency services.') }}</small></p>
             </template>
             <StatusMessage :loading="routing" :error="routeError" />
 
-            <button v-if="incidentId && !routeFound && !needsRouteInputs && state !== 'arrived'" class="calm-primary"
+            <button v-if="incidentId && !routeFound && !needsRouteInputs && !demoRoutingUnavailable && state !== 'arrived'" class="calm-primary"
               type="button" :disabled="loading" @click="refresh">{{ tr(loadError ? 'Retry incident' : 'Refresh incident') }}</button>
           </template>
-          <p v-if="routeFound && verifiedAt" class="calm-freshness">{{ tr('Experimental model · checked {time}', { time: localTime(verifiedAt) }) }}</p>
-          <details v-if="visibleForecast" class="calm-details calm-map-details">
-            <summary>{{ tr('Forecast layers and times') }}</summary>
-            <ForecastDetails v-model="offset" :data="visibleForecast" :lock-frame="Boolean(routeFound)" />
-          </details>
-
-          <details v-if="incident" class="calm-details">
-            <summary>{{ tr('Incident details') }}</summary>
+          <button v-if="incident && !routeFound" class="calm-text-button" type="button" @click="incidentDetails?.open()">
+            {{ tr('Incident details') }}
+          </button>
+          <MapDialog v-if="incident && !routeFound" ref="incident-details" :title="tr('Incident details')">
             <p>{{ tr('Incident') }} <code>{{ incident.incident_id }}</code> · {{ incident.status }}</p>
             <p v-if="scenario">{{ scenario.name }}</p>
+            <ForecastDetails v-if="visibleForecast" v-model="offset" :data="visibleForecast" />
             <template v-if="scenario && !forecast">
               <h2>{{ tr('Demonstration starting positions') }}</h2>
               <ul v-if="origins.length" class="compact-list">
@@ -265,23 +352,22 @@ watch(state, () => title.value?.focus({ preventScroll: true }), { flush: 'post' 
               </ul>
               <p v-else>{{ tr('No demonstration starting positions available.') }}</p>
             </template>
-          </details>
-          <div v-if="!mockMode" class="calm-meta"><ModeStatus @retry="refresh" /></div>
+          </MapDialog>
+          <div v-if="!mockMode && !routeFound" class="calm-meta"><ModeStatus @retry="refresh" /></div>
         </div>
-        <div v-if="routeFound" class="calm-route-actions">
-          <button v-if="state === 'route_available'" class="calm-primary" type="button"
-            @click="dispatch({ type: 'evacuation_started' })">{{ tr('Show route guidance') }}</button>
-          <button v-else class="calm-primary" type="button"
-            @click="dispatch({ type: 'arrival_confirmed' })">{{ tr('Confirm arrival') }}</button>
-        </div>
+        <button v-if="editingStart && routeFound" class="calm-text-button" type="button" @click="toggleStartOptions">{{ tr('Cancel') }}</button>
       </section>
 
       <section v-if="showMap" id="citizen-map" class="calm-map-panel" :aria-label="tr('Evacuation map and forecast')">
-        <ForecastMap class="calm-map" :label="tr('Evacuation map')" :data="visibleForecast" :bounds="scenario?.bounds"
-          :offset="offset" :road-offset="routeRoadOffset" :route="routeFound?.geometry" :destination="routeFound?.destination" navigation />
+        <ForecastMap class="calm-map" :label="tr('Evacuation map')" :data="arrived ? undefined : visibleForecast" :bounds="arrived ? undefined : scenario?.bounds"
+          :offset="offset" :road-offset="routeRoadOffset" :route="routeFound?.geometry" :destination="arrived ? arrivedDestination : routeFound?.destination"
+          :selecting="selectingStart" @ready="mapReady = true" @select-position="useMapStart" navigation />
+        <p v-if="scenario && !routeFound && !arrived" class="calm-map-name">{{ scenario.name }}</p>
       </section>
+      <ScenarioNotice class="calm-notice" :notice-key="showMap && visibleForecast && !arrived ? incidentId : undefined"
+        :message="tr(trainingScenario ? 'Wildfire training scenario' : 'Wildfire forecast')" />
     </main>
-    <footer>{{ tr('Experimental decision-support prototype. Follow official instructions from emergency services.') }}</footer>
+    <footer v-if="!showMap">{{ tr('Experimental decision-support prototype. Follow official instructions from emergency services.') }}</footer>
   </div>
 </template>
 
