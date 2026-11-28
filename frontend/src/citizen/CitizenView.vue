@@ -8,7 +8,7 @@ import StatusMessage from '../shared/StatusMessage.vue'
 import { mockMode } from '../shared/mode'
 import { formatUtc } from '../shared/time'
 import { guidance } from './action/presentation'
-import { parseIncidentId, resolveConfiguredDemo } from './demoIncident'
+import { parseIncidentId, resolveConfiguredDemo, type ConfiguredDemo } from './demoIncident'
 import { demoCopy } from './locationCopy'
 import { useCitizen } from './useCitizen'
 
@@ -21,10 +21,10 @@ const ForecastMap = defineAsyncComponent({
 const ForecastDetails = defineAsyncComponent(() => import('../map/ForecastDetails.vue'))
 const navigation = useRoute()
 const props = withDefaults(defineProps<{ demonstration?: boolean }>(), { demonstration: false })
-const configuredDemo = ref('')
+const configuredDemo = ref<ConfiguredDemo>()
 const resolvingDemo = ref(false)
 watch([() => props.demonstration, () => navigation.query.incident_id], async ([demo, requested], _, onCleanup) => {
-  configuredDemo.value = ''
+  configuredDemo.value = undefined
   resolvingDemo.value = demo && requested === undefined
   if (!resolvingDemo.value) return
   const controller = new AbortController()
@@ -40,8 +40,10 @@ watch([() => props.demonstration, () => navigation.query.incident_id], async ([d
 }, { immediate: true })
 const incidentId = computed(() => {
   const requested = navigation.query.incident_id
-  return props.demonstration && requested === undefined ? configuredDemo.value : parseIncidentId(requested)
+  return props.demonstration && requested === undefined ? configuredDemo.value?.incidentId ?? '' : parseIncidentId(requested)
 })
+const demoRoutesUnavailable = computed(() => props.demonstration && navigation.query.incident_id === undefined
+  && configuredDemo.value?.routeDataAvailable === false)
 const demoAlert = computed(() => mockMode && Boolean(incidentId.value) && navigation.query.demo_alert === '1')
 const linkError = computed(() => {
   if (incidentId.value || resolvingDemo.value) return ''
@@ -71,7 +73,7 @@ const visibleForecast = computed(() => action.value.forecastReady && action.valu
 const showMap = computed(() => Boolean(incident.value && (props.demonstration ? visibleForecast.value : scenario.value || visibleForecast.value)
   && state.value !== 'assistance_required' && state.value !== 'alert_received'))
 const needsRouteInputs = computed(() =>
-  action.value.forecastReady && Boolean(forecast.value)
+  !demoRoutesUnavailable.value && action.value.forecastReady && Boolean(forecast.value)
   && ['location_required', 'route_invalidated', 'no_route', 'insufficient_data'].includes(state.value),
 )
 const canRequestRoute = computed(() => currentScenario.value ? canLocate : Boolean(point.value && departure.value))
@@ -94,6 +96,7 @@ const copy = computed(() => {
   if (state.value === 'location_required' && currentScenario.value) {
     return { title: 'Confirm your current location', description: 'We use a fresh location to check an experimental driving route.' }
   }
+  if (demoRoutesUnavailable.value && visibleForecast.value) return { title: 'Training forecast', description: '' }
   return guidance[state.value]
 })
 
@@ -143,8 +146,9 @@ watch(state, () => title.value?.focus({ preventScroll: true }), { flush: 'post' 
         <div class="calm-action-content">
           <p v-if="routeFound && forecast" class="calm-hazard-label"><span aria-hidden="true">⚠</span> {{ tr('Wildfire forecast') }}</p>
           <h1 id="citizen-title" ref="title" tabindex="-1">{{ tr(copy.title) }}</h1>
-          <p v-if="demonstration" class="calm-training">{{ tr('Training data, forecast and routes') }}</p>
+          <p v-if="demonstration" class="calm-training">{{ tr('Training data') }}</p>
           <p v-if="copy.description">{{ tr(copy.description) }}</p>
+          <p v-if="demoRoutesUnavailable" role="status">{{ tr(demoCopy.noRoutes) }}</p>
 
           <template v-if="state === 'assistance_required'">
             <button v-if="trainingScenario" class="calm-primary" type="button" @click="simulatedHelp = true">{{ tr('Simulate calling 112') }}</button>
@@ -194,7 +198,7 @@ watch(state, () => title.value?.focus({ preventScroll: true }), { flush: 'post' 
                 <li v-for="warning in route.warnings" :key="warning">{{ routeWarning(warning) }}</li>
               </ul>
             </template>
-            <Teleport v-if="!currentScenario && (trainingScenario ? Boolean(forecast) : needsRouteInputs)"
+            <Teleport v-if="!demoRoutesUnavailable && !currentScenario && (trainingScenario ? Boolean(forecast) : needsRouteInputs)"
               to="#citizen-demo-options" :disabled="!mockMode">
               <details class="calm-details">
                 <summary>{{ tr('Demo and advanced route options') }}</summary>

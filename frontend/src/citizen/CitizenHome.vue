@@ -9,7 +9,7 @@ import {
   type BrowserLocationIssue, type LocationSelection,
 } from './browserLocation'
 import { assessLocation, type LocationAssessment } from './locationAssessment'
-import { assessmentCopy, homeCopy, locationIssues } from './locationCopy'
+import { assessmentCopy, homeCopy, locationIssues, observationCopy } from './locationCopy'
 
 const notice = (text: string) => defineComponent({ render: () => h('p', { role: 'status' }, tr(text)) })
 const LocationMap = defineAsyncComponent({
@@ -26,11 +26,17 @@ const mapReady = ref(false)
 const selecting = ref(false)
 const assessment = ref<LocationAssessment | { status: 'checking' }>()
 const status = computed(() => assessmentCopy[assessment.value?.status ?? 'waiting'])
-const activeIncident = computed(() => assessment.value?.status === 'active_hazard'
-  && /^[A-Za-z0-9_-]+$/.test(assessment.value.incidentId) ? assessment.value.incidentId : '')
+const activeIncident = computed(() => assessment.value?.status === 'active_hazard' ? assessment.value.incidentId : '')
+const nearby = computed(() => assessment.value?.status === 'nearby_observations' ? assessment.value : undefined)
+const unverified = computed(() => assessment.value?.status === 'insufficient_coverage'
+  && assessment.value.reason === 'coverage_unverified')
 const lowAccuracy = computed(() => (location.value?.accuracy ?? 0) > preferredMapAccuracy)
-const captureTime = computed(() => new Intl.DateTimeFormat(language.value === 'uk' ? 'uk-UA' : 'en-GB', {
+const locale = computed(() => language.value === 'uk' ? 'uk-UA' : 'en-GB')
+const captureTime = computed(() => new Intl.DateTimeFormat(locale.value, {
   dateStyle: 'medium', timeStyle: 'short',
+}))
+const observationDistance = computed(() => new Intl.NumberFormat(locale.value, {
+  style: 'unit', unit: 'meter', maximumFractionDigits: 1,
 }))
 let request = 0
 let mounted = true
@@ -82,7 +88,10 @@ function select(coordinates: Position) {
 }
 
 watch(location, async (position, _, onCleanup) => {
-  if (!position) return
+  if (!position) {
+    assessment.value = undefined
+    return
+  }
   const controller = new AbortController()
   onCleanup(() => controller.abort())
   assessment.value = { status: 'checking' }
@@ -92,7 +101,7 @@ watch(location, async (position, _, onCleanup) => {
   } catch {
     if (!controller.signal.aborted) assessment.value = { status: 'unavailable' }
   }
-})
+}, { flush: 'sync' })
 
 onMounted(async () => {
   issue.value = locationAvailability()
@@ -142,8 +151,26 @@ onBeforeUnmount(() => {
           <p v-else-if="issue" role="status">{{ tr(locationIssues[issue]) }}</p>
           <section class="citizen-home__assessment" aria-live="polite">
             <h2>{{ tr(status.title) }}</h2>
-            <p>{{ tr(status.description) }}</p>
+            <p>{{ tr(unverified ? observationCopy.unverified : status.description) }}</p>
             <RouterLink v-if="activeIncident" :to="{ name: 'citizen', query: { incident_id: activeIncident } }">{{ tr(homeCopy.openIncident) }}</RouterLink>
+            <template v-if="nearby">
+              <p>{{ tr(observationCopy.total, { count: nearby.count }) }}</p>
+              <p v-if="nearby.count > nearby.observations.length">
+                {{ tr(observationCopy.listLimit, { shown: nearby.observations.length, count: nearby.count }) }}
+              </p>
+              <details>
+                <summary>{{ tr('Satellite observation details') }}</summary>
+                <ul class="compact-list">
+                  <li v-for="observation in nearby.observations" :key="observation.id">
+                    {{ tr(observationCopy.distance, { distance: observationDistance.format(observation.distanceM) }) }} ·
+                    <time :datetime="observation.observedAt">{{ captureTime.format(new Date(observation.observedAt)) }}</time><br />
+                    {{ tr(observationCopy.source, { source: observation.source }) }} ·
+                    {{ tr(observationCopy.confidence, { confidence: tr(observation.confidence) }) }}
+                  </li>
+                </ul>
+              </details>
+              <small>{{ nearby.attribution }}</small>
+            </template>
           </section>
           <section v-if="location" :aria-label="tr('Position details')" class="citizen-home__position">
             <strong>{{ tr(location.source === 'geolocation' ? homeCopy.gpsAvailable : homeCopy.manualAvailable) }}</strong>
@@ -159,7 +186,8 @@ onBeforeUnmount(() => {
         </section>
       </div>
       <div class="citizen-home__map">
-        <LocationMap :location="location" :selecting="selecting" @ready="mapReady = true" @selected="select" />
+        <LocationMap :location="location" :selecting="selecting" :observations="nearby?.observations"
+          @ready="mapReady = true" @selected="select" />
       </div>
     </main>
     <footer class="citizen-home__footer">

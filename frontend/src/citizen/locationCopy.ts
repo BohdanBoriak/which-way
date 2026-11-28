@@ -11,15 +11,19 @@ export const locationIssues: Record<BrowserLocationIssue, string> = {
 
 export const assessmentCopy: Record<LocationAssessment['status'] | 'waiting' | 'checking', { title: string; description: string }> = {
   waiting: { title: 'Waiting for a location', description: 'Share your location or select a point to begin.' },
-  checking: { title: 'Checking your location', description: 'Checking the available data for the selected location.' },
+  checking: { title: 'Checking your location', description: 'Checking the available data for the selected location. This may take a few moments.' },
   active_hazard: { title: 'Active hazard detected', description: 'Open the incident to review the available information and route options.' },
+  nearby_observations: {
+    title: 'Satellite thermal anomalies nearby',
+    description: 'These satellite observations can have several causes. They do not confirm a wildfire or a threat to your location.',
+  },
   no_known_hazards: {
     title: 'No known active hazards within available coverage',
     description: 'This result is limited to the available coverage. Follow official local guidance.',
   },
   insufficient_coverage: {
     title: 'Insufficient coverage or data',
-    description: 'The available data cannot establish which hazards may affect this location.',
+    description: 'Missing detections do not establish whether hazards are present. Follow official local guidance.',
   },
   unavailable: { title: 'Location assessment unavailable', description: 'WHICH WAY cannot assess hazards at this location right now.' },
 }
@@ -54,8 +58,18 @@ export const homeCopy = {
 
 export const demoCopy = {
   unavailable: 'Demonstration unavailable',
-  noIncident: 'A training incident has not been configured. Open a demonstration link shared by an operator.',
+  noIncident: 'No training incident is available right now. Open a demonstration link shared by an operator or try again later.',
   noForecast: 'This training incident has no published forecast yet.',
+  noRoutes: 'Routing data is unavailable for this training incident.',
   syntheticOnly: 'This demonstration requires a synthetic training scenario.',
   home: 'Return to the location map',
+} as const
+
+export const observationCopy = {
+  unverified: 'No recent thermal anomalies were found in the available data. Coverage is unconfirmed, so hazards may still be present.',
+  total: 'Satellite thermal anomalies found nearby: {count}',
+  distance: '{distance} from your selected location',
+  confidence: 'Satellite detection confidence: {confidence}',
+  listLimit: 'The list and map include the {shown} nearest anomalies out of {count} found.',
+  source: 'Source: {source}',
 } as const
