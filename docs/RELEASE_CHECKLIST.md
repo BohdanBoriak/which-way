@@ -69,3 +69,29 @@ Local verification used a disposable Ubuntu WSL checkout on ext4, running as UID
 | PASS | WW11-R04 release and deployment smoke | The release smoke rejected a corrupted receipt, verified the restored checkpoint, and restored the original forecast plus the original image IDs. It also checked both manifest versions. The deployment smoke rejected the 503 candidate, restored the prior pair and verified that manual rollback retained a new incident. The shared integration temporary directory was empty after both harnesses completed as UID 1000. Only the short-lived checkpoint helpers used container root. |
 | PASS | Static validation | Linux `actionlint` 1.7.11, `bash -n` and `git diff --check` passed. |
 | NOT RUN | Hosted rerun and production | The fixes were verified locally. No updated hosted workflow or deployment ran. |
+
+## WW-11-R3 production HTTP acceptance
+
+Production baseline registration stopped at the public WHICH WAY health check with HTTP 403. At the time of diagnosis neither `active.json` nor `pending.json` existed and the production containers remained operational. The operator supplied the following diagnostic results. The public responses identified Cloudflare.
+
+| Probe | Client or User-Agent | HTTP |
+| --- | --- | ---: |
+| Local WHICH WAY health | curl | 200 |
+| Public WHICH WAY health | curl | 200 |
+| Public WHICH WAY health | Default Python client | 403 |
+| Public WHICH WAY health | `WhichWay-Release-Healthcheck/1.0` | 200 |
+| Public UGV root | Default Python client | 403 |
+| Public UGV root | `WhichWay-Release-Healthcheck/1.0` | 200 |
+
+The shared release HTTP opener now sends `User-Agent: WhichWay-Release-Healthcheck/1.0` on health, access-control and independent UGV availability probes. The existing TLS verification, disabled proxy discovery, redirect rejection, status and JSON checks, timeouts, retries and rollback behavior still apply.
+
+The local regression reproduced `Python-urllib/3.12` on both loopback probes before the fix. After the fix, verification ran on Ubuntu WSL2 with ext4, Python 3.12.3 and UID 1000.
+
+| Status | Check | R3 evidence |
+| --- | --- | --- |
+| PASS | HTTP acceptance regressions | Six tests checked the exact header on health and availability requests, valid JSON, rejection of 403 and redirects, rejection of invalid health payloads, and acceptance of explicitly expected 401 and 404 responses. |
+| PASS | Bootstrap regressions | All nine existing tests passed. Both suites run in the integration CI job. |
+| PASS | Deployment and rollback smoke | The local UGV fixture required the exact header. The smoke rejected the 503 candidate, restored the prior pair and verified manual rollback preserved a new incident. |
+| PASS | Release and restrictive-permissions smoke | Both manifest versions, checkpoint verification and restore, and backend execution as `10001:10001` from a restrictive source context passed. The integration temporary directory was empty after cleanup. |
+| PASS | Static checks | Linux `actionlint` 1.7.11, `bash -n` and `git diff --check` passed. |
+| NOT RUN | Hosted hotfix CI and production | Production registration, live HTTPS probes and deployment were outside this run. |

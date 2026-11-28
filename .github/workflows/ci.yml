@@ -73,7 +73,7 @@ jobs:
       - name: Validate isolated release and rollback
         run: |
           bash -n deploy/ssh_release.sh
-          python -m unittest deploy.test_release_bootstrap
+          python -m unittest deploy.test_release_bootstrap deploy.test_http_acceptance
           python -m deploy.release_smoke
           python -m deploy.permissions_smoke
           python -m deploy.deployment_smoke

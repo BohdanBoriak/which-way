@@ -27,7 +27,11 @@ TOKEN = secrets.token_urlsafe(24)
 
 class UGVFixture(BaseHTTPRequestHandler):
     def do_GET(self):
-        self.send_response(200 if self.path == "/health" else 404)
+        if self.path != "/health":
+            status = 404
+        else:
+            status = 200 if self.headers.get("User-Agent") == "WhichWay-Release-Healthcheck/1.0" else 403
+        self.send_response(status)
         self.end_headers()
 
     def log_message(self, *args):

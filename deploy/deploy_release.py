@@ -121,6 +121,7 @@ class NoRedirect(HTTPRedirectHandler):
 
 
 HTTP = build_opener(ProxyHandler({}), NoRedirect)
+HTTP.addheaders = [("User-Agent", "WhichWay-Release-Healthcheck/1.0")]
 
 
 def check_http(url, expected, health=False):
