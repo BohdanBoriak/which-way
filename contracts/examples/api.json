@@ -412,6 +412,324 @@
           "message": "The requested forecast was not found."
         }
       }
+    },
+    "location_nearby_observations": {
+      "operation_id": "assessLocation",
+      "request": {
+        "position": {
+          "type": "Point",
+          "coordinates": [24.006, 49.01]
+        },
+        "source": "geolocation",
+        "accuracy_m": 25.0,
+        "observed_at": "2026-11-27T11:59:40Z"
+      },
+      "status": 200,
+      "response": {
+        "status": "nearby_observations",
+        "reason": null,
+        "assessed_at": "2026-11-27T12:00:00Z",
+        "position_source": "geolocation",
+        "search_radius_m": 20000.0,
+        "effective_search_radius_m": 20025.0,
+        "observation_data": {
+          "provider": "nasa_firms",
+          "sources": [
+            {
+              "source_id": "firms_viirs_noaa20_nrt",
+              "name": "NASA FIRMS VIIRS NOAA-20 NRT",
+              "status": "current",
+              "updated_at": "2026-11-27T11:20:00Z",
+              "dataset_reference": "https://www.earthdata.nasa.gov/data/tools/firms"
+            },
+            {
+              "source_id": "firms_viirs_noaa21_nrt",
+              "name": "NASA FIRMS VIIRS NOAA-21 NRT",
+              "status": "current",
+              "updated_at": "2026-11-27T11:25:00Z",
+              "dataset_reference": "https://www.earthdata.nasa.gov/data/tools/firms"
+            }
+          ],
+          "max_observation_age_s": 86400,
+          "latest_observation_at": "2026-11-27T11:00:00Z",
+          "attribution": "NASA LANCE FIRMS near-real-time VIIRS active fire data. We acknowledge the use of data from the NASA Fire Information for Resource Management System (FIRMS)."
+        },
+        "observation_count": 2,
+        "observations": [
+          {
+            "observation_id": "obs_dd4e8102a103b208cf21",
+            "observation_type": "thermal_anomaly",
+            "provenance": "observed",
+            "source_id": "firms_viirs_noaa20_nrt",
+            "position": {
+              "type": "Point",
+              "coordinates": [24.05, 49.02]
+            },
+            "observed_at": "2026-11-27T10:00:00Z",
+            "distance_m": 3405.3,
+            "confidence": "nominal",
+            "frp_mw": 3.8
+          },
+          {
+            "observation_id": "obs_24833cd22a161f0a4696",
+            "observation_type": "thermal_anomaly",
+            "provenance": "observed",
+            "source_id": "firms_viirs_noaa20_nrt",
+            "position": {
+              "type": "Point",
+              "coordinates": [24.12, 49.06]
+            },
+            "observed_at": "2026-11-27T10:00:00Z",
+            "distance_m": 10020.2,
+            "confidence": "low",
+            "frp_mw": null
+          }
+        ],
+        "incident_id": null,
+        "forecast_id": null,
+        "first_hazard_at": null,
+        "limitations": [
+          "Experimental decision-support prototype. It is not an emergency alerting or evacuation safety system.",
+          "A satellite thermal anomaly is not a confirmed wildfire and does not confirm a threat at this position.",
+          "Clouds, smoke, overpass timing and small or short-lived fires can prevent detection.",
+          "The search radius limits the observation search. It is not a hazard zone or a safe distance.",
+          "Follow official emergency instructions."
+        ]
+      }
+    },
+    "location_no_known_hazards": {
+      "operation_id": "assessLocation",
+      "request": {
+        "position": {
+          "type": "Point",
+          "coordinates": [24.006, 49.01]
+        },
+        "source": "manual"
+      },
+      "status": 200,
+      "response": {
+        "status": "no_known_hazards",
+        "reason": null,
+        "assessed_at": "2026-11-27T12:00:00Z",
+        "position_source": "manual",
+        "search_radius_m": 20000.0,
+        "effective_search_radius_m": 20000.0,
+        "observation_data": {
+          "provider": "nasa_firms",
+          "sources": [
+            {
+              "source_id": "firms_viirs_noaa20_nrt",
+              "name": "NASA FIRMS VIIRS NOAA-20 NRT",
+              "status": "current",
+              "updated_at": "2026-11-27T11:20:00Z",
+              "dataset_reference": "https://www.earthdata.nasa.gov/data/tools/firms"
+            },
+            {
+              "source_id": "firms_viirs_noaa21_nrt",
+              "name": "NASA FIRMS VIIRS NOAA-21 NRT",
+              "status": "stale",
+              "updated_at": "2026-11-27T07:00:00Z",
+              "dataset_reference": "https://www.earthdata.nasa.gov/data/tools/firms"
+            }
+          ],
+          "max_observation_age_s": 86400,
+          "latest_observation_at": "2026-11-27T11:00:00Z",
+          "attribution": "NASA LANCE FIRMS near-real-time VIIRS active fire data. We acknowledge the use of data from the NASA Fire Information for Resource Management System (FIRMS)."
+        },
+        "observation_count": 0,
+        "observations": [],
+        "incident_id": null,
+        "forecast_id": null,
+        "first_hazard_at": null,
+        "limitations": [
+          "Experimental decision-support prototype. It is not an emergency alerting or evacuation safety system.",
+          "A satellite thermal anomaly is not a confirmed wildfire and does not confirm a threat at this position.",
+          "Clouds, smoke, overpass timing and small or short-lived fires can prevent detection.",
+          "The search radius limits the observation search. It is not a hazard zone or a safe distance.",
+          "Follow official emergency instructions."
+        ]
+      }
+    },
+    "location_insufficient_coverage": {
+      "operation_id": "assessLocation",
+      "request": {
+        "position": {
+          "type": "Point",
+          "coordinates": [24.006, 49.01]
+        },
+        "source": "geolocation",
+        "accuracy_m": 12000.0,
+        "observed_at": "2026-11-27T11:59:40Z"
+      },
+      "status": 200,
+      "response": {
+        "status": "insufficient_coverage",
+        "reason": "position_too_uncertain",
+        "assessed_at": "2026-11-27T12:00:00Z",
+        "position_source": "geolocation",
+        "search_radius_m": 20000.0,
+        "effective_search_radius_m": 25000.0,
+        "observation_data": {
+          "provider": "nasa_firms",
+          "sources": [
+            {
+              "source_id": "firms_viirs_noaa20_nrt",
+              "name": "NASA FIRMS VIIRS NOAA-20 NRT",
+              "status": "current",
+              "updated_at": "2026-11-27T11:20:00Z",
+              "dataset_reference": "https://www.earthdata.nasa.gov/data/tools/firms"
+            },
+            {
+              "source_id": "firms_viirs_noaa21_nrt",
+              "name": "NASA FIRMS VIIRS NOAA-21 NRT",
+              "status": "stale",
+              "updated_at": "2026-11-27T07:00:00Z",
+              "dataset_reference": "https://www.earthdata.nasa.gov/data/tools/firms"
+            }
+          ],
+          "max_observation_age_s": 86400,
+          "latest_observation_at": "2026-11-27T11:00:00Z",
+          "attribution": "NASA LANCE FIRMS near-real-time VIIRS active fire data. We acknowledge the use of data from the NASA Fire Information for Resource Management System (FIRMS)."
+        },
+        "observation_count": 0,
+        "observations": [],
+        "incident_id": null,
+        "forecast_id": null,
+        "first_hazard_at": null,
+        "limitations": [
+          "Experimental decision-support prototype. It is not an emergency alerting or evacuation safety system.",
+          "A satellite thermal anomaly is not a confirmed wildfire and does not confirm a threat at this position.",
+          "Clouds, smoke, overpass timing and small or short-lived fires can prevent detection.",
+          "The search radius limits the observation search. It is not a hazard zone or a safe distance.",
+          "Follow official emergency instructions."
+        ]
+      }
+    },
+    "location_unavailable": {
+      "operation_id": "assessLocation",
+      "request": {
+        "position": {
+          "type": "Point",
+          "coordinates": [24.006, 49.01]
+        },
+        "source": "manual"
+      },
+      "status": 200,
+      "response": {
+        "status": "unavailable",
+        "reason": "provider_unavailable",
+        "assessed_at": "2026-11-27T12:00:00Z",
+        "position_source": "manual",
+        "search_radius_m": 20000.0,
+        "effective_search_radius_m": 20000.0,
+        "observation_data": {
+          "provider": "nasa_firms",
+          "sources": [
+            {
+              "source_id": "firms_viirs_noaa20_nrt",
+              "name": "NASA FIRMS VIIRS NOAA-20 NRT",
+              "status": "failed",
+              "updated_at": null,
+              "dataset_reference": "https://www.earthdata.nasa.gov/data/tools/firms"
+            },
+            {
+              "source_id": "firms_viirs_noaa21_nrt",
+              "name": "NASA FIRMS VIIRS NOAA-21 NRT",
+              "status": "failed",
+              "updated_at": null,
+              "dataset_reference": "https://www.earthdata.nasa.gov/data/tools/firms"
+            }
+          ],
+          "max_observation_age_s": 86400,
+          "latest_observation_at": null,
+          "attribution": "NASA LANCE FIRMS near-real-time VIIRS active fire data. We acknowledge the use of data from the NASA Fire Information for Resource Management System (FIRMS)."
+        },
+        "observation_count": 0,
+        "observations": [],
+        "incident_id": null,
+        "forecast_id": null,
+        "first_hazard_at": null,
+        "limitations": [
+          "Experimental decision-support prototype. It is not an emergency alerting or evacuation safety system.",
+          "A satellite thermal anomaly is not a confirmed wildfire and does not confirm a threat at this position.",
+          "Clouds, smoke, overpass timing and small or short-lived fires can prevent detection.",
+          "The search radius limits the observation search. It is not a hazard zone or a safe distance.",
+          "Follow official emergency instructions."
+        ]
+      }
+    },
+    "location_active_hazard": {
+      "operation_id": "assessLocation",
+      "request": {
+        "position": {
+          "type": "Point",
+          "coordinates": [24.006, 49.01]
+        },
+        "source": "geolocation",
+        "accuracy_m": 25.0,
+        "observed_at": "2026-11-27T11:59:40Z"
+      },
+      "status": 200,
+      "response": {
+        "status": "active_hazard",
+        "reason": null,
+        "assessed_at": "2026-11-27T12:00:00Z",
+        "position_source": "geolocation",
+        "search_radius_m": 20000.0,
+        "effective_search_radius_m": 20025.0,
+        "observation_data": {
+          "provider": "nasa_firms",
+          "sources": [
+            {
+              "source_id": "firms_viirs_noaa20_nrt",
+              "name": "NASA FIRMS VIIRS NOAA-20 NRT",
+              "status": "current",
+              "updated_at": "2026-11-27T11:20:00Z",
+              "dataset_reference": "https://www.earthdata.nasa.gov/data/tools/firms"
+            },
+            {
+              "source_id": "firms_viirs_noaa21_nrt",
+              "name": "NASA FIRMS VIIRS NOAA-21 NRT",
+              "status": "stale",
+              "updated_at": "2026-11-27T07:00:00Z",
+              "dataset_reference": "https://www.earthdata.nasa.gov/data/tools/firms"
+            }
+          ],
+          "max_observation_age_s": 86400,
+          "latest_observation_at": "2026-11-27T11:00:00Z",
+          "attribution": "NASA LANCE FIRMS near-real-time VIIRS active fire data. We acknowledge the use of data from the NASA Fire Information for Resource Management System (FIRMS)."
+        },
+        "observation_count": 0,
+        "observations": [],
+        "incident_id": "incident_demo_current_01",
+        "forecast_id": "forecast_demo_current_01",
+        "first_hazard_at": "2026-11-27T12:45:00Z",
+        "limitations": [
+          "Experimental decision-support prototype. It is not an emergency alerting or evacuation safety system.",
+          "A satellite thermal anomaly is not a confirmed wildfire and does not confirm a threat at this position.",
+          "Clouds, smoke, overpass timing and small or short-lived fires can prevent detection.",
+          "The search radius limits the observation search. It is not a hazard zone or a safe distance.",
+          "Follow official emergency instructions."
+        ]
+      }
+    },
+    "location_invalid": {
+      "operation_id": "assessLocation",
+      "request": {
+        "position": {
+          "type": "Point",
+          "coordinates": [24.006, 49.01]
+        },
+        "source": "manual",
+        "observed_at": "2026-11-27T13:00:00Z"
+      },
+      "status": 422,
+      "response": {
+        "error": {
+          "code": "invalid_request",
+          "message": "The position time lies in the future."
+        }
+      }
     }
   }
 }

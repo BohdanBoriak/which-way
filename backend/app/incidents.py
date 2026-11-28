@@ -74,3 +74,14 @@ class IncidentStore:
                 (incident_id,),
             ).fetchone()
         return Incident.model_validate(dict(row)) if row is not None else None
+
+    def list_active(self) -> list[Incident]:
+        with closing(sqlite3.connect(self.database)) as connection:
+            connection.row_factory = sqlite3.Row
+            rows = connection.execute(
+                """
+                SELECT incident_id, scenario_id, status, created_at, forecast_id
+                FROM incidents WHERE status = 'active' ORDER BY created_at DESC
+                """
+            ).fetchall()
+        return [Incident.model_validate(dict(row)) for row in rows]

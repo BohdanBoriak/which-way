@@ -1,5 +1,8 @@
+import json
+import logging
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Literal
 
@@ -13,7 +16,10 @@ from app.alerts.camf import DEMO_WARNING, CamfError, decode_alert, encode_alert
 from app.alerts.models import (
     AlertFromPayload, AlertValidation, DecodeAlertRequest, DecodeAlertResult, EncodeAlertRequest, EncodeAlertResult,
 )
-from app.config import evacuation_preview_enabled, private_storage, public_artifacts_storage, routing_margin_s
+from app.config import (
+    evacuation_preview_enabled, live_fires_enabled, location_search_radius_m, private_storage, public_artifacts_storage,
+    routing_margin_s,
+)
 from app.engines.contracts import Engines
 from app.engines.detection import detect
 from app.engines.forecast import forecast
@@ -24,9 +30,18 @@ from app.forecasts.publisher import ForecastPublisher
 from app.forecasts.repository import ForecastRepository, JobConflict
 from app.geodata.models import EntityId
 from app.incidents import CreateIncident, Incident, IncidentStore
+from app.live_fires import FirmsProvider
+from app.location import (
+    HazardMatch, LocationAssessment, LocationAssessmentRequest, assess, check_request_time, failed_assessment,
+    hazard_onset, position_problem, uncertainty_m,
+)
 from app.route_preview import explain_route
 from app.routes import RouteRequest, RouteResult, RouteUnavailable, evaluate_route, route_warnings
 from app.scenarios import ScenarioDetail, ScenarioSummary, load_scenarios
+
+
+logger = logging.getLogger(__name__)
+NO_STORE_ERRORS = frozenset({"/api/routes", "/api/location/assessment"})
 
 
 class HealthResponse(BaseModel):
@@ -47,12 +62,13 @@ class ApiError(Exception):
 def _error_response(request: Request, error: ApiError) -> JSONResponse:
     return JSONResponse(
         status_code=error.status_code, content=ErrorResponse(error=error.detail).model_dump(),
-        headers={"Cache-Control": "no-store"} if request.url.path == "/api/routes" else None,
+        headers={"Cache-Control": "no-store"} if request.url.path in NO_STORE_ERRORS else None,
     )
 
 
 def create_app(
     storage: Path | None = None, *, artifacts: Path | None = None, engines: Engines | None = None,
+    fire_provider: FirmsProvider | None = None,
 ) -> FastAPI:
     if artifacts is None:
         artifacts = (
@@ -71,6 +87,9 @@ def create_app(
         jobs, ForecastPublisher(artifacts), engines or Engines(detect, forecast, plan), **preview_option,
     )
     client_errors = {404: {"model": ErrorResponse}, 422: {"model": ErrorResponse}}
+    search_radius_m = location_search_radius_m()
+    if fire_provider is None and live_fires_enabled():
+        fire_provider = FirmsProvider()
 
     @asynccontextmanager
     async def lifespan(_: FastAPI) -> AsyncIterator[None]:
@@ -210,6 +229,54 @@ def create_app(
                 "explanation": explanation.model_dump(mode="json", exclude_none=True),
             }, headers={"Cache-Control": "no-store"})
         return result
+
+    def current_hazard(command: LocationAssessmentRequest, now: datetime) -> HazardMatch | None:
+        """Match the position against published forecasts of active incidents from current scenarios only."""
+        lon, lat = command.position.coordinates
+        for incident in store.list_active():
+            scenario = scenes.get(incident.scenario_id)
+            if scenario is None or scenario.inputs.scenario_type != "current" or incident.forecast_id is None:
+                continue
+            status = orchestrator.status(incident.forecast_id)
+            if status is None or status.status != "completed":
+                continue
+            folder = artifacts / "forecasts" / incident.forecast_id
+            manifest = json.loads((folder / "manifest.json").read_bytes())
+            start = datetime.fromisoformat(manifest["forecast_reference_time"].replace("Z", "+00:00"))
+            if now > start + timedelta(seconds=manifest["forecast_horizon_s"]):
+                continue
+            layer = next((item for item in manifest["layers"] if item["role"] == "hazard_forecast"), None)
+            if layer is None:
+                continue
+            name = Path(layer["url"]).name
+            onset = hazard_onset(json.loads((folder / name).read_bytes()), lon, lat, uncertainty_m(command))
+            if onset is not None:
+                return HazardMatch(incident.incident_id, incident.forecast_id, onset)
+        return None
+
+    @app.post(
+        "/api/location/assessment", operation_id="assessLocation", tags=["Location"],
+        responses={
+            200: {"headers": {"Cache-Control": {"required": True, "schema": {"type": "string", "const": "no-store"}}}},
+            422: {"model": ErrorResponse},
+        },
+    )
+    def assess_location(command: LocationAssessmentRequest, response: Response) -> LocationAssessment:
+        response.headers["Cache-Control"] = "no-store"
+        now = datetime.now(UTC)
+        try:
+            check_request_time(command, now)
+        except ValueError as error:
+            raise ApiError(422, "invalid_request", str(error)) from error
+        try:
+            hazard = current_hazard(command, now)
+            snapshots = None
+            if fire_provider is not None and position_problem(command, now) != "outside_coverage":
+                snapshots = fire_provider.snapshots()
+            return assess(command, now, search_radius_m, hazard=hazard, snapshots=snapshots)
+        except Exception as error:  # noqa: BLE001 - every technical failure becomes an explicit unavailable result
+            logger.warning("Location assessment failed: %s", type(error).__name__)
+            return failed_assessment(command, now, search_radius_m)
 
     alert_errors = {422: {"model": ErrorResponse}, "default": {"model": ErrorResponse}}
 

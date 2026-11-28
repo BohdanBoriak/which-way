@@ -40,3 +40,17 @@ def evacuation_preview_enabled() -> bool:
     if value not in ("0", "1"):
         raise ValueError("WHICH_WAY_EVACUATION_PREVIEW must be 0 or 1.")
     return value == "1"
+
+
+def live_fires_enabled() -> bool:
+    value = os.environ.get("WHICH_WAY_LIVE_FIRES", "1")
+    if value not in ("0", "1"):
+        raise ValueError("WHICH_WAY_LIVE_FIRES must be 0 or 1.")
+    return value == "1"
+
+
+def location_search_radius_m() -> float:
+    value = float(os.environ.get("WHICH_WAY_LOCATION_SEARCH_RADIUS_M", "20000"))
+    if not isfinite(value) or not 1000 <= value <= 100000:
+        raise ValueError("WHICH_WAY_LOCATION_SEARCH_RADIUS_M requires metres from 1000 to 100000.")
+    return value
