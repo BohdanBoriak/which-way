@@ -1,0 +1,79 @@
+x-release-labels: &release-labels
+  org.opencontainers.image.version: "${WHICH_WAY_RELEASE_VERSION:-v0.1.0}"
+  org.opencontainers.image.revision: "${WHICH_WAY_RELEASE_REVISION:-unapproved}"
+
+x-log-rotation: &log-rotation
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+services:
+  backend:
+    image: "${WHICH_WAY_BACKEND_IMAGE:-which-way/backend:v0.1.0}"
+    build:
+      context: ./backend
+      labels: *release-labels
+    restart: unless-stopped
+    stop_grace_period: 60s
+    security_opt:
+      - no-new-privileges:true
+    read_only: true
+    tmpfs:
+      - /tmp
+    environment:
+      WHICH_WAY_PRIVATE_DIR: /var/lib/which-way/private
+      WHICH_WAY_PUBLIC_ARTIFACTS_DIR: /var/lib/which-way/artifacts
+      WHICH_WAY_EVACUATION_PREVIEW: "${WHICH_WAY_EVACUATION_PREVIEW:-0}"
+      WHICH_WAY_ROUTING_MARGIN_S: "${WHICH_WAY_ROUTING_MARGIN_S:-60}"
+      # Only the release frontend connects to the backend on this project's network.
+      FORWARDED_ALLOW_IPS: "*"
+    volumes:
+      - private_storage:/var/lib/which-way/private
+      - public_artifacts:/var/lib/which-way/artifacts
+    healthcheck:
+      test: ["CMD", "python", "-c", "from urllib.request import urlopen; urlopen('http://127.0.0.1:8000/api/health', timeout=2).close()"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+      start_period: 10s
+    logging: *log-rotation
+
+  frontend:
+    image: "${WHICH_WAY_FRONTEND_IMAGE:-which-way/frontend:v0.1.0}"
+    build:
+      context: ./frontend
+      labels: *release-labels
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    depends_on:
+      backend:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:${WHICH_WAY_FRONTEND_PORT:-8080}:80"
+    volumes:
+      - public_artifacts:/srv/which-way/artifacts:ro
+      - type: bind
+        source: ./deploy/nginx/frontend.release.conf
+        target: /etc/nginx/conf.d/default.conf
+        read_only: true
+        bind:
+          create_host_path: false
+    secrets:
+      - operator_htpasswd
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1/api/health"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+      start_period: 5s
+    logging: *log-rotation
+
+volumes:
+  private_storage:
+  public_artifacts:
+
+secrets:
+  operator_htpasswd:
+    file: "${WHICH_WAY_OPERATOR_HTPASSWD:?Set the path to the host operator htpasswd file}"
