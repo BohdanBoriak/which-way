@@ -1,0 +1,960 @@
+{
+  "environment": {
+    "system": "Windows",
+    "architecture": "AMD64",
+    "python": "3.12.4",
+    "numpy": "2.5.5",
+    "shapely": "2.1.2",
+    "pyproj": "3.7.2"
+  },
+  "timing_protocol": {
+    "repeats": 5,
+    "executions_per_strategy_per_repeat": 200
+  },
+  "routing_control": {
+    "nodes": 4,
+    "directed_edges": 6,
+    "simple_paths": 4,
+    "departure_offset_s": 0,
+    "horizon_s": 200,
+    "margin_s": 60,
+    "strategies": [
+      {
+        "strategy": "fastest",
+        "edge_ids": [
+          "direct"
+        ],
+        "outcome": "no_route",
+        "duration_s": 5.0,
+        "violations": [
+          {
+            "edge_id": "direct",
+            "code": "already_affected"
+          }
+        ],
+        "minimum_time_margin_s": -5.0,
+        "first_blocking_constraint": "already_affected",
+        "median_compute_ms": 0.07585749999634572
+      },
+      {
+        "strategy": "static",
+        "edge_ids": [
+          "ab",
+          "bd"
+        ],
+        "outcome": "no_route",
+        "duration_s": 20.0,
+        "violations": [
+          {
+            "edge_id": "bd",
+            "code": "hazard_deadline"
+          }
+        ],
+        "minimum_time_margin_s": 60.0,
+        "first_blocking_constraint": "hazard_deadline",
+        "median_compute_ms": 0.11417149999033427
+      },
+      {
+        "strategy": "adaptive",
+        "edge_ids": [
+          "ac",
+          "cd"
+        ],
+        "outcome": "route_found",
+        "duration_s": 30.75,
+        "violations": [],
+        "minimum_time_margin_s": 69.75,
+        "first_blocking_constraint": null,
+        "median_compute_ms": 0.1726645000053395
+      }
+    ]
+  },
+  "deadline_controls": {
+    "cases": 7,
+    "node_results": [
+      {
+        "case": "strict_fractional_edges",
+        "node": "A",
+        "status": "deadline_known",
+        "eligible_destination": false,
+        "oracle_supported_utc_second": 9,
+        "oracle_optimistic_utc_second": 9,
+        "latest_departure_time": "2026-11-27T12:00:09+00:00",
+        "forward_boundary": {
+          "at_deadline": "route_found",
+          "next_second": "no_route"
+        }
+      },
+      {
+        "case": "strict_fractional_edges",
+        "node": "B",
+        "status": "deadline_known",
+        "eligible_destination": false,
+        "oracle_supported_utc_second": 12,
+        "oracle_optimistic_utc_second": 12,
+        "latest_departure_time": "2026-11-27T12:00:12+00:00",
+        "forward_boundary": {
+          "at_deadline": "route_found",
+          "next_second": "no_route"
+        }
+      },
+      {
+        "case": "strict_fractional_edges",
+        "node": "C",
+        "status": "no_route",
+        "eligible_destination": false,
+        "oracle_supported_utc_second": null,
+        "oracle_optimistic_utc_second": null,
+        "latest_departure_time": null,
+        "forward_boundary": null
+      },
+      {
+        "case": "strict_fractional_edges",
+        "node": "D",
+        "status": "deadline_known",
+        "eligible_destination": true,
+        "oracle_supported_utc_second": 15,
+        "oracle_optimistic_utc_second": 15,
+        "latest_departure_time": "2026-11-27T12:00:15+00:00",
+        "forward_boundary": {
+          "at_deadline": "supported_zero_trip",
+          "next_second": "insufficient_data"
+        }
+      },
+      {
+        "case": "inclusive_tie_two_goals",
+        "node": "A",
+        "status": "deadline_known",
+        "eligible_destination": false,
+        "oracle_supported_utc_second": 10,
+        "oracle_optimistic_utc_second": 10,
+        "latest_departure_time": "2026-11-27T12:00:10+00:00",
+        "forward_boundary": {
+          "at_deadline": "route_found",
+          "next_second": "insufficient_data"
+        }
+      },
+      {
+        "case": "inclusive_tie_two_goals",
+        "node": "B",
+        "status": "deadline_known",
+        "eligible_destination": true,
+        "oracle_supported_utc_second": 11,
+        "oracle_optimistic_utc_second": 11,
+        "latest_departure_time": "2026-11-27T12:00:11+00:00",
+        "forward_boundary": {
+          "at_deadline": "supported_zero_trip",
+          "next_second": "no_route"
+        }
+      },
+      {
+        "case": "inclusive_tie_two_goals",
+        "node": "C",
+        "status": "deadline_known",
+        "eligible_destination": true,
+        "oracle_supported_utc_second": 20,
+        "oracle_optimistic_utc_second": 20,
+        "latest_departure_time": "2026-11-27T12:00:20+00:00",
+        "forward_boundary": {
+          "at_deadline": "supported_zero_trip",
+          "next_second": "insufficient_data"
+        }
+      },
+      {
+        "case": "inclusive_tie_two_goals",
+        "node": "D",
+        "status": "no_route",
+        "eligible_destination": false,
+        "oracle_supported_utc_second": null,
+        "oracle_optimistic_utc_second": null,
+        "latest_departure_time": null,
+        "forward_boundary": null
+      },
+      {
+        "case": "unknown_shortcut_changes_deadline",
+        "node": "A",
+        "status": "insufficient_data",
+        "eligible_destination": false,
+        "oracle_supported_utc_second": 23,
+        "oracle_optimistic_utc_second": 29,
+        "latest_departure_time": null,
+        "forward_boundary": null
+      },
+      {
+        "case": "unknown_shortcut_changes_deadline",
+        "node": "B",
+        "status": "no_route",
+        "eligible_destination": false,
+        "oracle_supported_utc_second": null,
+        "oracle_optimistic_utc_second": null,
+        "latest_departure_time": null,
+        "forward_boundary": null
+      },
+      {
+        "case": "unknown_shortcut_changes_deadline",
+        "node": "C",
+        "status": "no_route",
+        "eligible_destination": false,
+        "oracle_supported_utc_second": null,
+        "oracle_optimistic_utc_second": null,
+        "latest_departure_time": null,
+        "forward_boundary": null
+      },
+      {
+        "case": "unknown_shortcut_changes_deadline",
+        "node": "D",
+        "status": "deadline_known",
+        "eligible_destination": true,
+        "oracle_supported_utc_second": 30,
+        "oracle_optimistic_utc_second": 30,
+        "latest_departure_time": "2026-11-27T12:00:30+00:00",
+        "forward_boundary": {
+          "at_deadline": "supported_zero_trip",
+          "next_second": "insufficient_data"
+        }
+      },
+      {
+        "case": "unknown_shortcut_same_whole_second",
+        "node": "A",
+        "status": "deadline_known",
+        "eligible_destination": false,
+        "oracle_supported_utc_second": 4,
+        "oracle_optimistic_utc_second": 4,
+        "latest_departure_time": "2026-11-27T12:00:04+00:00",
+        "forward_boundary": {
+          "at_deadline": "route_found",
+          "next_second": "insufficient_data"
+        }
+      },
+      {
+        "case": "unknown_shortcut_same_whole_second",
+        "node": "B",
+        "status": "no_route",
+        "eligible_destination": false,
+        "oracle_supported_utc_second": null,
+        "oracle_optimistic_utc_second": null,
+        "latest_departure_time": null,
+        "forward_boundary": null
+      },
+      {
+        "case": "unknown_shortcut_same_whole_second",
+        "node": "C",
+        "status": "no_route",
+        "eligible_destination": false,
+        "oracle_supported_utc_second": null,
+        "oracle_optimistic_utc_second": null,
+        "latest_departure_time": null,
+        "forward_boundary": null
+      },
+      {
+        "case": "unknown_shortcut_same_whole_second",
+        "node": "D",
+        "status": "deadline_known",
+        "eligible_destination": true,
+        "oracle_supported_utc_second": 10,
+        "oracle_optimistic_utc_second": 10,
+        "latest_departure_time": "2026-11-27T12:00:10+00:00",
+        "forward_boundary": {
+          "at_deadline": "supported_zero_trip",
+          "next_second": "insufficient_data"
+        }
+      },
+      {
+        "case": "burned_and_private_excluded",
+        "node": "A",
+        "status": "deadline_known",
+        "eligible_destination": false,
+        "oracle_supported_utc_second": 23,
+        "oracle_optimistic_utc_second": 23,
+        "latest_departure_time": "2026-11-27T12:00:23+00:00",
+        "forward_boundary": {
+          "at_deadline": "route_found",
+          "next_second": "insufficient_data"
+        }
+      },
+      {
+        "case": "burned_and_private_excluded",
+        "node": "B",
+        "status": "no_route",
+        "eligible_destination": false,
+        "oracle_supported_utc_second": null,
+        "oracle_optimistic_utc_second": null,
+        "latest_departure_time": null,
+        "forward_boundary": null
+      },
+      {
+        "case": "burned_and_private_excluded",
+        "node": "C",
+        "status": "no_route",
+        "eligible_destination": false,
+        "oracle_supported_utc_second": null,
+        "oracle_optimistic_utc_second": null,
+        "latest_departure_time": null,
+        "forward_boundary": null
+      },
+      {
+        "case": "burned_and_private_excluded",
+        "node": "D",
+        "status": "deadline_known",
+        "eligible_destination": true,
+        "oracle_supported_utc_second": 30,
+        "oracle_optimistic_utc_second": 30,
+        "latest_departure_time": "2026-11-27T12:00:30+00:00",
+        "forward_boundary": {
+          "at_deadline": "supported_zero_trip",
+          "next_second": "insufficient_data"
+        }
+      },
+      {
+        "case": "isolated_destination",
+        "node": "A",
+        "status": "no_route",
+        "eligible_destination": false,
+        "oracle_supported_utc_second": null,
+        "oracle_optimistic_utc_second": null,
+        "latest_departure_time": null,
+        "forward_boundary": null
+      },
+      {
+        "case": "isolated_destination",
+        "node": "B",
+        "status": "no_route",
+        "eligible_destination": false,
+        "oracle_supported_utc_second": null,
+        "oracle_optimistic_utc_second": null,
+        "latest_departure_time": null,
+        "forward_boundary": null
+      },
+      {
+        "case": "isolated_destination",
+        "node": "C",
+        "status": "no_route",
+        "eligible_destination": false,
+        "oracle_supported_utc_second": null,
+        "oracle_optimistic_utc_second": null,
+        "latest_departure_time": null,
+        "forward_boundary": null
+      },
+      {
+        "case": "isolated_destination",
+        "node": "D",
+        "status": "insufficient_data",
+        "eligible_destination": true,
+        "oracle_supported_utc_second": null,
+        "oracle_optimistic_utc_second": 10,
+        "latest_departure_time": null,
+        "forward_boundary": null
+      },
+      {
+        "case": "subsecond_reference",
+        "node": "A",
+        "status": "deadline_known",
+        "eligible_destination": false,
+        "oracle_supported_utc_second": 10,
+        "oracle_optimistic_utc_second": 10,
+        "latest_departure_time": "2026-11-27T12:00:10+00:00",
+        "forward_boundary": {
+          "at_deadline": "route_found",
+          "next_second": "no_route"
+        }
+      },
+      {
+        "case": "subsecond_reference",
+        "node": "B",
+        "status": "no_route",
+        "eligible_destination": false,
+        "oracle_supported_utc_second": null,
+        "oracle_optimistic_utc_second": null,
+        "latest_departure_time": null,
+        "forward_boundary": null
+      },
+      {
+        "case": "subsecond_reference",
+        "node": "C",
+        "status": "no_route",
+        "eligible_destination": false,
+        "oracle_supported_utc_second": null,
+        "oracle_optimistic_utc_second": null,
+        "latest_departure_time": null,
+        "forward_boundary": null
+      },
+      {
+        "case": "subsecond_reference",
+        "node": "D",
+        "status": "deadline_known",
+        "eligible_destination": true,
+        "oracle_supported_utc_second": 12,
+        "oracle_optimistic_utc_second": 12,
+        "latest_departure_time": "2026-11-27T12:00:12+00:00",
+        "forward_boundary": {
+          "at_deadline": "supported_zero_trip",
+          "next_second": "insufficient_data"
+        }
+      }
+    ]
+  },
+  "sensitivity": {
+    "scenario_id": "scenario_demo_01",
+    "provenance": "synthetic",
+    "model": "M1",
+    "wind_speed_m_s": 3.0,
+    "reference_time": "2026-11-27T12:00:00+00:00",
+    "horizon_s": 3600,
+    "step_s": 900,
+    "departure_offset_s": 2100,
+    "origin": "demo_node_1",
+    "goal": "demo_node_3",
+    "runs": [
+      {
+        "changed_factor": "baseline",
+        "parameters": {
+          "base_rate_m_s": 0.5,
+          "wind_from_deg": 270,
+          "buffer_radius_m": 30,
+          "temporal_margin_s": 60,
+          "driving_speed_m_s": 10
+        },
+        "modeled_rates_m_s": {
+          "head_m_s": 0.875,
+          "back_m_s": 0.2857142857142857,
+          "transverse_m_s": 0.5
+        },
+        "edge_contacts": [
+          {
+            "edge_id": "demo_edge_1_2",
+            "status": "not_affected_within_horizon",
+            "lower_s": 3600.0,
+            "upper_s": null,
+            "reason": null
+          },
+          {
+            "edge_id": "demo_edge_2_1",
+            "status": "not_affected_within_horizon",
+            "lower_s": 3600.0,
+            "upper_s": null,
+            "reason": null
+          },
+          {
+            "edge_id": "demo_edge_2_3",
+            "status": "predicted_affected",
+            "lower_s": 2301.510429382324,
+            "upper_s": 2301.8563270568848,
+            "reason": null
+          }
+        ],
+        "route_status": "route_found",
+        "route_duration_s": 131.5,
+        "minimum_time_margin_s": 70.01042938232422,
+        "latest_departure_status": "deadline_known",
+        "latest_departure_offset_s": 2110.0,
+        "elapsed_ms": {
+          "detection": 0.21769999875687063,
+          "forecast": 57.09980000028736,
+          "road_clock": 12.245100002473919,
+          "route": 0.23969999892869964,
+          "deadlines": 0.2888999988499563
+        }
+      },
+      {
+        "changed_factor": "base_rate_m_s",
+        "parameters": {
+          "base_rate_m_s": 0.4,
+          "wind_from_deg": 270,
+          "buffer_radius_m": 30,
+          "temporal_margin_s": 60,
+          "driving_speed_m_s": 10
+        },
+        "modeled_rates_m_s": {
+          "head_m_s": 0.7000000000000001,
+          "back_m_s": 0.2285714285714286,
+          "transverse_m_s": 0.4
+        },
+        "edge_contacts": [
+          {
+            "edge_id": "demo_edge_1_2",
+            "status": "not_affected_within_horizon",
+            "lower_s": 3600.0,
+            "upper_s": null,
+            "reason": null
+          },
+          {
+            "edge_id": "demo_edge_2_1",
+            "status": "not_affected_within_horizon",
+            "lower_s": 3600.0,
+            "upper_s": null,
+            "reason": null
+          },
+          {
+            "edge_id": "demo_edge_2_3",
+            "status": "predicted_affected",
+            "lower_s": 2876.8884658813477,
+            "upper_s": 2877.3201942443848,
+            "reason": null
+          }
+        ],
+        "route_status": "route_found",
+        "route_duration_s": 131.5,
+        "minimum_time_margin_s": 645.3884658813477,
+        "latest_departure_status": "deadline_known",
+        "latest_departure_offset_s": 2685.0,
+        "elapsed_ms": {
+          "detection": 0.1733999997668434,
+          "forecast": 20.832199999858858,
+          "road_clock": 9.505999998509651,
+          "route": 0.17500000103609636,
+          "deadlines": 0.22279999757301994
+        }
+      },
+      {
+        "changed_factor": "base_rate_m_s",
+        "parameters": {
+          "base_rate_m_s": 0.6,
+          "wind_from_deg": 270,
+          "buffer_radius_m": 30,
+          "temporal_margin_s": 60,
+          "driving_speed_m_s": 10
+        },
+        "modeled_rates_m_s": {
+          "head_m_s": 1.05,
+          "back_m_s": 0.34285714285714286,
+          "transverse_m_s": 0.6
+        },
+        "edge_contacts": [
+          {
+            "edge_id": "demo_edge_1_2",
+            "status": "not_affected_within_horizon",
+            "lower_s": 3600.0,
+            "upper_s": null,
+            "reason": null
+          },
+          {
+            "edge_id": "demo_edge_2_1",
+            "status": "not_affected_within_horizon",
+            "lower_s": 3600.0,
+            "upper_s": null,
+            "reason": null
+          },
+          {
+            "edge_id": "demo_edge_2_3",
+            "status": "predicted_affected",
+            "lower_s": 1917.9253578186035,
+            "upper_s": 1918.2137489318848,
+            "reason": null
+          }
+        ],
+        "route_status": "no_route",
+        "route_duration_s": null,
+        "minimum_time_margin_s": null,
+        "latest_departure_status": "deadline_known",
+        "latest_departure_offset_s": 1726.0,
+        "elapsed_ms": {
+          "detection": 0.10869999823626131,
+          "forecast": 22.38489999945159,
+          "road_clock": 14.278700000431854,
+          "route": 0.1588000013725832,
+          "deadlines": 0.43059999734396115
+        }
+      },
+      {
+        "changed_factor": "wind_from_deg",
+        "parameters": {
+          "base_rate_m_s": 0.5,
+          "wind_from_deg": 0,
+          "buffer_radius_m": 30,
+          "temporal_margin_s": 60,
+          "driving_speed_m_s": 10
+        },
+        "modeled_rates_m_s": {
+          "head_m_s": 0.875,
+          "back_m_s": 0.2857142857142857,
+          "transverse_m_s": 0.5
+        },
+        "edge_contacts": [
+          {
+            "edge_id": "demo_edge_1_2",
+            "status": "predicted_affected",
+            "lower_s": 2001.980209350586,
+            "upper_s": 2002.1570205688477,
+            "reason": null
+          },
+          {
+            "edge_id": "demo_edge_2_1",
+            "status": "predicted_affected",
+            "lower_s": 2001.980209350586,
+            "upper_s": 2002.1570205688477,
+            "reason": null
+          },
+          {
+            "edge_id": "demo_edge_2_3",
+            "status": "predicted_affected",
+            "lower_s": 1285.2810859680176,
+            "upper_s": 1285.4536056518555,
+            "reason": null
+          }
+        ],
+        "route_status": "no_route",
+        "route_duration_s": null,
+        "minimum_time_margin_s": null,
+        "latest_departure_status": "deadline_known",
+        "latest_departure_offset_s": 1093.0,
+        "elapsed_ms": {
+          "detection": 0.14630000077886507,
+          "forecast": 26.05779999794322,
+          "road_clock": 15.703100001701387,
+          "route": 0.1038999980664812,
+          "deadlines": 0.1878000002761837
+        }
+      },
+      {
+        "changed_factor": "wind_from_deg",
+        "parameters": {
+          "base_rate_m_s": 0.5,
+          "wind_from_deg": 180,
+          "buffer_radius_m": 30,
+          "temporal_margin_s": 60,
+          "driving_speed_m_s": 10
+        },
+        "modeled_rates_m_s": {
+          "head_m_s": 0.875,
+          "back_m_s": 0.2857142857142857,
+          "transverse_m_s": 0.5
+        },
+        "edge_contacts": [
+          {
+            "edge_id": "demo_edge_1_2",
+            "status": "not_affected_within_horizon",
+            "lower_s": 3600.0,
+            "upper_s": null,
+            "reason": null
+          },
+          {
+            "edge_id": "demo_edge_2_1",
+            "status": "not_affected_within_horizon",
+            "lower_s": 3600.0,
+            "upper_s": null,
+            "reason": null
+          },
+          {
+            "edge_id": "demo_edge_2_3",
+            "status": "not_affected_within_horizon",
+            "lower_s": 3600.0,
+            "upper_s": null,
+            "reason": null
+          }
+        ],
+        "route_status": "route_found",
+        "route_duration_s": 131.5,
+        "minimum_time_margin_s": null,
+        "latest_departure_status": "deadline_known",
+        "latest_departure_offset_s": 3468.0,
+        "elapsed_ms": {
+          "detection": 0.10619999738992192,
+          "forecast": 16.275199999654433,
+          "road_clock": 6.891000000905478,
+          "route": 0.21810000180266798,
+          "deadlines": 0.2365000000281725
+        }
+      },
+      {
+        "changed_factor": "buffer_radius_m",
+        "parameters": {
+          "base_rate_m_s": 0.5,
+          "wind_from_deg": 270,
+          "buffer_radius_m": 15,
+          "temporal_margin_s": 60,
+          "driving_speed_m_s": 10
+        },
+        "modeled_rates_m_s": {
+          "head_m_s": 0.875,
+          "back_m_s": 0.2857142857142857,
+          "transverse_m_s": 0.5
+        },
+        "edge_contacts": [
+          {
+            "edge_id": "demo_edge_1_2",
+            "status": "not_affected_within_horizon",
+            "lower_s": 3600.0,
+            "upper_s": null,
+            "reason": null
+          },
+          {
+            "edge_id": "demo_edge_2_1",
+            "status": "not_affected_within_horizon",
+            "lower_s": 3600.0,
+            "upper_s": null,
+            "reason": null
+          },
+          {
+            "edge_id": "demo_edge_2_3",
+            "status": "predicted_affected",
+            "lower_s": 2337.326717376709,
+            "upper_s": 2337.5000953674316,
+            "reason": null
+          }
+        ],
+        "route_status": "route_found",
+        "route_duration_s": 131.5,
+        "minimum_time_margin_s": 105.82671737670898,
+        "latest_departure_status": "deadline_known",
+        "latest_departure_offset_s": 2145.0,
+        "elapsed_ms": {
+          "detection": 0.09270000009564683,
+          "forecast": 28.620699999009958,
+          "road_clock": 17.72519999940414,
+          "route": 0.18320000162930228,
+          "deadlines": 0.3008999992744066
+        }
+      },
+      {
+        "changed_factor": "buffer_radius_m",
+        "parameters": {
+          "base_rate_m_s": 0.5,
+          "wind_from_deg": 270,
+          "buffer_radius_m": 60,
+          "temporal_margin_s": 60,
+          "driving_speed_m_s": 10
+        },
+        "modeled_rates_m_s": {
+          "head_m_s": 0.875,
+          "back_m_s": 0.2857142857142857,
+          "transverse_m_s": 0.5
+        },
+        "edge_contacts": [
+          {
+            "edge_id": "demo_edge_1_2",
+            "status": "not_affected_within_horizon",
+            "lower_s": 3600.0,
+            "upper_s": null,
+            "reason": null
+          },
+          {
+            "edge_id": "demo_edge_2_1",
+            "status": "not_affected_within_horizon",
+            "lower_s": 3600.0,
+            "upper_s": null,
+            "reason": null
+          },
+          {
+            "edge_id": "demo_edge_2_3",
+            "status": "predicted_affected",
+            "lower_s": 2230.289840698242,
+            "upper_s": 2230.9739112854004,
+            "reason": null
+          }
+        ],
+        "route_status": "no_route",
+        "route_duration_s": null,
+        "minimum_time_margin_s": null,
+        "latest_departure_status": "deadline_known",
+        "latest_departure_offset_s": 2038.0,
+        "elapsed_ms": {
+          "detection": 0.12910000077681616,
+          "forecast": 28.890300000057323,
+          "road_clock": 14.170400001603412,
+          "route": 0.1975999985006638,
+          "deadlines": 0.31519999902229756
+        }
+      },
+      {
+        "changed_factor": "temporal_margin_s",
+        "parameters": {
+          "base_rate_m_s": 0.5,
+          "wind_from_deg": 270,
+          "buffer_radius_m": 30,
+          "temporal_margin_s": 30,
+          "driving_speed_m_s": 10
+        },
+        "modeled_rates_m_s": {
+          "head_m_s": 0.875,
+          "back_m_s": 0.2857142857142857,
+          "transverse_m_s": 0.5
+        },
+        "edge_contacts": [
+          {
+            "edge_id": "demo_edge_1_2",
+            "status": "not_affected_within_horizon",
+            "lower_s": 3600.0,
+            "upper_s": null,
+            "reason": null
+          },
+          {
+            "edge_id": "demo_edge_2_1",
+            "status": "not_affected_within_horizon",
+            "lower_s": 3600.0,
+            "upper_s": null,
+            "reason": null
+          },
+          {
+            "edge_id": "demo_edge_2_3",
+            "status": "predicted_affected",
+            "lower_s": 2301.510429382324,
+            "upper_s": 2301.8563270568848,
+            "reason": null
+          }
+        ],
+        "route_status": "route_found",
+        "route_duration_s": 131.5,
+        "minimum_time_margin_s": 70.01042938232422,
+        "latest_departure_status": "deadline_known",
+        "latest_departure_offset_s": 2140.0,
+        "elapsed_ms": {
+          "detection": 0.1432999997632578,
+          "forecast": 26.770700002089143,
+          "road_clock": 14.510400000290247,
+          "route": 0.28559999918797985,
+          "deadlines": 0.536299998202594
+        }
+      },
+      {
+        "changed_factor": "temporal_margin_s",
+        "parameters": {
+          "base_rate_m_s": 0.5,
+          "wind_from_deg": 270,
+          "buffer_radius_m": 30,
+          "temporal_margin_s": 120,
+          "driving_speed_m_s": 10
+        },
+        "modeled_rates_m_s": {
+          "head_m_s": 0.875,
+          "back_m_s": 0.2857142857142857,
+          "transverse_m_s": 0.5
+        },
+        "edge_contacts": [
+          {
+            "edge_id": "demo_edge_1_2",
+            "status": "not_affected_within_horizon",
+            "lower_s": 3600.0,
+            "upper_s": null,
+            "reason": null
+          },
+          {
+            "edge_id": "demo_edge_2_1",
+            "status": "not_affected_within_horizon",
+            "lower_s": 3600.0,
+            "upper_s": null,
+            "reason": null
+          },
+          {
+            "edge_id": "demo_edge_2_3",
+            "status": "predicted_affected",
+            "lower_s": 2301.510429382324,
+            "upper_s": 2301.8563270568848,
+            "reason": null
+          }
+        ],
+        "route_status": "no_route",
+        "route_duration_s": null,
+        "minimum_time_margin_s": null,
+        "latest_departure_status": "deadline_known",
+        "latest_departure_offset_s": 2050.0,
+        "elapsed_ms": {
+          "detection": 0.19439999960013665,
+          "forecast": 24.300199998833705,
+          "road_clock": 14.597699999285396,
+          "route": 0.20230000154697336,
+          "deadlines": 0.3630999999586493
+        }
+      },
+      {
+        "changed_factor": "driving_speed_m_s",
+        "parameters": {
+          "base_rate_m_s": 0.5,
+          "wind_from_deg": 270,
+          "buffer_radius_m": 30,
+          "temporal_margin_s": 60,
+          "driving_speed_m_s": 5
+        },
+        "modeled_rates_m_s": {
+          "head_m_s": 0.875,
+          "back_m_s": 0.2857142857142857,
+          "transverse_m_s": 0.5
+        },
+        "edge_contacts": [
+          {
+            "edge_id": "demo_edge_1_2",
+            "status": "not_affected_within_horizon",
+            "lower_s": 3600.0,
+            "upper_s": null,
+            "reason": null
+          },
+          {
+            "edge_id": "demo_edge_2_1",
+            "status": "not_affected_within_horizon",
+            "lower_s": 3600.0,
+            "upper_s": null,
+            "reason": null
+          },
+          {
+            "edge_id": "demo_edge_2_3",
+            "status": "predicted_affected",
+            "lower_s": 2301.510429382324,
+            "upper_s": 2301.8563270568848,
+            "reason": null
+          }
+        ],
+        "route_status": "no_route",
+        "route_duration_s": null,
+        "minimum_time_margin_s": null,
+        "latest_departure_status": "deadline_known",
+        "latest_departure_offset_s": 1978.0,
+        "elapsed_ms": {
+          "detection": 0.1339999980700668,
+          "forecast": 24.968100002297433,
+          "road_clock": 10.782699999253964,
+          "route": 0.11319999975967221,
+          "deadlines": 0.15999999959603883
+        }
+      },
+      {
+        "changed_factor": "driving_speed_m_s",
+        "parameters": {
+          "base_rate_m_s": 0.5,
+          "wind_from_deg": 270,
+          "buffer_radius_m": 30,
+          "temporal_margin_s": 60,
+          "driving_speed_m_s": 15
+        },
+        "modeled_rates_m_s": {
+          "head_m_s": 0.875,
+          "back_m_s": 0.2857142857142857,
+          "transverse_m_s": 0.5
+        },
+        "edge_contacts": [
+          {
+            "edge_id": "demo_edge_1_2",
+            "status": "not_affected_within_horizon",
+            "lower_s": 3600.0,
+            "upper_s": null,
+            "reason": null
+          },
+          {
+            "edge_id": "demo_edge_2_1",
+            "status": "not_affected_within_horizon",
+            "lower_s": 3600.0,
+            "upper_s": null,
+            "reason": null
+          },
+          {
+            "edge_id": "demo_edge_2_3",
+            "status": "predicted_affected",
+            "lower_s": 2301.510429382324,
+            "upper_s": 2301.8563270568848,
+            "reason": null
+          }
+        ],
+        "route_status": "route_found",
+        "route_duration_s": 87.66666666666667,
+        "minimum_time_margin_s": 113.84376271565755,
+        "latest_departure_status": "deadline_known",
+        "latest_departure_offset_s": 2153.0,
+        "elapsed_ms": {
+          "detection": 0.11690000246744603,
+          "forecast": 25.29579999827547,
+          "road_clock": 11.135600001580315,
+          "route": 0.3550000001268927,
+          "deadlines": 0.34899999809567817
+        }
+      }
+    ]
+  }
+}
