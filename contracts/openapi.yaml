@@ -62,6 +62,54 @@ paths:
               schema: { $ref: '#/components/schemas/ScenarioDetail' }
         '404': { $ref: '#/components/responses/NotFound' }
         default: { $ref: '#/components/responses/Error' }
+  /api/live-scenarios:
+    post:
+      tags: [Scenarios]
+      operationId: createLiveScenario
+      summary: Build a current scenario from a live satellite fire detection
+      description: |
+        Operator command. Selects the nominal or high confidence NASA FIRMS detections of current sources from the
+        last 24 hours nearest to the position (within 5 km) and builds a current scenario for about 16 x 16 km
+        around them: OpenStreetMap roads and named places from the Overpass API, the current 10 m wind from the
+        Open-Meteo forecast API, and the stated literature spread-rate assumption. The forecast reference time is
+        the build time; every input was received before it. Destinations are real places that are not verified.
+        The scenario is persisted in private storage and listed with the other scenarios.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CreateLiveScenario' }
+      responses:
+        '201':
+          description: Current scenario built and registered.
+          headers:
+            Cache-Control: { $ref: '#/components/headers/NoStore' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ScenarioDetail' }
+        '409':
+          description: live_scenario_limit when the server holds the maximum number of live scenarios.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '422':
+          description: |
+            invalid_request, no_live_hotspot (no eligible detection near the position), no_live_road_network,
+            no_live_destinations, or invalid_live_inputs.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '502':
+          description: road_data_unavailable or weather_data_unavailable when an external provider fails or times out.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '503':
+          description: live_fires_unavailable when live observations are disabled or no FIRMS source is current.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        default: { $ref: '#/components/responses/Error' }
   /api/incidents:
     post:
       tags: [Incidents]
@@ -491,6 +539,14 @@ components:
       required: [position]
       properties:
         position: { $ref: '#/components/schemas/Point' }
+    CreateLiveScenario:
+      type: object
+      additionalProperties: false
+      required: [position]
+      properties:
+        position:
+          $ref: '#/components/schemas/Point'
+          description: Map position near a live detection as [longitude, latitude].
     CreateIncident:
       type: object
       additionalProperties: false

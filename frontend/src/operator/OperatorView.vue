@@ -15,6 +15,7 @@ import { atOffset, formatUtc, fromUtcInput } from '../shared/time'
 import AlertForm from './AlertForm.vue'
 import DeadlinePanel from './DeadlinePanel.vue'
 import ForecastForm from './ForecastForm.vue'
+import LiveFireStart from './LiveFireStart.vue'
 import OperatorRoadClock from './OperatorRoadClock.vue'
 import RouteComparison from './RouteComparison.vue'
 import ScenarioDetails from './ScenarioDetails.vue'
@@ -71,6 +72,11 @@ watch(forecast, (data) => {
 async function openIncident() {
   await createIncident()
   if (!incident.value && actionError.value) workspace.value = 'scenario'
+}
+
+async function openLiveScenario(created: { scenario_id: string }) {
+  await fetchScenarios()
+  scenarioId.value = created.scenario_id
 }
 
 function selectTool(event: Event) {
@@ -191,6 +197,8 @@ function openComparedRoute() {
             @click="loadTrainingIncident">{{ tr('Load published training forecast') }}</button>
           <StatusMessage v-if="!incident" :loading="busy" :error="actionError" />
         </section>
+        <LiveFireStart v-if="!mockMode" v-show="workspace === 'scenario'" :bounds="scenario?.bounds" :disabled="busy"
+          @created="openLiveScenario" />
 
         <section v-if="incident" v-show="workspace === 'incident'" class="panel" aria-labelledby="incident-heading">
           <h2 id="incident-heading" ref="incident-heading" tabindex="-1">{{ tr('Incident') }} {{ incident.status }}</h2>

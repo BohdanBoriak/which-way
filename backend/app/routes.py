@@ -85,7 +85,9 @@ class RouteUnavailable(RouteOutcome):
 RouteResult = Annotated[RouteFound | RouteUnavailable, Field(discriminator="status")]
 
 
-def route_warnings(margin_s: float, *, synthetic: bool = False, historical: bool = False) -> tuple[str, ...]:
+def route_warnings(
+    margin_s: float, *, synthetic: bool = False, historical: bool = False, current: bool = False,
+) -> tuple[str, ...]:
     warnings = (
         "WHICH WAY is an experimental decision-support prototype. Follow current instructions from authorities.",
         f"The configured {margin_s:g} s temporal margin is a demonstration assumption without empirical validation.",
@@ -98,6 +100,11 @@ def route_warnings(margin_s: float, *, synthetic: bool = False, historical: bool
         return (
             *warnings,
             "Historical replay: destinations are real places that are not officially verified as safe or open.",
+        )
+    if current:
+        return (
+            *warnings,
+            "Current event from live data: destinations are real places that are not officially verified as safe or open.",
         )
     return warnings
 
@@ -166,6 +173,7 @@ def evaluate_route(
     synthetic = snapshot.inputs.scenario_type == "synthetic"
     warnings = route_warnings(
         margin_s, synthetic=synthetic, historical=snapshot.inputs.scenario_type == "historical",
+        current=snapshot.inputs.scenario_type == "current",
     )
 
     attachment: dict[str, float] = {}

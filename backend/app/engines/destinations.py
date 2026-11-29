@@ -14,10 +14,11 @@ def unique_nodes(graph: RoadNetwork) -> dict[Position, str | None]:
 
 
 def eligible_destination(destination: Destination, scenario_type: ScenarioType) -> bool:
-    # Historical replays may route to real but unverified places; route results then carry a warning.
+    # Historical replays and live current scenarios may route to real but unverified places; route results then
+    # carry an explicit warning.
     return destination.verification_status == "officially_verified" or (
         scenario_type == "synthetic" and destination.verification_status == "demonstration"
-    ) or (scenario_type == "historical" and destination.verification_status == "unverified")
+    ) or (scenario_type in ("historical", "current") and destination.verification_status == "unverified")
 
 
 def bind_destinations(

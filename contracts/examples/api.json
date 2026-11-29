@@ -87,6 +87,110 @@
         ]
       }
     },
+    "live_scenario_created": {
+      "operation_id": "createLiveScenario",
+      "request": {
+        "position": {
+          "type": "Point",
+          "coordinates": [
+            24.021,
+            49.02
+          ]
+        }
+      },
+      "status": 201,
+      "response": {
+        "scenario_id": "scenario_live_20261127T120000Z_a1b2c3",
+        "name": "Current event · live data: FIRMS detection near Synthetic village, 27 Nov 2026 11:05 UTC",
+        "description": "Synthetic fixture of a live scenario. Assumptions: spread rates are the EMSR435 literature assumption, not calibrated; FIRMS pixel centres seed the fire; no perimeter; one current model wind value for the whole area and horizon; destinations are real places, not verified as safe or open; start positions are demonstration road nodes.",
+        "hazard_type": "wildfire",
+        "scenario_type": "current",
+        "bounds": [
+          23.91,
+          48.948,
+          24.13,
+          49.092
+        ],
+        "reference_time": "2026-11-27T12:00:00Z",
+        "data_sources": [
+          {
+            "source_id": "firms_viirs_noaa20_nrt",
+            "name": "NASA FIRMS VIIRS NOAA-20 NRT",
+            "provenance": "observed",
+            "dataset_reference": "https://www.earthdata.nasa.gov/data/tools/firms VIIRS 375 m active fire 24 h regional file"
+          },
+          {
+            "source_id": "osm_overpass_live_20261127T115950Z",
+            "name": "OpenStreetMap via Overpass API (live download)",
+            "provenance": "observed",
+            "dataset_reference": "OSM database state downloaded at 2026-11-27T11:59:50Z"
+          },
+          {
+            "source_id": "open_meteo_live_20261127T115950Z",
+            "name": "Open-Meteo forecast API, current 10 m wind",
+            "provenance": "observed",
+            "dataset_reference": "Open-Meteo current conditions step 2026-11-27T11:45 UTC"
+          }
+        ],
+        "initial_observations": [
+          {
+            "observation_id": "firms_viirs_noaa20_nrt_20261127T1105_001",
+            "source_id": "firms_viirs_noaa20_nrt",
+            "observed_at": "2026-11-27T11:05:00Z",
+            "received_at": "2026-11-27T11:55:00Z"
+          }
+        ],
+        "demonstration_start_positions": [
+          {
+            "id": "start_live_1",
+            "name": "Demonstration start 1.5 km N of the detection (road graph node)",
+            "position": {
+              "type": "Point",
+              "coordinates": [
+                24.02,
+                49.034
+              ]
+            },
+            "provenance": "synthetic"
+          }
+        ],
+        "evacuation_points": [
+          {
+            "destination_id": "destination_live_900",
+            "name": "Synthetic village (OSM place=village, snapped 40 m to the road graph)",
+            "source": "osm_overpass_live_20261127T115950Z",
+            "provenance": "observed",
+            "verification_status": "unverified",
+            "position": {
+              "type": "Point",
+              "coordinates": [
+                24.09,
+                49.07
+              ]
+            }
+          }
+        ]
+      }
+    },
+    "live_scenario_no_hotspot": {
+      "operation_id": "createLiveScenario",
+      "request": {
+        "position": {
+          "type": "Point",
+          "coordinates": [
+            24.5,
+            49.5
+          ]
+        }
+      },
+      "status": 422,
+      "response": {
+        "error": {
+          "code": "no_live_hotspot",
+          "message": "No current nominal or high confidence FIRMS detection from the last 24 h lies within 5 km."
+        }
+      }
+    },
     "incident_created": {
       "operation_id": "createIncident",
       "request": {
