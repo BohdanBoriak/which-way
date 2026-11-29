@@ -25,6 +25,8 @@ class StrategyComparison(BaseModel, extra="forbid"):
     strategy: Strategy
     outcome: Outcome
     duration_s: int | None = None
+    # Metres of the variant's computed path; present whenever the variant has one (route_found or a blocked path).
+    distance_m: float | None = None
     minimum_time_margin_s: float | None = None
     first_blocking_constraint: BlockingEvidence | None = None
 
@@ -86,6 +88,7 @@ def explain_route(
         comparisons.append(StrategyComparison(
             strategy=comparison.strategy, outcome=comparison.outcome,
             duration_s=ceil(comparison.duration_s) if comparison.duration_s is not None else None,
+            distance_m=comparison.distance_m,
             minimum_time_margin_s=gap, first_blocking_constraint=evidence,
         ))
     return RouteExplanation(destination_id=destination.destination_id, comparisons=tuple(comparisons))

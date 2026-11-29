@@ -89,3 +89,57 @@ it('labels deadlines as driving-only when walking is selected', () => {
   expect(walking.get('section').attributes('aria-label')).toBe('Driving deadlines')
   expect(walking.get('.deadline-mode').text()).toContain('Deadlines are for driving only.')
 })
+
+// Walking contract v0.5 fixtures: route summary, safe point destination and per-variant comparison distance.
+const summary = {
+  road_types: [{ type: 'path', distance_m: 500 }, { type: 'paved_road', distance_m: 1900 }],
+  min_distance_to_fire_m: 1200, destination_distance_to_fire_m: 3100,
+}
+const end = [29.8912, 50.9365] as [number, number]
+const safePoint = { destination_id: 'safe_point_4821', name: 'Safe point · 3.1 km from the fire', source: 'osm_roads',
+  provenance: 'observed', verification_status: 'unverified', kind: 'safe_point', position: { type: 'Point', coordinates: end } }
+
+it('shows road types and distances to the fire for a found route', async () => {
+  routes.route.mockResolvedValue({ ...found('driving'), route_summary: summary })
+  const wrapper = comparison()
+  await compare(wrapper)
+  expect(wrapper.get('.route-roads').text()).toBe('1.9 km road · 0.5 km path')
+  expect(wrapper.get('.route-fire-distance').text()).toBe('Closest to fire: 1.2 km · Destination 3.1 km from the fire')
+})
+
+it('accepts a walking safe point at the route end and rejects one elsewhere', async () => {
+  routes.route.mockResolvedValue({ ...found('walking'), destination: safePoint, route_summary: summary })
+  const wrapper = comparison()
+  await compare(wrapper, 'Walk')
+  expect(wrapper.find('.route-result').exists()).toBe(true)
+  expect(wrapper.text()).toContain('Safe point · 3.1 km from the fire')
+
+  routes.route.mockResolvedValue({ ...found('walking'), destination: { ...safePoint, position: { type: 'Point', coordinates: [29.9, 50.9] } } })
+  await compare(wrapper)
+  expect(wrapper.find('.route-result').exists()).toBe(false)
+  expect(wrapper.text()).toContain('destination could not be verified')
+
+  // Real road data cannot produce a synthetic safe point.
+  routes.route.mockResolvedValue({ ...found('walking'), destination: { ...safePoint, provenance: 'synthetic', verification_status: 'demonstration' } })
+  await compare(wrapper)
+  expect(wrapper.find('.route-result').exists()).toBe(false)
+  expect(wrapper.text()).toContain('destination could not be verified')
+})
+
+it('shows each comparison variant distance when distance_m is present', async () => {
+  routes.compareRoutes.mockImplementation(async () => ({
+    route: found('driving'),
+    explanation: { comparisons: [
+      { strategy: 'fastest', outcome: 'route_found', distance_m: 1850, duration_s: 900 },
+      { strategy: 'static', outcome: 'no_route', distance_m: 2050 },
+      { strategy: 'adaptive', outcome: 'route_found', distance_m: 2400, duration_s: 1830 },
+    ] },
+  }))
+  const forecast = { ...historicalForecast, manifest: { ...historicalForecast.manifest, schema_version: '1.1' } } as typeof historicalForecast
+  const wrapper = mount(RouteComparison, { props: { forecast, scenario: historicalScenario } })
+  wrappers.push(wrapper)
+  await compare(wrapper)
+  const distances = wrapper.findAll('article.route-result').map((article) => article.findAll('dt')
+    .find((term) => term.text() === 'Distance')?.element.nextElementSibling?.textContent)
+  expect(distances).toEqual(['1.9 km', '2.0 km', '2.4 km'])
+})

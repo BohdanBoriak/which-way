@@ -2,6 +2,7 @@
 
 from dataclasses import dataclass
 from fractions import Fraction
+from math import fsum
 from typing import Literal
 
 from app.engines.contracts import RoadClockEdge
@@ -30,6 +31,8 @@ class Comparison:
     duration_s: Fraction | None = None
     minimum_margin_s: Fraction | None = None
     first_block: BlockingConstraint | None = None
+    # Metres of the computed path (sum of its edge lengths, as RoutePath.distance_m); None without a path.
+    distance_m: float | None = None
 
 
 def _reassess(
@@ -65,7 +68,9 @@ def _reassess(
     outcome: Outcome = "route_found"
     if first_block is not None:
         outcome = "insufficient_data" if first_block.code in ("horizon_exceeded", "coverage_unknown") else "no_route"
-    return Comparison(strategy, outcome, exit_s - departure_s, minimum_margin, first_block)
+    return Comparison(
+        strategy, outcome, exit_s - departure_s, minimum_margin, first_block, fsum(edge.length_m for edge in path),
+    )
 
 
 def compare_routes(
@@ -88,6 +93,8 @@ def compare_routes(
     return (
         _reassess("fastest", fastest, by_id, departure_s, horizon_s, margin),
         _reassess("static", static, by_id, departure_s, horizon_s, margin),
-        Comparison("adaptive", "route_found", adaptive.duration_s, adaptive.minimum_margin_s)
+        Comparison(
+            "adaptive", "route_found", adaptive.duration_s, adaptive.minimum_margin_s, distance_m=adaptive.distance_m,
+        )
         if isinstance(adaptive, RoutePath) else Comparison("adaptive", adaptive),
     )

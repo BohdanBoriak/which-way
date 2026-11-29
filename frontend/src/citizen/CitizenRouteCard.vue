@@ -17,6 +17,8 @@ defineProps<{
   options?: TravelOption[]
   arrival?: string
   attachment?: string
+  // Compact road-type line, e.g. "2.3 km road · 0.8 km track". Fire distances stay in Details.
+  roads?: string
 }>()
 defineEmits<{ steps: []; closeSteps: []; begin: []; arrival: []; start: []; details: []; mode: [mode: TravelMode] }>()
 const heading = useTemplateRef('heading')
@@ -43,6 +45,7 @@ defineExpose({ focusHeading: () => heading.value?.focus({ preventScroll: true })
       <span v-else class="route-walk" aria-hidden="true" />
       <div>
         <strong>{{ tr(modeHeadings[mode ?? 'driving']) }} · {{ distance }} · {{ duration }}<template v-if="arrival"> · {{ arrival }}</template></strong>
+        <p v-if="roads" class="route-roads">{{ roads }}</p>
         <p v-if="attachment" class="route-attachment">{{ attachment }}</p>
       </div>
     </div>
@@ -50,7 +53,7 @@ defineExpose({ focusHeading: () => heading.value?.focus({ preventScroll: true })
       <button v-for="option in options" :key="option.mode" type="button" class="route-mode" :data-risk="option.level"
         :aria-pressed="option.mode === mode" :disabled="!option.available || (confirming && option.mode !== mode)"
         @click="$emit('mode', option.mode)">
-        <strong>{{ tr(option.name) }}<template v-if="option.distance"> · {{ option.distance }}</template><template v-if="option.duration"> · {{ option.duration }}</template></strong>
+        <strong>{{ tr(option.name) }}<template v-if="option.note"> · {{ tr(option.note) }}</template><template v-if="option.distance"> · {{ option.distance }}</template><template v-if="option.duration"> · {{ option.duration }}</template></strong>
         <small>{{ tr(option.label) }}<template v-if="option.mode !== mode && option.reason && option.level !== 'safe'"> · {{ option.reason }}</template></small>
       </button>
     </div>
@@ -87,7 +90,7 @@ defineExpose({ focusHeading: () => heading.value?.focus({ preventScroll: true })
 .route-trip { display: flex; align-items: start; gap: 1rem; border-top: 1px solid #486172; padding-top: clamp(.6rem, 1.25vw, 1.15rem); }
 .route-trip strong { display: block; font-size: clamp(1rem, 1.75vw, 1.5rem); line-height: 1.22; }
 .route-trip p { margin: .2rem 0 0; color: #afc0d2; font-size: clamp(1rem, 1.9vw, 1.8rem); line-height: 1.2; }
-.route-trip .route-attachment { font-size: clamp(.875rem, 1.4vw, 1.2rem); }
+.route-trip .route-roads, .route-trip .route-attachment { font-size: clamp(.875rem, 1.4vw, 1.2rem); }
 .route-car { width: 1.5rem; height: .95rem; flex: 0 0 auto; margin-top: .38rem; border: 2px solid #f5f9ff; border-radius: .28rem; position: relative; }
 .route-car::before { content: ''; position: absolute; inset: -.39rem .14rem .52rem; border: 2px solid #f5f9ff; border-radius: .3rem .3rem 0 0; background: #10202f; }
 .route-car i { position: absolute; inset: auto .2rem -.18rem; height: .22rem; border-inline: .22rem solid #f5f9ff; }

@@ -19,7 +19,7 @@ from app.alerts.models import (
 )
 from app.config import (
     evacuation_preview_enabled, live_fires_enabled, location_search_radius_m, private_storage, public_artifacts_storage,
-    route_attach_m, routing_margin_s,
+    route_attach_m, routing_margin_s, walk_max_m, walk_min_fire_m,
 )
 from app.engines.contracts import Engines
 from app.engines.detection import detect
@@ -41,10 +41,12 @@ from app.location import (
     hazard_onset, position_problem, uncertainty_m,
 )
 from app.route_preview import explain_route
+from app.route_summary import FireIndex
 from app.routes import (
     RouteOptions, RouteOptionsRequest, RouteRequest, RouteResult, RouteUnavailable, evaluate_route, risk_reason,
     route_risk, route_warnings,
 )
+from app.safe_points import WalkingRules
 from app.scenarios import LIVE_PREFIX, ScenarioDetail, ScenarioSummary, load_scenarios
 
 
@@ -100,6 +102,8 @@ def create_app(
     client_errors = {404: {"model": ErrorResponse}, 422: {"model": ErrorResponse}}
     search_radius_m = location_search_radius_m()
     attach_m = route_attach_m()
+    walking_rules = WalkingRules(max_m=walk_max_m(), min_fire_m=walk_min_fire_m())
+    fires = FireIndex(artifacts)
     if fire_provider is None and live_fires_enabled():
         fire_provider = FirmsProvider()
 
@@ -234,7 +238,9 @@ def create_app(
             ), margin_s
         pinned_margin = clock.snapshot.evacuation_preview_margin_s
         selected_margin = margin_s if pinned_margin is None else pinned_margin
-        return evaluate_route(command, clock, selected_margin, attach_m), selected_margin
+        return evaluate_route(
+            command, clock, selected_margin, attach_m, walking=walking_rules, fire=fires.fire(clock),
+        ), selected_margin
 
     @app.post(
         "/api/routes", operation_id="calculateRoute", tags=["Routing"],

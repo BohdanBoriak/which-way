@@ -1,4 +1,4 @@
-import { riskSummary, routeRisk } from '../api/routeRisk'
+import { alreadySafe, riskSummary, routeRisk, walkingTooFar } from '../api/routeRisk'
 import type { RouteOptions, RouteResult, RouteRiskLevel, TravelMode } from '../api/types'
 import { formatDistance } from '../shared/routeMetrics'
 
@@ -15,6 +15,7 @@ const riskRank: Record<RouteRiskLevel, number> = { safe: 0, caution: 1, unsafe: 
 
 // Lower is better: any non-unsafe option beats an unsafe one, then a found route beats none, then the lower risk.
 function score(route: RouteResult) {
+  if (alreadySafe(route)) return -1 // the best news: no evacuation route is needed
   const level = routeRisk(route).level
   return (level === 'unsafe' ? 100 : 0) + (route.status === 'route_found' ? 0 : 10) + riskRank[level]
 }
@@ -42,6 +43,8 @@ export type TravelOption = {
   level?: RouteRiskLevel
   label: string
   reason: string
+  // Shown after the mode name instead of distance and duration, e.g. "Walk · too far (over 5 km)".
+  note?: string
 }
 
 const shortLabels: Record<RouteRiskLevel, string> = { safe: 'Safe', caution: 'Caution', unsafe: 'Unsafe' }
@@ -51,6 +54,9 @@ export function travelOption(mode: TravelMode, route: RouteResult): TravelOption
   if (!modeSupported(route)) return { mode, name, available: false, label: 'Not available for this area', reason: '' }
   const risk = routeRisk(route)
   const found = route.status === 'route_found'
+  // Walking is capped at 5 km. The option stays selectable so the refusal can be read, and the car stays available.
+  if (alreadySafe(route)) return { mode, name, available: true, level: 'safe', note: 'already outside the fire area', label: 'No route needed', reason: route.status === 'already_safe' ? route.reason : '' }
+  if (walkingTooFar(route)) return { mode, name, available: true, level: risk.level, note: 'too far (over 5 km)', label: 'No route', reason: 'Driving may be needed.' }
   return {
     mode, name, available: true, level: risk.level,
     distance: found ? formatDistance(route.distance_m) : undefined,

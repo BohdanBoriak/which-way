@@ -37,3 +37,19 @@ describe('citizen route card', () => {
     expect(wrapper.findAll('.route-mode')[1]!.attributes('disabled')).toBeDefined()
   })
 })
+
+describe('citizen route card · walking contract v0.5', () => {
+  it('shows one compact road-type line and a walk that is too far while the car stays selectable', async () => {
+    const tooFar: TravelOption = { mode: 'walking', name: 'Walk', available: true, level: 'unsafe', note: 'too far (over 5 km)',
+      label: 'No route', reason: 'Driving may be needed.' }
+    const wrapper = mount(CitizenRouteCard, { props: { ...base, mode: 'driving', options: [car, tooFar],
+      roads: '2.3 km road · 0.8 km track · 0.5 km path' } })
+    expect(wrapper.get('.route-roads').text()).toBe('2.3 km road · 0.8 km track · 0.5 km path')
+    const [carButton, walkButton] = wrapper.findAll('.route-mode')
+    expect(walkButton!.get('strong').text()).toBe('Walk · too far (over 5 km)')
+    expect(walkButton!.text()).toContain('Driving may be needed.')
+    expect(walkButton!.attributes('disabled')).toBeUndefined()
+    expect(carButton!.attributes('disabled')).toBeUndefined()
+    expect(mount(CitizenRouteCard, { props: base }).find('.route-roads').exists()).toBe(false)
+  })
+})

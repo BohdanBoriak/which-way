@@ -1,5 +1,5 @@
 import { ApiError } from '../api/client'
-import { eligibleDestination } from '../api/routeResult'
+import { eligibleDestination, verifiedSafePoint } from '../api/routeResult'
 import type { Destination, RouteResult, ScenarioType } from '../api/types'
 
 /** Destinations the operator may request: scenario points plus any published only in the forecast. */
@@ -14,10 +14,15 @@ export function operatorDestinations(scenarioType: ScenarioType, scenarioPoints:
 /**
  * Checks a returned destination against the known candidates. Unlike the citizen flow, the operator
  * view accepts unverified real destinations for historical and current scenarios, labelled as such.
+ * A safe point is not a candidate: it must end the route and follow the scenario's road-data provenance.
  */
-export function verifyOperatorDestination(route: RouteResult, candidates: readonly Destination[]) {
+export function verifyOperatorDestination(route: RouteResult, candidates: readonly Destination[], scenarioType?: ScenarioType) {
   if (route.status !== 'route_found') return
   const destination = route.destination
+  if (destination.kind === 'safe_point') {
+    if (!verifiedSafePoint(route, scenarioType)) throw new ApiError('The route destination could not be verified against this scenario.')
+    return
+  }
   const known = candidates.filter((item) => item.destination_id === destination.destination_id)
   const match = known[0]
   if (known.length !== 1 || !match || match.verification_status !== destination.verification_status

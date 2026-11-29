@@ -133,3 +133,82 @@ describe('car and walking route options', () => {
     expect(parseRouteResult({ ...accepted, travel_mode: 'driving' }, request).status).toBe('route_found')
   })
 })
+
+// Local fixtures for the walking contract v0.5 (safe points and route summary) until contracts/examples carries them.
+describe('walking contract v0.5: route summary and safe points', () => {
+  const walkingRequest = { ...request, travel_mode: 'walking', destination_id: undefined } as RouteRequest
+  const summary = {
+    road_types: [{ type: 'paved_road', distance_m: 900.4 }, { type: 'unpaved_road', distance_m: 300 }, { type: 'path', distance_m: 199.6 }],
+    min_distance_to_fire_m: 1240, destination_distance_to_fire_m: 3100,
+  }
+  const end = accepted.geometry.coordinates.at(-1) as [number, number]
+  const safePoint = {
+    destination_id: 'safe_point_n4821', name: 'Safe point · 3.1 km from the fire', source: 'source_demo_01',
+    provenance: 'synthetic', verification_status: 'demonstration', kind: 'safe_point', position: { type: 'Point', coordinates: end },
+  }
+  const walkingRoute = { ...accepted, travel_mode: 'walking', route_summary: summary, destination: safePoint }
+
+  it('accepts a valid summary and keeps it on the result', () => {
+    expect(parseRouteResult({ ...accepted, route_summary: summary }, request)).toMatchObject({ route_summary: summary })
+    const unknownFire = { ...summary, min_distance_to_fire_m: null, destination_distance_to_fire_m: null }
+    expect(parseRouteResult({ ...accepted, route_summary: unknownFire }, request)).toMatchObject({ route_summary: unknownFire })
+    expect(parseRouteResult({ ...accepted, route_summary: { ...summary, road_types: [{ type: 'steps', distance_m: 1400.8 }] } }, request).status)
+      .toBe('route_found')
+  })
+
+  it('accepts a summary whose fire distances the backend omitted (no fire geometry)', () => {
+    const parsed = parseRouteResult({ ...accepted, route_summary: { road_types: summary.road_types } }, request)
+    expect(parsed.status === 'route_found' && parsed.route_summary?.min_distance_to_fire_m).toBeUndefined()
+  })
+
+  it.each([
+    ['unknown road type', { ...summary, road_types: [{ type: 'motorway', distance_m: 1400 }] }],
+    ['duplicate road type', { ...summary, road_types: [{ type: 'path', distance_m: 700 }, { type: 'path', distance_m: 700 }] }],
+    ['zero-length entry', { ...summary, road_types: [...summary.road_types, { type: 'steps', distance_m: 0 }] }],
+    ['negative length', { ...summary, road_types: [{ type: 'path', distance_m: -1 }] }],
+    ['lengths not summing to distance_m', { ...summary, road_types: [{ type: 'path', distance_m: 1300 }] }],
+    ['null road types', { ...summary, road_types: null }],
+    ['negative fire distance', { ...summary, min_distance_to_fire_m: -5 }],
+    ['string fire distance', { ...summary, destination_distance_to_fire_m: '3100' }],
+    ['non-array road types', { ...summary, road_types: {} }],
+    ['null summary', null],
+  ])('rejects a summary with %s', (_, change) => {
+    expect(() => parseRouteResult({ ...accepted, route_summary: change }, request)).toThrow('could not be verified')
+  })
+
+  it('accepts a safe point at the end of the route without matching the published list', () => {
+    const route = parseRouteResult(walkingRoute, walkingRequest)
+    expect(route).toMatchObject({ destination: { kind: 'safe_point' } })
+    expect(() => verifyRouteDestination(route, 'synthetic', [])).not.toThrow()
+    expect(() => verifyRouteDestination(route, 'synthetic', [accepted.destination as Destination])).not.toThrow()
+    const real = { ...safePoint, provenance: 'observed', verification_status: 'unverified' }
+    const realRoute = parseRouteResult({ ...walkingRoute, destination: real }, walkingRequest)
+    expect(() => verifyRouteDestination(realRoute, 'historical', [])).not.toThrow()
+    expect(() => verifyRouteDestination(realRoute, 'current', [])).not.toThrow()
+  })
+
+  it('rejects a safe point that does not end the route, lacks the safe_point_ ID or has the wrong provenance', () => {
+    const moved = { ...safePoint, position: { type: 'Point', coordinates: [end[0] + 0.001, end[1]] } }
+    expect(() => parseRouteResult({ ...walkingRoute, destination: moved }, walkingRequest)).toThrow('could not be verified')
+    expect(() => parseRouteResult({ ...walkingRoute, destination: { ...safePoint, destination_id: 'node_4821' } }, walkingRequest))
+      .toThrow('could not be verified')
+    expect(() => parseRouteResult({ ...walkingRoute, destination: { ...safePoint, kind: 'shelter' } }, walkingRequest))
+      .toThrow('could not be verified')
+    const route = parseRouteResult(walkingRoute, walkingRequest)
+    // Synthetic provenance is only consistent with a synthetic scenario.
+    expect(() => verifyRouteDestination(route, 'historical', [])).toThrow('destination could not be verified')
+    const verified = { ...safePoint, provenance: 'observed', verification_status: 'officially_verified' }
+    const claimed = parseRouteResult({ ...walkingRoute, destination: verified }, walkingRequest)
+    expect(() => verifyRouteDestination(claimed, 'current', [])).toThrow('destination could not be verified')
+    // A verifier given a route whose geometry was altered after parsing still checks the end point.
+    const detached = { ...route, geometry: { type: 'LineString', coordinates: [[24, 49], [24.1, 49.1]] } } as typeof route
+    expect(() => verifyRouteDestination(detached, 'synthetic', [])).toThrow('destination could not be verified')
+  })
+
+  it('keeps strict publication matching for named places, with or without an explicit kind', () => {
+    const named = { ...accepted.destination, kind: 'named_place' }
+    const route = parseRouteResult({ ...accepted, destination: named }, request)
+    expect(() => verifyRouteDestination(route, 'synthetic', [accepted.destination as Destination])).not.toThrow()
+    expect(() => verifyRouteDestination(route, 'synthetic', [])).toThrow('destination could not be verified')
+  })
+})

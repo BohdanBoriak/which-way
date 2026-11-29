@@ -3,7 +3,7 @@
 from datetime import datetime, timedelta
 from decimal import Decimal
 from fractions import Fraction
-from math import ceil, inf, nextafter
+from math import floor, ceil, inf, nextafter
 from typing import Annotated, Literal
 
 from pydantic import AfterValidator, BaseModel, Field, TypeAdapter, WithJsonSchema, field_validator
@@ -12,14 +12,16 @@ from pydantic.json_schema import SkipJsonSchema
 from app.engines.destinations import bind_destinations, unique_nodes
 from app.engines.origin import OriginAttachment, attach_origin
 from app.engines.destination_safety import (
-    DETECTION_STANDOFF_M, FALLBACK_CLEARANCE_S, SAFETY_RADIUS_M, classify_destinations, fallback_allowed,
-    hazard_clock, nearest_detection_m,
+    DETECTION_STANDOFF_M, FALLBACK_CLEARANCE_S, SAFETY_RADIUS_M, DestinationSafety, classify_destinations,
+    fallback_allowed, hazard_clock, nearest_detection_m,
 )
 from app.engines.routing import RoutePath, TravelMode, earliest_route, supports_mode
 from app.forecasts.models import RequestTime
 from app.forecasts.repository import StoredRoadClock
 from app.geodata.models import EntityId, Latitude, Longitude, Point, Position, Text
 from app.geodata.osm import WALKING_SPEED_M_S
+from app.route_summary import FireArea, RouteSummary, observation_fire, summarize_route
+from app.safe_points import RouteDestination, WalkingRules, safe_point_destination, safe_points
 from app.scenarios import Destination
 
 
@@ -79,7 +81,7 @@ RiskCode = Literal[
     "outside_modeled_spread", "destination_at_risk", "fallback_destination", "destination_unknown_coverage",
     "near_active_detection", "access_leg_unevaluated", "unverified_destination",
     "no_safe_route", "no_route", "insufficient_data", "outside_forecast", "origin_outside_road_network",
-    "mode_not_supported",
+    "mode_not_supported", "walking_too_far", "safe_point_destination", "already_outside_fire",
 ]
 _LEVEL_OF: dict[str, RiskLevel] = {"info": "safe", "caution": "caution", "unsafe": "unsafe"}
 _RANK = {"safe": 0, "caution": 1, "unsafe": 2}
@@ -142,15 +144,18 @@ class RouteOutcome(BaseModel, extra="forbid"):
 class RouteFound(RouteOutcome):
     status: Literal["route_found"]
     geometry: RouteLine
-    destination: Destination
+    destination: RouteDestination
     distance_m: NonnegativeNumber
     duration_s: Annotated[int, Field(ge=0)]
     estimated_arrival_time: RouteTime
     minimum_time_margin_s: NonnegativeNumber | SkipJsonSchema[None] = None
+    # Road types along the route and its distance from the fire. Additive and optional.
+    route_summary: RouteSummary | SkipJsonSchema[None] = None
 
 
 class RouteUnavailable(RouteOutcome):
-    status: Literal["no_route", "insufficient_data"]
+    # already_safe: walking only; the start already qualifies as a safe point, so no route is needed.
+    status: Literal["no_route", "insufficient_data", "already_safe"]
     reason: Text
 
 
@@ -257,22 +262,43 @@ def route_departure(departure_time: str, reference_time: datetime) -> tuple[date
     return departure, point + digits, departure_s
 
 
+def already_safe_reason(fire_m: float) -> str:
+    return (
+        f"You are already outside the modeled fire area, about {floor(fire_m / 100) / 10:.1f} km from the fire. "
+        "A walking route is not needed now. Follow official instructions."
+    )
+
+
+def walking_too_far_reason(max_m: float) -> str:
+    return f"No safe point within {max_m / 1000:g} km on foot. Driving may be needed."
+
+
 def _choose_route(
     command: RouteRequest, clock: StoredRoadClock, origin: str, goals: dict[str, Destination],
-    departure_s: Fraction, margin_s: float,
+    departure_s: Fraction, margin_s: float, safe_nodes: dict[str, float] | None = None,
+    max_distance_m: float | None = None,
 ) -> tuple[RoutePath | str, tuple[str, ...], tuple[RouteRiskReason, ...]]:
     """Prefer destinations outside the modeled spread; fall back to at-risk ones only with ample clearance.
 
     Earliest arrival at a node does not depend on the other goals, so dropping a goal and searching again is exact.
     Returns a RoutePath or "no_route" / "insufficient_data" / "destinations_at_risk", with explanatory warnings
     and the matching structured risk reasons.
+
+    Walking safe points (safe_nodes, already classified safe within the horizon) join the safe tier, and with
+    max_distance_m only paths up to that length count ("too_far" when only longer paths reach a destination).
     """
     safety = classify_destinations(clock.graph, clock.edges, goals)
+    candidates = set(goals)
+    for node in safe_nodes or {}:
+        if node not in goals:
+            safety[node] = DestinationSafety("safe_within_horizon")
+            candidates.add(node)
     hours = f"{clock.horizon_s / 3600:g} h"
 
     def search(nodes: set[str]) -> RoutePath | str:
         return earliest_route(
             clock.graph, clock.edges, origin, nodes, departure_s, clock.horizon_s, margin_s, command.travel_mode,
+            max_distance_m,
         )
 
     def at_risk_note(node: str, path: RoutePath) -> tuple[str, RouteRiskReason]:
@@ -330,7 +356,7 @@ def _choose_route(
         return route, (), ()
 
     tiers = (
-        {node for node in goals if safety[node].status == "safe_within_horizon"},
+        {node for node in candidates if safety[node].status == "safe_within_horizon"},
         {node for node in goals if safety[node].status == "unknown"},
     )
     for tier in tiers:
@@ -363,7 +389,7 @@ def _choose_route(
             ),
             reason,
         )
-    overall = search(set(goals))
+    overall = search(candidates)
     if isinstance(overall, RoutePath):
         note, reason = at_risk_note(overall.destination_node, overall)
         return "destinations_at_risk", (note,), (reason,)
@@ -371,20 +397,29 @@ def _choose_route(
 
 
 def evaluate_route(
-    command: RouteRequest, clock: StoredRoadClock, margin_s: float, attach_m: float = 0,
+    command: RouteRequest, clock: StoredRoadClock, margin_s: float, attach_m: float = 0, *,
+    walking: WalkingRules | None = None, fire: FireArea | None = None,
 ) -> RouteFound | RouteUnavailable:
     """Evaluate a pinned route in the requested travel mode and echo the mode in the result.
 
     With attach_m > 0 an off-graph origin attaches to the nearest node usable by the mode. Distance, duration and
     arrival then cover only the graph path from the attached node. Walking uses the same Road Clock exposures,
     destination safety and configured margin as driving, with walking times on walkable edges.
+
+    Walking without a requested destination also considers safe points (walkable nodes safe within the horizon and
+    at least walking.min_fire_m from the fire; none without fire geometry) and caps the route at walking.max_m.
     """
-    result = _evaluate_route(command, clock, margin_s, attach_m)
+    # Without published hazard frames (direct engine calls) the fire is the clock's observations only.
+    result = _evaluate_route(
+        command, clock, margin_s, attach_m, walking or WalkingRules(),
+        fire if fire is not None else observation_fire(clock),
+    )
     return result.model_copy(update={"travel_mode": command.travel_mode})
 
 
 def _evaluate_route(
-    command: RouteRequest, clock: StoredRoadClock, margin_s: float, attach_m: float,
+    command: RouteRequest, clock: StoredRoadClock, margin_s: float, attach_m: float, walking: WalkingRules,
+    fire: FireArea | None,
 ) -> RouteFound | RouteUnavailable:
     snapshot = clock.snapshot
     synthetic = snapshot.inputs.scenario_type == "synthetic"
@@ -435,7 +470,28 @@ def _evaluate_route(
             return (*warnings, *notes)
         return (*warnings[:-1], *notes, warnings[-1])
 
-    route, safety_notes, risks = _choose_route(command, clock, origin, goals, departure_s, margin_s)
+    on_foot = command.travel_mode == "walking"
+    safe_nodes: dict[str, float] = {}
+    if on_foot and command.destination_id is None and fire is not None:
+        all_safe = safe_points(clock, fire, walking.min_fire_m)
+        if origin in all_safe:
+            # The start is itself outside the modeled fire spread for the whole horizon and far enough from the fire:
+            # say so instead of routing a few hundred metres to a neighbouring node.
+            reason = already_safe_reason(all_safe[origin])
+            return RouteUnavailable(
+                forecast_id=clock.forecast_id, status="already_safe", warnings=warnings, **attachment, reason=reason,
+                risk=route_risk((risk_reason("already_outside_fire", "info", reason), *origin_risk)),
+            )
+        safe_nodes = {node: fire_m for node, fire_m in all_safe.items() if node != origin}
+    route, safety_notes, risks = _choose_route(
+        command, clock, origin, goals, departure_s, margin_s, safe_nodes, walking.max_m if on_foot else None,
+    )
+    if route == "too_far":
+        reason = walking_too_far_reason(walking.max_m)
+        return RouteUnavailable(
+            forecast_id=clock.forecast_id, status="no_route", warnings=warnings, **attachment, reason=reason,
+            risk=route_risk((risk_reason("walking_too_far", "caution", reason), *origin_risk)),
+        )
     if route == "insufficient_data" or (route == "no_route" and unmapped):
         return insufficient("The available coverage, destination attachment or forecast horizon does not resolve a route.")
     if route == "no_route":
@@ -471,8 +527,16 @@ def _evaluate_route(
                 "near_active_detection", "caution",
                 f"The route passes about {round(closest, -1):.0f} m from a satellite fire detection.",
             ))
+    node = route.destination_node
+    if node in goals:
+        destination = RouteDestination.model_validate(goals[node].model_dump())
+    else:
+        destination = safe_point_destination(clock, node, safe_nodes[node])
+        risks = (*risks, risk_reason(
+            "safe_point_destination", "info", "Destination is a safe point outside the modeled fire, not a named place.",
+        ))
     warnings = with_notes(safety_notes)
-    if snapshot.inputs.scenario_type in ("historical", "current"):
+    if snapshot.inputs.scenario_type in ("historical", "current") and node in goals:
         risks = (*risks, risk_reason(
             "unverified_destination", "info", "The destination is a real place not officially verified as safe or open.",
         ))
@@ -487,7 +551,10 @@ def _evaluate_route(
     return RouteFound(
         forecast_id=clock.forecast_id, status="route_found", warnings=warnings, **attachment, risk=route_risk(risks),
         geometry=RouteLine(type="LineString", coordinates=route.coordinates),
-        destination=goals[route.destination_node], distance_m=route.distance_m, duration_s=duration,
+        destination=destination, distance_m=route.distance_m, duration_s=duration,
         estimated_arrival_time=arrival.isoformat(timespec="seconds").removesuffix("+00:00") + subsecond + "Z",
         minimum_time_margin_s=_conservative_float(gap) if gap is not None else None,
+        route_summary=summarize_route(
+            clock, route.edge_ids, route.coordinates, destination.position.coordinates, fire,
+        ),
     )
