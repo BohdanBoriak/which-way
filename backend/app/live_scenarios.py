@@ -48,6 +48,10 @@ SEARCH_RADIUS_M = 5000.0
 CLUSTER_RADIUS_M = 4000.0
 MAX_CLUSTER = 200
 HALF_SIDE_M = 8000.0
+# Live guidance widens the area to include the requester's point with this margin, up to MAX_SIDE_M per side.
+INCLUDE_MARGIN_M = 3000.0
+MAX_SIDE_M = 40000.0
+MAX_GRID_SIDE_CELLS = 240
 MAX_OBSERVATION_AGE = timedelta(hours=24)
 MAX_EDGES = 5000
 # Progressively drop minor road classes when a dense area exceeds the edge budget.
@@ -142,7 +146,9 @@ class Selection:
     cluster: tuple[tuple[Hotspot, SourceSnapshot], ...]
 
 
-def select_hotspots(snapshots: tuple[SourceSnapshot, ...], position: tuple[float, float], now: datetime) -> Selection:
+def select_hotspots(
+    snapshots: tuple[SourceSnapshot, ...], position: tuple[float, float], now: datetime, radius_m: float = SEARCH_RADIUS_M,
+) -> Selection:
     """Nominal or high confidence hotspots of current sources from the last 24 h around the nearest one."""
     current = [item for item in snapshots if item.state == "current"]
     if not current:
@@ -152,11 +158,11 @@ def select_hotspots(snapshots: tuple[SourceSnapshot, ...], position: tuple[float
         if spot.confidence in ("nominal", "high") and now - MAX_OBSERVATION_AGE <= spot.observed_at <= snapshot.retrieved_at
     ]
     near = [(item, _metres(position, (item[0].longitude, item[0].latitude))) for item in eligible]
-    near = [item for item in near if item[1] <= SEARCH_RADIUS_M]
+    near = [item for item in near if item[1] <= radius_m]
     if not near:
         raise LiveScenarioError(
             422, "no_live_hotspot",
-            f"No current nominal or high confidence FIRMS detection from the last 24 h lies within {SEARCH_RADIUS_M / 1000:g} km.",
+            f"No current nominal or high confidence FIRMS detection from the last 24 h lies within {radius_m / 1000:g} km.",
         )
     anchor = min(near, key=lambda item: (item[1], -item[0][0].observed_at.timestamp()))[0][0]
     origin = (anchor.longitude, anchor.latitude)
@@ -167,24 +173,54 @@ def select_hotspots(snapshots: tuple[SourceSnapshot, ...], position: tuple[float
     return Selection(anchor, tuple(cluster))
 
 
-def scenario_bounds(anchor: Hotspot) -> tuple[tuple[float, float, float, float], str, bool]:
-    """About 16 x 16 km around the anchor, clamped to the anchor's UTM zone and hemisphere."""
+def scenario_bounds(
+    anchor: Hotspot, include: tuple[float, float] | None = None,
+) -> tuple[tuple[float, float, float, float], str, bool]:
+    """About 16 x 16 km around the anchor, widened to include a point with a margin, within the anchor's UTM zone.
+
+    A widened area may span at most MAX_SIDE_M per side; a point outside the zone or hemisphere is rejected.
+    """
     lon, lat = anchor.longitude, anchor.latitude
     dlat = HALF_SIDE_M / 110_574.0
     dlon = HALF_SIDE_M / (111_320.0 * max(math.cos(math.radians(lat)), 0.05))
     zone = min(int((lon + 180) // 6) + 1, 60)
     zone_west, zone_east = -180 + (zone - 1) * 6 + 0.001, -180 + zone * 6 - 0.001
     north_hemisphere = lat >= 0
-    west, east = max(lon - dlon, zone_west), min(lon + dlon, zone_east)
-    south, north = lat - dlat, lat + dlat
+    wide = (lon - dlon, lat - dlat, lon + dlon, lat + dlat)
+    if include is not None:
+        mlat = INCLUDE_MARGIN_M / 110_574.0
+        mlon = INCLUDE_MARGIN_M / (111_320.0 * max(math.cos(math.radians(include[1])), 0.05))
+        wide = (
+            min(wide[0], include[0] - mlon), min(wide[1], include[1] - mlat),
+            max(wide[2], include[0] + mlon), max(wide[3], include[1] + mlat),
+        )
+        width = _metres((wide[0], (wide[1] + wide[3]) / 2), (wide[2], (wide[1] + wide[3]) / 2))
+        height = _metres((wide[0], wide[1]), (wide[0], wide[3]))
+        if (
+            max(width, height) > MAX_SIDE_M or not zone_west <= include[0] <= zone_east
+            or (include[1] >= 0) != north_hemisphere
+        ):
+            raise LiveScenarioError(
+                422, "live_area_too_large",
+                f"The position and the detection do not fit one forecast area of at most {MAX_SIDE_M / 1000:g} km per side.",
+            )
+    west, east = max(wide[0], zone_west), min(wide[2], zone_east)
+    south, north = wide[1], wide[3]
     if north_hemisphere:
         south = max(south, 0.001)
     else:
         north = min(north, -0.001)
-    clamped = (west, east, south, north) != (lon - dlon, lon + dlon, lat - dlat, lat + dlat)
+    clamped = (west, south, east, north) != wide
     bounds = tuple(round(value, 6) for value in (west, max(south, -89.9), east, min(north, 89.9)))
     crs = f"EPSG:{(32600 if north_hemisphere else 32700) + zone}"
     return bounds, crs, clamped
+
+
+def _cell_size(bounds) -> float:
+    """Frame cells of FRAME_CELL_SIZE_M, coarsened in 10 m steps so the longer side has at most MAX_GRID_SIDE_CELLS."""
+    west, south, east, north = bounds
+    side = max(_metres((west, (south + north) / 2), (east, (south + north) / 2)), _metres((west, south), (west, north)))
+    return max(FRAME_CELL_SIZE_M, math.ceil(side / MAX_GRID_SIDE_CELLS / 10) * 10)
 
 
 def _inside(bounds, position, margin: float = 0.0) -> bool:
@@ -246,12 +282,16 @@ class LiveScenarioBuilder:
                 failure = error
         raise LiveScenarioError(502, code, f"The {label} provider did not respond in time or failed.") from failure
 
-    def build(self, snapshots: tuple[SourceSnapshot, ...], position: tuple[float, float]) -> ScenarioDefinition:
+    def build(
+        self, snapshots: tuple[SourceSnapshot, ...], position: tuple[float, float], *,
+        radius_m: float = SEARCH_RADIUS_M, include_position: bool = False,
+    ) -> ScenarioDefinition:
+        """Build around the detection nearest to position. include_position widens the area to cover position."""
         started = self.clock()
-        selection = select_hotspots(snapshots, position, started)
+        selection = select_hotspots(snapshots, position, started, radius_m)
         anchor = selection.anchor
         origin = (anchor.longitude, anchor.latitude)
-        bounds, crs, clamped = scenario_bounds(anchor)
+        bounds, crs, clamped = scenario_bounds(anchor, position if include_position else None)
         west, south, east, north = bounds
         cluster = tuple(item for item in selection.cluster if _inside(bounds, (item[0].longitude, item[0].latitude), 0.002))
 
@@ -470,7 +510,7 @@ class LiveScenarioBuilder:
                 "observations": observations,
                 "wind": {"source_id": wind_source_id, "valid_at": _utc(reference), "wind_speed_m_s": wind_speed, "wind_from_deg": wind_from},
                 "road_network": graph.model_dump(mode="json"),
-                "frame_cell_size_m": FRAME_CELL_SIZE_M,
+                "frame_cell_size_m": _cell_size(bounds),
                 "spread_rate_assumption": {**SPREAD_RATES, "basis": SPREAD_BASIS},
             },
             "demonstration_start_positions": starts,

@@ -33,6 +33,7 @@ from app.geodata.models import EntityId
 from app.incidents import CreateIncident, Incident, IncidentStore
 from app.live_fires import FirmsProvider
 from app.live_layer import LiveFires, disabled_layer, failed_layer, live_layer, parse_bbox
+from app.live_guidance import LiveGuidance, LiveGuidanceRequest, LiveGuidanceService, builds_per_hour
 from app.live_scenarios import CreateLiveScenario, LiveScenarioBuilder, LiveScenarioError, LiveScenarioRegistry
 from app.location import (
     HazardMatch, LocationAssessment, LocationAssessmentRequest, assess, check_request_time, failed_assessment,
@@ -44,7 +45,7 @@ from app.scenarios import ScenarioDetail, ScenarioSummary, load_scenarios
 
 
 logger = logging.getLogger(__name__)
-NO_STORE_ERRORS = frozenset({"/api/routes", "/api/location/assessment", "/api/live-fires", "/api/live-scenarios"})
+NO_STORE_ERRORS = frozenset({"/api/routes", "/api/location/assessment", "/api/live-fires", "/api/live-scenarios", "/api/live-guidance"})
 LIVE_FIRES_CACHE = "public, max-age=120"
 
 
@@ -354,6 +355,35 @@ def create_app(
             logger.warning("Live scenario inputs failed validation: %s", error)
             raise ApiError(422, "invalid_live_inputs", "The live inputs for this area did not pass validation.") from error
         return scenario.detail()
+
+    def forecast_window(forecast_id: str) -> tuple[datetime, datetime] | None:
+        try:
+            manifest = json.loads((artifacts / "forecasts" / forecast_id / "manifest.json").read_bytes())
+            start = datetime.fromisoformat(manifest["forecast_reference_time"].replace("Z", "+00:00"))
+            return start, start + timedelta(seconds=manifest["forecast_horizon_s"])
+        except (OSError, ValueError, KeyError, TypeError):
+            return None
+
+    guidance = LiveGuidanceService(
+        provider=fire_provider, builder=live_builder, registry=live_registry, scenes=scenes, store=store,
+        orchestrator=orchestrator, window=forecast_window, radius_m=search_radius_m,
+        max_builds_per_hour=builds_per_hour(),
+    )
+
+    @app.post(
+        "/api/live-guidance", operation_id="requestLiveGuidance", tags=["Location"],
+        responses={
+            200: {"headers": {"Cache-Control": {"required": True, "schema": {"type": "string", "const": "no-store"}}}},
+            422: {"model": ErrorResponse},
+        },
+    )
+    async def request_live_guidance(command: LiveGuidanceRequest, response: Response) -> LiveGuidance:
+        """Forecast for the live detection nearest to a point, reused or built on demand, for public routing."""
+        response.headers["Cache-Control"] = "no-store"
+        try:
+            return await guidance.guide(command.position.coordinates)
+        except LiveScenarioError as error:
+            raise ApiError(error.status_code, error.code, error.message) from error
 
     alert_errors = {422: {"model": ErrorResponse}, "default": {"model": ErrorResponse}}
 

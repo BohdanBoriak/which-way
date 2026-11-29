@@ -3,6 +3,7 @@ import LanguageSwitch from '../shared/LanguageSwitch.vue'
 import { language, tr } from '../shared/locale'
 import { computed, defineAsyncComponent, defineComponent, h, nextTick, ref, toRef, useTemplateRef, watch } from 'vue'
 import { useRoute } from 'vue-router'
+import { useQueryStart } from './queryStart'
 import type { Destination, LineString, Position } from '../api/types'
 import ModeStatus from '../shared/ModeStatus.vue'
 import MapDialog from '../shared/MapDialog.vue'
@@ -61,6 +62,7 @@ const {
   currentScenario, syntheticScenario, manualPosition, locating, locationError, canLocate, point, route, loading, routing,
   loadError, routeError, state, action, dispatch, refresh, calculate, confirmManual,
 } = useCitizen(incidentId, demoAlert, toRef(props, 'demonstration'))
+useQueryStart({ query: () => navigation.query, incidentId, currentScenario, forecastReady: () => Boolean(forecast.value && verifiedAt.value), confirmManual, calculate })
 const localTime = (value: string) => new Date(value).toLocaleTimeString(language.value, { hour: 'numeric', minute: '2-digit' })
 // Live incidents show the viewer's local clock. Replays show date and time in UTC, labelled, so a 2020 replay does not
 // look like "today, 10:16 PM" and matches the UTC times in the details and the Operator Dashboard.

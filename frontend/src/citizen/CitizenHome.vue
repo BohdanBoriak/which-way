@@ -10,6 +10,7 @@ import {
   type BrowserLocationIssue, type LocationSelection,
 } from './browserLocation'
 import { assessLocation, type LocationAssessment } from './locationAssessment'
+import LiveGuidanceAction from './LiveGuidanceAction.vue'
 import { assessmentCopy, assessmentReasons, homeCopy, locationIssues, observationCopy } from './locationCopy'
 
 const notice = (text: string) => defineComponent({ render: () => h('p', { role: 'status' }, tr(text)) })
@@ -160,6 +161,8 @@ onBeforeUnmount(() => {
             {{ tr(selecting ? homeCopy.cancel : homeCopy.chooseMap) }}
           </button>
         </div>
+        <LiveGuidanceAction v-if="location && (nearby || activeHazard)" :position="location.coordinates"
+          :incident-id="activeHazard?.incidentId" />
         <div v-if="activeHazard || nearby || location || issue" class="citizen-home__links">
           <RouterLink v-if="activeHazard" :to="{ name: 'citizen', query: { incident_id: activeHazard.incidentId } }">{{ tr(homeCopy.openIncident) }}</RouterLink>
           <button v-if="location && assessment?.status === 'unavailable'" type="button" @click="assessmentRetry++">{{ tr('Retry assessment') }}</button>
