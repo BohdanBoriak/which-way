@@ -22,7 +22,26 @@ DEFAULT_SPEED_KPH = {
 }
 ACCESS_KEYS = ("motorcar", "motor_vehicle", "vehicle", "access")
 ALLOWED_ACCESS = {"yes", "permissive", "designated"}
+# Ways only for people on foot. Cycleways and bridleways need an explicit foot permission (foot=yes/designated).
+PEDESTRIAN_HIGHWAYS = ("pedestrian", "footway", "path", "steps", "track", "bridleway", "cycleway")
+WALKING_HIGHWAYS = (*DEFAULT_SPEED_KPH, *PEDESTRIAN_HIGHWAYS)
+FOOT_ALLOWED = ALLOWED_ACCESS | {"official"}
+FOOT_DEFAULT_DENIED = {"motorway", "motorway_link", "cycleway", "bridleway"}
+# ASSUMPTION: adult evacuation walking pace on paved ways. Free walking speeds of adults are about 1.3-1.4 m/s
+# (Fruin 1971; Bohannon 1997); 1.2 m/s is a common planning value (e.g. the MUTCD pedestrian clearance walking
+# speed of 3.5-4 ft/s) and leaves room for luggage, children and older people. Not calibrated for evacuations.
 WALKING_SPEED_M_S = 1.2
+# ASSUMPTION: slower on unpaved tracks, paths and bridleways (uneven surface, sand in Polesie forests).
+UNPAVED_WALKING_SPEED_M_S = 1.0
+# ASSUMPTION: steps are mapped by their horizontal length; climbing roughly halves the pace.
+STEPS_WALKING_SPEED_M_S = 0.5
+UNPAVED_HIGHWAYS = {"track", "path", "bridleway"}
+KEPT_TAG_PREFIXES = {*ACCESS_KEYS, "highway", "junction", "oneway", "maxspeed", "area", "foot", "motorroad"}
+# Barriers built to let people on foot through (an untagged gate is assumed passable on foot, not by car).
+FOOT_PASSABLE_BARRIERS = {
+    "no", "bollard", "block", "cattle_grid", "chain", "cycle_barrier", "entrance", "gate", "height_restrictor",
+    "kerb", "kissing_gate", "lift_gate", "motorcycle_barrier", "stile", "swing_gate", "turnstile",
+}
 
 
 def _allowed(tags: dict[str, str], direction: str) -> bool:
@@ -56,18 +75,69 @@ def _directions(tags: dict[str, str]) -> tuple[str, ...]:
     return ()
 
 
+def _foot_allowed(tags: dict[str, str]) -> bool:
+    """People on foot may use the way: foot tag first, then highway defaults, then the general access tag."""
+    if "foot:conditional" in tags or "access:conditional" in tags or tags.get("area") == "yes":
+        return False
+    foot = tags.get("foot")
+    if foot is not None:
+        return foot in FOOT_ALLOWED
+    if tags.get("motorroad") == "yes" or tags.get("highway") in FOOT_DEFAULT_DENIED:
+        return False
+    access = tags.get("access")
+    return access is None or access in FOOT_ALLOWED
+
+
+def _foot_directions(tags: dict[str, str]) -> tuple[str, ...]:
+    """Pedestrians ignore vehicle oneway rules; only oneway:foot restricts them."""
+    oneway = tags.get("oneway:foot")
+    if oneway == "-1":
+        return ("backward",)
+    if oneway in {"yes", "true", "1"}:
+        return ("forward",)
+    return ("forward", "backward")
+
+
+def walking_speed_m_s(highway: str) -> float:
+    if highway == "steps":
+        return STEPS_WALKING_SPEED_M_S
+    return UNPAVED_WALKING_SPEED_M_S if highway in UNPAVED_HIGHWAYS else WALKING_SPEED_M_S
+
+
+def way_modes(tags: dict[str, str]) -> dict[str, frozenset[str]]:
+    """Travel modes per way direction ("forward"/"backward") under the importer rules; empty directions are left out."""
+    highway = tags.get("highway", "")
+    result: dict[str, set[str]] = {}
+    if highway in DEFAULT_SPEED_KPH and tags.get("area") != "yes":
+        for direction in _directions(tags):
+            if _allowed(tags, direction):
+                result.setdefault(direction, set()).add("driving")
+    if highway in WALKING_HIGHWAYS and _foot_allowed(tags):
+        for direction in _foot_directions(tags):
+            result.setdefault(direction, set()).add("walking")
+    return {direction: frozenset(modes) for direction, modes in result.items()}
+
+
+def _edge_direction(edge: RoadEdge) -> str:
+    # Imported OSM IDs retain the way direction. Other snapshots supply tags in edge direction.
+    return edge.edge_id.rsplit("_", 1)[-1] if edge.osm_way_id is not None else "forward"
+
+
 def allows_driving(edge: RoadEdge) -> bool:
     """Check access on a prepared directed edge using the importer rules."""
-    if "driving" not in edge.modes:
-        return False
-    # Imported OSM IDs retain the way direction. Other snapshots supply tags in edge direction.
-    direction = edge.edge_id.rsplit("_", 1)[-1] if edge.osm_way_id is not None else "forward"
-    return edge.tags.get("area") != "yes" and direction in _directions(edge.tags) and _allowed(edge.tags, direction)
+    direction = _edge_direction(edge)
+    return (
+        "driving" in edge.modes and edge.tags.get("area") != "yes"
+        and direction in _directions(edge.tags) and _allowed(edge.tags, direction)
+    )
 
 
 def allows_walking(edge: RoadEdge) -> bool:
-    """A prepared directed edge is walkable only when marked so and given a walking time."""
-    return "walking" in edge.modes and edge.walking_time_s is not None
+    """Check foot access on a prepared directed edge: walking mode, a walking duration and no foot denial in its tags."""
+    return (
+        "walking" in edge.modes and edge.walking_time_s is not None and _foot_allowed(edge.tags)
+        and _edge_direction(edge) in _foot_directions(edge.tags)
+    )
 
 
 def _maxspeed_kph(value: str) -> float | None:
@@ -86,6 +156,36 @@ def _node_passable(tags: dict[str, str]) -> bool:
     return any(key in tags for key in ACCESS_KEYS)
 
 
+def _node_passable_on_foot(tags: dict[str, str]) -> bool:
+    foot = tags.get("foot")
+    if foot is not None:
+        return foot in FOOT_ALLOWED
+    access = tags.get("access")
+    if access is not None and access not in FOOT_ALLOWED:
+        return False
+    return tags.get("barrier") is None or tags["barrier"] in FOOT_PASSABLE_BARRIERS
+
+
+def edge_speeds(tags: dict[str, str], direction: str, modes: frozenset[str], length_m: float) -> dict:
+    """speed_m_s, travel_time_s, speed_basis and walking_time_s of a directed edge (unrounded).
+
+    A walking-only edge repeats the walking pace and duration in speed_m_s and travel_time_s.
+    """
+    highway = tags.get("highway", "")
+    walking = length_m / walking_speed_m_s(highway) if "walking" in modes else None
+    if "driving" not in modes:
+        assert walking is not None
+        return {
+            "speed_m_s": walking_speed_m_s(highway), "travel_time_s": walking,
+            "speed_basis": "road_class_assumption", "walking_time_s": walking,
+        }
+    class_speed = DEFAULT_SPEED_KPH[highway]
+    maxspeed = _maxspeed_kph(tags.get(f"maxspeed:{direction}", tags.get("maxspeed", "")))
+    speed_m_s = min(class_speed, maxspeed) / 3.6 if maxspeed is not None else class_speed / 3.6
+    basis = "osm_maxspeed" if maxspeed is not None and maxspeed <= class_speed else "road_class_assumption"
+    return {"speed_m_s": speed_m_s, "travel_time_s": length_m / speed_m_s, "speed_basis": basis, "walking_time_s": walking}
+
+
 def edges_for_way(
     way_id: int,
     node_ids: list[int],
@@ -93,17 +193,8 @@ def edges_for_way(
     tags: dict[str, str],
     project: Callable[[float, float], tuple[float, float]],
 ) -> list[RoadEdge]:
-    highway = tags.get("highway", "")
-    if highway not in DEFAULT_SPEED_KPH or tags.get("area") == "yes":
-        return []
     roads = []
-    for direction in _directions(tags):
-        if not _allowed(tags, direction):
-            continue
-        class_speed = DEFAULT_SPEED_KPH[highway]
-        maxspeed = _maxspeed_kph(tags.get(f"maxspeed:{direction}", tags.get("maxspeed", "")))
-        speed_m_s = min(class_speed, maxspeed) / 3.6 if maxspeed is not None else class_speed / 3.6
-        basis = "osm_maxspeed" if maxspeed is not None and maxspeed <= class_speed else "road_class_assumption"
+    for direction, modes in way_modes(tags).items():
         for segment, (first, second) in enumerate(zip(node_ids, node_ids[1:])):
             start, end = (first, second) if direction == "forward" else (second, first)
             if start not in locations or end not in locations or locations[start] == locations[end]:
@@ -117,11 +208,10 @@ def edges_for_way(
                     to_node_id=f"osm_{end}",
                     coordinates=coordinates,
                     length_m=length,
-                    speed_m_s=speed_m_s,
-                    travel_time_s=length / speed_m_s,
-                    speed_basis=basis,
+                    **edge_speeds(tags, direction, modes, length),
                     osm_way_id=way_id,
                     tags=tags,
+                    modes=modes,
                 )
             )
     return roads
@@ -147,12 +237,8 @@ def read_historical_roads(
                 if _node_passable(tags):
                     locations[entity.id] = point
                     node_edits[entity.id] = entity.timestamp
-        elif entity.tags.get("highway") in DEFAULT_SPEED_KPH:
-            tags = {
-                tag.k: tag.v
-                for tag in entity.tags
-                if tag.k.split(":")[0] in {*ACCESS_KEYS, "highway", "junction", "oneway", "maxspeed", "area"}
-            }
+        elif entity.tags.get("highway") in WALKING_HIGHWAYS:
+            tags = {tag.k: tag.v for tag in entity.tags if tag.k.split(":")[0] in KEPT_TAG_PREFIXES}
             segments = edges_for_way(
                 entity.id, [node.ref for node in entity.nodes], locations, tags, transformer.transform
             )
@@ -191,6 +277,8 @@ def read_historical_roads(
             "Access is based on mapped tags. Scoped conditional access and unverified barrier crossings are excluded.",
             "Durations use class assumptions capped by numeric OSM speed limits where available.",
             "Turn relations and temporary incident closures are outside this base graph.",
+            "Walking durations use assumed paces (1.2 m/s paved, 1.0 m/s tracks and paths, 0.5 m/s steps); "
+            "barrier nodes that block cars also block walkers in this archive importer.",
         ),
     )
     return source, network

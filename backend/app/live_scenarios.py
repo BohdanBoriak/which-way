@@ -1,7 +1,7 @@
 """Build a `current` scenario on demand from a live NASA FIRMS detection.
 
 The operator picks a point near a reported hotspot. The builder takes the current FIRMS hotspots near it, a compact
-area around them, drivable OpenStreetMap roads and real places from the Overpass API, and the current 10 m wind from
+area around them, OpenStreetMap roads and footways (driving and walking modes) and real places from the Overpass API, and the current 10 m wind from
 the Open-Meteo forecast API. Every gap between those inputs and a verified fire model is a stated assumption.
 
 Timing: all downloads happen first. The forecast reference time is the build time (whole seconds), so every
@@ -56,12 +56,21 @@ MAX_SIDE_M = 40000.0
 MAX_GRID_SIDE_CELLS = 240
 MAX_OBSERVATION_AGE = timedelta(hours=24)
 MAX_EDGES = 5000
-# Progressively drop minor road classes when a dense area exceeds the edge budget.
+# Progressively drop minor road classes when a dense area exceeds the edge budget (driving edges).
 HIGHWAY_TIERS = (
-    tuple(overpass.HIGHWAYS.split("|")),
-    tuple(item for item in overpass.HIGHWAYS.split("|") if item not in ("service", "living_street")),
-    tuple(item for item in overpass.HIGHWAYS.split("|") if item not in ("service", "living_street", "residential")),
-    tuple(item for item in overpass.HIGHWAYS.split("|") if item not in ("service", "living_street", "residential", "unclassified")),
+    overpass.DRIVING_HIGHWAYS,
+    tuple(item for item in overpass.DRIVING_HIGHWAYS if item not in ("service", "living_street")),
+    tuple(item for item in overpass.DRIVING_HIGHWAYS if item not in ("service", "living_street", "residential")),
+    tuple(item for item in overpass.DRIVING_HIGHWAYS if item not in ("service", "living_street", "residential", "unclassified")),
+)
+# Separate budget for walking-only edges of pedestrian ways (footways, paths, tracks ...). Unpaved paths and tracks
+# go first, then every pedestrian-only way; car roads always stay walkable. Walking-only reverse edges of one-way
+# car roads share the car geometry (no extra Road Clock work) and are not counted.
+MAX_PEDESTRIAN_EDGES = 3000
+PEDESTRIAN_TIERS = (
+    overpass.osm.PEDESTRIAN_HIGHWAYS,
+    tuple(item for item in overpass.osm.PEDESTRIAN_HIGHWAYS if item not in ("path", "track", "bridleway")),
+    (),
 )
 PLACE_RANK = {"city": 0, "town": 1, "village": 2}
 MIN_DESTINATION_DISTANCE_M = 3000.0
@@ -319,6 +328,38 @@ def destination_preference(
     return (0 if off >= CROSSWIND_LIMIT_DEG else 1) + near
 
 
+def _pedestrian_edges(edges) -> int:
+    return sum(1 for edge in edges if edge.tags.get("highway") in overpass.osm.PEDESTRIAN_HIGHWAYS)
+
+
+def road_graph(elements: list[dict], bounds, crs: str, source_id: str) -> tuple[RoadNetwork | None, int, int]:
+    """The road graph within the edge budgets and the indices of the chosen car and pedestrian class tiers.
+
+    Car road classes take priority: pedestrian ways are dropped (paths and tracks first) before any car class.
+    Pedestrian ways only add driving edges (they split car roads at crossings), so the car tier is chosen without
+    them first and the pedestrian tiers are then tried for that car tier.
+    """
+    last = len(PEDESTRIAN_TIERS) - 1
+
+    def attempt(tier: int, walking_tier: int):
+        edges, nodes = overpass.road_edges(elements, bounds, crs, (*HIGHWAY_TIERS[tier], *PEDESTRIAN_TIERS[walking_tier]))
+        driving = sum(1 for edge in edges if "driving" in edge.modes)
+        return edges, nodes, driving <= MAX_EDGES and _pedestrian_edges(edges) <= MAX_PEDESTRIAN_EDGES
+
+    tier = 0
+    for tier in range(len(HIGHWAY_TIERS)):
+        edges, nodes, fits = attempt(tier, last)
+        if fits:
+            break
+    else:
+        return (overpass.road_network(edges, nodes, source_id) if edges else None), tier, last
+    for walking_tier in range(last):
+        richer, richer_nodes, richer_fits = attempt(tier, walking_tier)
+        if richer_fits:
+            return (overpass.road_network(richer, richer_nodes, source_id) if richer else None), tier, walking_tier
+    return (overpass.road_network(edges, nodes, source_id) if edges else None), tier, last
+
+
 def _overpass_elements(body: bytes) -> list[dict]:
     data = json.loads(body)
     # Overpass reports query timeouts and memory exhaustion in a remark next to partial results.
@@ -407,18 +448,14 @@ class LiveScenarioBuilder:
         stamp = road_at.strftime("%Y%m%dT%H%M%SZ")
         road_source_id = f"osm_overpass_live_{stamp}"
         wind_source_id = f"open_meteo_live_{stamp}"
-        graph, tier = None, 0
-        for tier, highways in enumerate(HIGHWAY_TIERS):
-            edges, nodes = overpass.road_edges(elements, bounds, crs, highways)
-            if len(edges) <= MAX_EDGES or tier == len(HIGHWAY_TIERS) - 1:
-                if edges:
-                    graph = overpass.road_network(edges, nodes, road_source_id)
-                break
+        graph, tier, walking_tier = road_graph(elements, bounds, crs, road_source_id)
         if graph is None:
             raise LiveScenarioError(422, "no_live_road_network", "OpenStreetMap has no drivable road network in this area.")
 
         reference = max(_seconds(self.clock()), road_at, wind_at, *(_seconds(item[1].retrieved_at) for item in cluster))
-        unique = _unique_nodes(graph)
+        # Places and starts snap to car graph nodes so both modes can reach them.
+        driving_nodes = overpass.driving_node_ids(graph.edges)
+        unique = [node for node in _unique_nodes(graph) if node.node_id in driving_nodes]
         spots = [(item[0].longitude, item[0].latitude) for item in cluster]
 
         def snap(position, used):
@@ -522,6 +559,7 @@ class LiveScenarioBuilder:
 
         dropped = [tier_name for tier_name in ("service", "living_street", "residential", "unclassified")
                    if tier_name not in HIGHWAY_TIERS[tier]]
+        dropped_on_foot = [name for name in overpass.osm.PEDESTRIAN_HIGHWAYS if name not in PEDESTRIAN_TIERS[walking_tier]]
         road_source = {
             "source_id": road_source_id, "name": "OpenStreetMap via Overpass API (live download)",
             "dataset_reference": (
@@ -535,8 +573,12 @@ class LiveScenarioBuilder:
             "attribution": "© OpenStreetMap contributors, ODbL 1.0. Retrieved via the Overpass API.",
             "limitations": [
                 "Durations use road-class speed assumptions capped by numeric OSM speed limits where available.",
-                f"Only the largest connected component is kept; roads within {overpass.EDGE_MARGIN_DEG} deg of the area edge are dropped.",
+                "ASSUMPTION: walking durations use 1.2 m/s on paved ways, 1.0 m/s on tracks and paths, 0.5 m/s on steps.",
+                "Only the largest connected car graph and the walking ways joined to it are kept; roads within "
+                f"{overpass.EDGE_MARGIN_DEG} deg of the area edge are dropped.",
                 *([f"Road classes dropped to fit the {MAX_EDGES}-edge budget: {', '.join(dropped)}."] if dropped else []),
+                *([f"Pedestrian ways dropped to fit the {MAX_PEDESTRIAN_EDGES}-edge walking budget: "
+                   f"{', '.join(dropped_on_foot)}."] if dropped_on_foot else []),
                 "Live traffic, closures, checkpoints and turn restrictions are not represented.",
                 "Destinations are real OSM places that are not verified as safe, open or able to receive people.",
             ],

@@ -6,7 +6,8 @@ Reproducible: every download is cached with its SHA-256 next to it and re-used o
 
 Inputs
 - Copernicus EMS EMSR435 AOI01 Delineation Monit03 vector package (pinned SHA-256).
-- OpenStreetMap road state at the forecast reference time via an Overpass API attic query.
+- OpenStreetMap road and footway state at the forecast reference time via an Overpass API attic query
+  (car roads carry driving and walking modes, pedestrian ways walking only).
 - ERA5 10 m wind at the forecast reference time via the Open-Meteo historical archive.
 
 The output is a package resource, ``app/geodata/emsr435/scenario.json``.
@@ -38,7 +39,8 @@ REFERENCE_TIME = "2020-04-23T19:00:00Z"
 # is the latest plausible interpretation (European local time would make the true UTC instant earlier);
 # rounding up to the next full hour gives a conservative availability that also matches an hourly ERA5 step.
 ASSUMED_AVAILABLE_AT = REFERENCE_TIME
-OVERPASS_URL = "https://overpass-api.de/api/interpreter"
+# Tried in order; the instance that answered is recorded as the road source URL.
+OVERPASS_URLS = ("https://overpass.openstreetmap.fr/api/interpreter", "https://overpass-api.de/api/interpreter")
 OPEN_METEO_URL = "https://archive-api.open-meteo.com/v1/archive"
 HIGHWAYS = overpass.HIGHWAYS
 # The forecast domain must lie inside one UTM zone. AOI01 starts at 29.970 E, west of the UTM 36N limit (30 E),
@@ -61,7 +63,7 @@ DESTINATIONS = (
 STARTS = (
     ("start_emsr435_kopachi", "Kopachi", (30.1280067, 51.3523915)),  # demonstration start near Kopachi (OSM locality)
     ("start_emsr435_yaniv", "Yaniv station", (30.0553543, 51.3921142)),  # demonstration start near Yaniv station (OSM village)
-    ("start_emsr435_novoshepelychi", "Novoshepelychi", (30.02186, 51.419102)),  # demonstration start near Novoshepelychi (OSM village)
+    ("start_emsr435_novoshepelychi", "Novoshepelychi", (30.0214313, 51.4204651)),  # demonstration start near Novoshepelychi (OSM village); the graph node used before walking ways were added
 )
 # ASSUMPTION: scenario-level directional spread rates (m/s) for a ~2.6 m/s 10 m wind over cured grass and
 # pine litter. Order of magnitude from the CSIRO grassland model (Cheney et al. 1998, head rate about
@@ -72,7 +74,7 @@ FRAME_CELL_SIZE_M = 100.0
 SPREAD_RATES = {"head_m_s": 0.4, "back_m_s": 0.02, "transverse_m_s": 0.08}
 
 
-def _download_post(url: str, payload: dict[str, str], path: Path) -> Download:
+def _download_post(urls: tuple[str, ...], payload: dict[str, str], path: Path) -> Download:
     """POST once and cache the raw response with its digest; later runs reuse the cached bytes."""
     record_path = path.with_name(path.name + ".download.json")
     if path.is_file() and record_path.is_file():
@@ -80,9 +82,20 @@ def _download_post(url: str, payload: dict[str, str], path: Path) -> Download:
         if hashlib.sha256(path.read_bytes()).hexdigest() == record.sha256:
             return record
     body = urlencode(payload).encode()
-    request = Request(url, data=body, headers={"User-Agent": "WHICH-WAY/0.1 geodata preparation"})
-    with urlopen(request, timeout=300) as response:
-        data = response.read()
+    failure: Exception | None = None
+    for url in urls:
+        request = Request(url, data=body, headers={"User-Agent": "WHICH-WAY/0.1 geodata preparation"})
+        try:
+            with urlopen(request, timeout=300) as response:
+                data = response.read()
+            remark = str(json.loads(data).get("remark", ""))
+            if "error" in remark.lower():
+                raise ValueError(f"Overpass remark: {remark}")
+            break
+        except (OSError, ValueError) as error:
+            failure = error
+    else:
+        raise RuntimeError("Every Overpass instance failed") from failure
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_bytes(data)
     record = Download(url, len(data), hashlib.sha256(data).hexdigest(), datetime.now(UTC).isoformat())
@@ -172,7 +185,7 @@ def roads(path: Path, download: Download, bounds: tuple[float, float, float, flo
         "available_at": REFERENCE_TIME,
         "downloaded_at": download.downloaded_at,
         "sha256": download.sha256,
-        "source_url": OVERPASS_URL,
+        "source_url": download.url,
         "availability_evidence": (
             f"Overpass attic query returns the OSM map state as of {REFERENCE_TIME}; OSM edits are public within minutes, "
             "so this state was available at the cutoff."
@@ -183,7 +196,9 @@ def roads(path: Path, download: Download, bounds: tuple[float, float, float, flo
         "limitations": [
             "Mapped roads in the exclusion zone; access control at checkpoints and closures in April 2020 are not represented.",
             "Durations use road-class speed assumptions capped by numeric OSM speed limits where available.",
-            "Only the largest connected component is kept; roads within 0.004 deg of the scenario edge are dropped.",
+            "ASSUMPTION: walking durations use 1.2 m/s on paved ways, 1.0 m/s on tracks and paths, 0.5 m/s on steps.",
+            "Only the largest connected car graph and the walking ways joined to it are kept; roads within 0.004 deg "
+            "of the scenario edge are dropped.",
             "Turn relations and temporary incident closures are outside this base graph.",
         ],
     }
@@ -228,10 +243,12 @@ def wind(path: Path, download: Download, bounds: tuple[float, float, float, floa
 
 
 def _nearest(graph: RoadNetwork, position: tuple[float, float], used: set[str]) -> RoadNode:
+    """Nearest car graph node (so both modes can reach it) not used yet."""
     lon, lat = position
     cos = 0.62  # cos(51.4 deg)
+    driving = overpass.driving_node_ids(graph.edges)
     return min(
-        (node for node in graph.nodes if node.node_id not in used),
+        (node for node in graph.nodes if node.node_id not in used and node.node_id in driving),
         key=lambda node: ((node.position[0] - lon) * cos) ** 2 + (node.position[1] - lat) ** 2,
     )
 
@@ -245,11 +262,11 @@ def build(cache: Path, output: Path) -> dict:
         f'[out:json][timeout:180][date:"{REFERENCE_TIME}"][bbox:{south},{west},{north},{east}];'
         f'way[highway~"^({HIGHWAYS})$"];(._;>;);out body;'
     )
-    road_path = cache / "overpass_roads_20200423T1900Z_utm36.json"
-    road_download = _download_post(OVERPASS_URL, {"data": road_query}, road_path)
+    road_path = cache / "overpass_ways_20200423T1900Z_utm36.json"
+    road_download = _download_post(OVERPASS_URLS, {"data": road_query}, road_path)
     place_query = f'[out:json][timeout:60][date:"{REFERENCE_TIME}"][bbox:{south},{west},{north},{east}];node[place];out body;'
     place_path = cache / "overpass_places_20200423T1900Z_utm36.json"
-    _download_post(OVERPASS_URL, {"data": place_query}, place_path)
+    _download_post(OVERPASS_URLS, {"data": place_query}, place_path)
     wind_url = OPEN_METEO_URL + "?" + urlencode({
         "latitude": WIND_POINT[1], "longitude": WIND_POINT[0], "start_date": "2020-04-23", "end_date": "2020-04-23",
         "hourly": "wind_speed_10m,wind_direction_10m", "wind_speed_unit": "ms", "timezone": "GMT", "models": "era5",
@@ -324,6 +341,10 @@ def build(cache: Path, output: Path) -> dict:
     output.write_text(text + "\n", encoding="utf-8", newline="\n")
     return {
         "output": str(output), "bytes": len(text) + 1, "edges": len(graph.edges), "nodes": len(graph.nodes),
+        "edges_by_modes": {
+            "+".join(sorted(modes)): sum(1 for edge in graph.edges if edge.modes == modes)
+            for modes in sorted({edge.modes for edge in graph.edges}, key=sorted)
+        },
         "repaired": repaired, "clipped": clipped, "wind": wind_value, "snap_distance_m": snaps,
     }
 
