@@ -41,7 +41,7 @@ const roleNames = {
       <input v-model.number="offset" type="range" min="0" :max="manifest.forecast_horizon_s" :step="manifest.forecast_step_s" />
     </label>
     <p v-if="!hazard?.features.some(({ properties }) => properties.offset_s === offset)" role="status">
-      Hazard coverage is unavailable at this time.
+      No hazard polygon is published for the selected frame. Route assessment uses the published road model (Road Clock).
     </p>
     <details :open="operator">
       <summary>{{ operator ? 'Layers and data freshness' : 'Map data' }}</summary>

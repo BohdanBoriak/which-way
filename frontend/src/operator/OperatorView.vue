@@ -22,6 +22,7 @@ import OperatorRoadClock from './OperatorRoadClock.vue'
 import RouteComparison from './RouteComparison.vue'
 import type { TravelMode } from './routeMode'
 import ScenarioDetails from './ScenarioDetails.vue'
+import { shortScenarioLabel } from './scenarioLabel'
 import { useOperator } from './useOperator'
 
 const {
@@ -136,14 +137,14 @@ function openComparedRoute() {
 <template>
   <div class="operator-console">
     <header class="operator-header">
-      <button type="button" class="operator-situations" :aria-pressed="workspace === 'scenario'" @click="workspace = 'scenario'">
-        <span aria-hidden="true">◇</span> {{ tr('Situations') }}
+      <button type="button" class="operator-situations" :aria-pressed="workspace === 'scenario'" :title="tr('Situations')" @click="workspace = 'scenario'">
+        <span aria-hidden="true">◇</span> <span class="operator-situations-label">{{ tr('Situations') }}</span>
       </button>
       <label v-if="scenarios.length" class="operator-scenario">
         <span class="operator-sr">{{ tr('Scenario') }}</span>
         <select v-model="scenarioId" :disabled="busy" :title="scenario?.name">
-          <option v-for="item in scenarios" :key="item.scenario_id" :value="item.scenario_id">
-            {{ item.scenario_type === 'synthetic' && scenarios.length === 1 ? tr('Situation') : item.name }}
+          <option v-for="item in scenarios" :key="item.scenario_id" :value="item.scenario_id" :title="item.name">
+            {{ item.scenario_type === 'synthetic' && scenarios.length === 1 ? tr('Situation') : shortScenarioLabel(item.name) }}
           </option>
         </select>
       </label>
@@ -156,12 +157,12 @@ function openComparedRoute() {
           <span class="operator-sr">{{ tr('Operator tools') }}</span>
           <select :value="selectedTool" @change="selectTool">
             <option value="" disabled>{{ tr('Tools') }}</option>
-            <option value="scenario">{{ tr('Scenario and data') }}</option>
-            <option v-if="incident" value="forecast">{{ tr('Start forecast') }}</option>
-            <option v-if="forecast" value="layers">{{ tr('Forecast layers') }}</option>
-            <option v-if="hasDeadlines" value="analysis">{{ tr(comparisonMode === 'walking' ? 'Driving deadlines' : 'Deadline map') }}</option>
-            <option v-if="forecast && scenario" value="comparison">{{ tr('Route comparison') }}</option>
-            <option v-if="scenario" value="alerts">Galileo EWSS</option>
+            <option value="scenario">{{ tr('Scenario') }}</option>
+            <option v-if="incident" value="forecast">{{ tr('Forecast') }}</option>
+            <option v-if="forecast" value="layers">{{ tr('Layers') }}</option>
+            <option v-if="hasDeadlines" value="analysis">{{ tr(comparisonMode === 'walking' ? 'Car deadlines' : 'Deadlines') }}</option>
+            <option v-if="forecast && scenario" value="comparison">{{ tr('Compare routes') }}</option>
+            <option v-if="scenario" value="alerts" title="Galileo Emergency Warning Satellite Service">{{ tr('Galileo alerts') }}</option>
           </select>
         </label>
         <button type="button" :aria-pressed="workspace === 'map'" @click="workspace = 'map'">{{ tr('Map') }}</button>
@@ -177,7 +178,7 @@ function openComparedRoute() {
       <div v-show="mapWorkspace" class="operator-overview" :class="{ 'operator-overview--deadlines': workspace === 'analysis' }">
         <aside v-if="workspace === 'analysis'" class="operator-sidebar">
           <DeadlinePanel v-model="deadlineNode"
-            :forecast="forecast" :time="deadlineTime" :error="deadlineError" :travel-mode="comparisonMode" @time="setDeadlineTime" />
+            :forecast="forecast" :scenario="scenario" :time="deadlineTime" :error="deadlineError" :travel-mode="comparisonMode" @time="setDeadlineTime" />
         </aside>
         <ForecastMap class="operator-map" :label="tr('Operator map')" :bounds="scenario?.bounds" :data="forecast"
           :offset="offset" :road-offset="roadOffset" :active="mapWorkspace" :route="showComparedRoute ? comparedRoute?.geometry : undefined"
