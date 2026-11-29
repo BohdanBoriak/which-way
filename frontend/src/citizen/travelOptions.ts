@@ -1,5 +1,6 @@
 import { riskSummary, routeRisk } from '../api/routeRisk'
 import type { RouteOptions, RouteResult, RouteRiskLevel, TravelMode } from '../api/types'
+import { formatDistance } from '../shared/routeMetrics'
 
 export const travelModes: readonly TravelMode[] = ['driving', 'walking']
 export const modeNames: Record<TravelMode, string> = { driving: 'Car', walking: 'Walk' }
@@ -36,6 +37,7 @@ export type TravelOption = {
   mode: TravelMode
   name: string
   available: boolean
+  distance?: string
   duration?: string
   level?: RouteRiskLevel
   label: string
@@ -51,6 +53,7 @@ export function travelOption(mode: TravelMode, route: RouteResult): TravelOption
   const found = route.status === 'route_found'
   return {
     mode, name, available: true, level: risk.level,
+    distance: found ? formatDistance(route.distance_m) : undefined,
     duration: found ? formatDuration(route.duration_s) : undefined,
     label: found ? shortLabels[risk.level] : route.status === 'no_route' ? 'No route' : 'Not enough data',
     reason: riskSummary(risk, route),
@@ -63,8 +66,4 @@ export function arrivalText(timestamp: string, live: boolean) {
     hour: '2-digit', minute: '2-digit', hourCycle: 'h23', ...(live ? {} : { timeZone: 'UTC' }),
   }).format(new Date(timestamp))
   return `Arrive ${time}${live ? '' : ' UTC'}`
-}
-
-export function attachmentText(metres: number | undefined) {
-  return metres === undefined ? '' : `Starts at the nearest road, ${Math.round(metres)} m away`
 }

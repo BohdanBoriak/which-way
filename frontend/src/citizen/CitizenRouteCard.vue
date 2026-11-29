@@ -7,6 +7,7 @@ import { modeHeadings, type TravelOption } from './travelOptions'
 
 defineProps<{
   title: string
+  distance: string
   duration: string
   confirming: boolean
   riskLevel: RouteRiskLevel
@@ -41,8 +42,7 @@ defineExpose({ focusHeading: () => heading.value?.focus({ preventScroll: true })
       <span v-if="(mode ?? 'driving') === 'driving'" class="route-car" aria-hidden="true"><i /></span>
       <span v-else class="route-walk" aria-hidden="true" />
       <div>
-        <strong>{{ tr(modeHeadings[mode ?? 'driving']) }} · {{ duration }}</strong>
-        <p v-if="arrival">{{ arrival }}</p>
+        <strong>{{ tr(modeHeadings[mode ?? 'driving']) }} · {{ distance }} · {{ duration }}<template v-if="arrival"> · {{ arrival }}</template></strong>
         <p v-if="attachment" class="route-attachment">{{ attachment }}</p>
       </div>
     </div>
@@ -50,7 +50,7 @@ defineExpose({ focusHeading: () => heading.value?.focus({ preventScroll: true })
       <button v-for="option in options" :key="option.mode" type="button" class="route-mode" :data-risk="option.level"
         :aria-pressed="option.mode === mode" :disabled="!option.available || (confirming && option.mode !== mode)"
         @click="$emit('mode', option.mode)">
-        <strong>{{ tr(option.name) }}<template v-if="option.duration"> · {{ option.duration }}</template></strong>
+        <strong>{{ tr(option.name) }}<template v-if="option.distance"> · {{ option.distance }}</template><template v-if="option.duration"> · {{ option.duration }}</template></strong>
         <small>{{ tr(option.label) }}<template v-if="option.mode !== mode && option.reason && option.level !== 'safe'"> · {{ option.reason }}</template></small>
       </button>
     </div>
@@ -85,7 +85,7 @@ defineExpose({ focusHeading: () => heading.value?.focus({ preventScroll: true })
 .route-guidance-list li + li { margin-top: .35rem; }
 .route-guidance-note { text-align: start; }
 .route-trip { display: flex; align-items: start; gap: 1rem; border-top: 1px solid #486172; padding-top: clamp(.6rem, 1.25vw, 1.15rem); }
-.route-trip strong { display: block; font-size: clamp(1rem, 2.05vw, 2rem); line-height: 1.15; }
+.route-trip strong { display: block; font-size: clamp(1rem, 1.75vw, 1.5rem); line-height: 1.22; }
 .route-trip p { margin: .2rem 0 0; color: #afc0d2; font-size: clamp(1rem, 1.9vw, 1.8rem); line-height: 1.2; }
 .route-trip .route-attachment { font-size: clamp(.875rem, 1.4vw, 1.2rem); }
 .route-car { width: 1.5rem; height: .95rem; flex: 0 0 auto; margin-top: .38rem; border: 2px solid #f5f9ff; border-radius: .28rem; position: relative; }

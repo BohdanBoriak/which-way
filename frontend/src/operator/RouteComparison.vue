@@ -3,12 +3,13 @@ import { computed, onBeforeUnmount, ref, shallowRef, watch } from 'vue'
 import { ApiError, describeError } from '../api/client'
 import { api } from '../api/operations'
 import { validPosition } from '../api/routeResult'
-import type { ComparedRoutes, ScenarioDetail } from '../api/types'
+import type { ComparedRoutes, RouteComparison, ScenarioDetail } from '../api/types'
 import { comparisonProblem, riskLabels, riskSummary, routeRisk } from '../api/routeRisk'
 import { forecastDestinations, type ForecastData } from '../map/artifacts'
 import { frameForDeparture } from '../map/forecastFrame'
 import StatusMessage from '../shared/StatusMessage.vue'
 import { tr } from '../shared/locale'
+import { attachmentText, formatAverageSpeed, formatDistance, speedAssumptions } from '../shared/routeMetrics'
 import { operatorDestinations, verifyOperatorDestination } from './routeDestination'
 import { modeLabels, modeNotSupported, modeNotSupportedMessage, resultMode, routeRequest, travelModes, walkingDuration,
   walkingWarnings, type OperatorRouteRequest, type TravelMode } from './routeMode'
@@ -45,6 +46,12 @@ let pending: AbortController | undefined
 const risk = computed(() => result.value && routeRisk(result.value.route))
 const hasBlockers = computed(() => result.value?.explanation?.comparisons.some(({ first_blocking_constraint }) => first_blocking_constraint))
 const strategyName = { fastest: 'Fastest', static: 'Static', adaptive: 'Adaptive' } as const
+function comparisonDistance(entry: RouteComparison) {
+  const route = result.value?.route
+  const metres = entry.distance_m ?? (entry.strategy === 'adaptive' && entry.outcome === 'route_found' && route?.status === 'route_found'
+    ? route.distance_m : undefined)
+  return metres === undefined ? undefined : formatDistance(metres)
+}
 
 function clear() {
   pending?.abort()
@@ -143,17 +150,22 @@ onBeforeUnmount(clear)
       <template v-if="result.route.status === 'route_found'">
         <p>{{ result.route.destination.name }} ·
           <span :class="{ 'verification-label': result.route.destination.verification_status !== 'officially_verified' }">{{ status(result.route.destination.verification_status) }}</span></p>
-        <p>{{ (result.route.distance_m / 1000).toFixed(1) }} km ·
+        <p>{{ formatDistance(result.route.distance_m) }} ·
           <template v-if="mode === 'walking'">{{ tr(walkingDuration(result.route.duration_s)) }}</template>
           <template v-else>{{ tr('{minutes} min {seconds} s', { minutes: Math.floor(result.route.duration_s / 60), seconds: Math.round(result.route.duration_s % 60) }) }}</template> ·
           {{ tr('Estimated arrival') }} {{ formatUtc(result.route.estimated_arrival_time) }}</p>
       </template>
+      <p v-if="result.route.origin_attachment_m !== undefined">{{ attachmentText(result.route.origin_attachment_m) }}</p>
       <button v-if="result.route.status === 'route_found' || hasBlockers" type="button" @click="emit('showMap')">
         {{ hasBlockers ? 'Show route and blocked roads' : 'Show route on map' }}
       </button>
-      <details v-if="risk.reasons.length || walkingNotes.length">
+      <details v-if="result.route.status === 'route_found' || risk.reasons.length || walkingNotes.length">
         <summary>Details</summary>
-        <ul class="compact-list">
+        <template v-if="result.route.status === 'route_found'">
+          <p v-if="result.route.duration_s > 0">Average route speed · {{ formatAverageSpeed(result.route.distance_m, result.route.duration_s) }}</p>
+          <p>{{ speedAssumptions }}</p>
+        </template>
+        <ul v-if="risk.reasons.length || walkingNotes.length" class="compact-list">
           <li v-for="note in walkingNotes" :key="note" class="walking-note">{{ note }}</li>
           <li v-for="(reason, index) in risk.reasons" :key="index">{{ reason.message }}
             <small v-if="reason.at"> · {{ formatUtc(reason.at) }}</small>
@@ -169,6 +181,9 @@ onBeforeUnmount(clear)
           <h3>{{ tr(strategyName[entry.strategy]) }} · {{ status(entry.outcome) }}</h3>
           <p v-if="comparisonProblem(entry)">{{ comparisonProblem(entry) }}</p>
           <dl class="metadata">
+            <template v-if="comparisonDistance(entry)">
+              <dt>Distance</dt><dd>{{ comparisonDistance(entry) }}</dd>
+            </template>
             <template v-if="entry.duration_s !== undefined"><dt>{{ tr('Duration') }}</dt><dd>{{ mode === 'walking' ? '≈ ' : '' }}{{ Math.round(entry.duration_s) }} s</dd></template>
             <template v-if="entry.minimum_time_margin_s !== undefined">
               <dt>{{ tr('Minimum raw margin') }}</dt><dd>{{ Math.round(entry.minimum_time_margin_s) }} s</dd>

@@ -62,7 +62,7 @@ describe('operator route comparisons', () => {
         code: 'hazard_deadline', edge_id: 'edge_a', margin_s: 60, exit_time: '2026-11-27T12:12:01.123456Z',
       } },
       { strategy: 'static', outcome: 'not_evaluated' },
-      { strategy: 'adaptive', outcome: 'route_found' },
+        { strategy: 'adaptive', outcome: 'route_found', distance_m: 850 },
     ],
   }
   it('preserves signed raw margins, unavailable values and the backend Adaptive geometry', () => {
@@ -71,6 +71,7 @@ describe('operator route comparisons', () => {
     expect(result.route).toMatchObject({ geometry: accepted.geometry })
     expect(result.explanation?.comparisons[1]?.minimum_time_margin_s).toBeUndefined()
     expect(result.explanation?.comparisons[0]?.first_blocking_constraint?.margin_s).toBe(60)
+    expect(result.explanation?.comparisons[2]?.distance_m).toBe(850)
   })
   it('accepts the base response when no preview explanation is returned', () => {
     expect(parseComparedRoutes(accepted, request).explanation).toBeUndefined()

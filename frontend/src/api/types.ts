@@ -85,6 +85,7 @@ export type RouteResult = { forecast_id: string; travel_mode?: TravelMode; warni
 export type RouteComparison = {
   strategy: 'fastest' | 'static' | 'adaptive'
   outcome: RouteResult['status'] | 'not_evaluated'
+  distance_m?: number
   duration_s?: number
   minimum_time_margin_s?: number
   first_blocking_constraint?: {

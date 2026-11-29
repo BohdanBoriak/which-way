@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { tr } from '../shared/locale'
 import MapDialog from '../shared/MapDialog.vue'
+import ProjectMenu from '../shared/ProjectMenu.vue'
 import { computed, defineAsyncComponent, defineComponent, h, onBeforeUnmount, onMounted, ref, useTemplateRef, watch } from 'vue'
 import { validPosition } from '../api/routeResult'
 import type { Position } from '../api/types'
@@ -27,7 +28,8 @@ const refinement = ref(false)
 const issue = ref<BrowserLocationIssue>()
 const mapReady = ref(false)
 const details = useTemplateRef('details')
-const help = useTemplateRef('help')
+const satelliteStatus = ref('')
+const satelliteAttribution = ref<string>()
 const selecting = ref(false)
 const assessment = ref<LocationAssessment | { status: 'checking' }>()
 const assessmentRetry = ref(0)
@@ -114,6 +116,11 @@ function select(coordinates: Position) {
   location.value = { coordinates, source: 'manual', timestamp: Date.now() }
 }
 
+function updateSatellite(status: string, attribution?: string) {
+  satelliteStatus.value = status
+  satelliteAttribution.value = attribution
+}
+
 watch([location, assessmentRetry], async ([position], _, onCleanup) => {
   if (!position) {
     assessment.value = undefined
@@ -152,14 +159,12 @@ onBeforeUnmount(() => {
   <div class="citizen-home">
     <header class="citizen-home__header">
       <strong><span aria-hidden="true">»</span> WHICH WAY</strong>
-      <nav :aria-label="tr('Navigation')">
-        <button type="button" aria-haspopup="dialog" @click="help?.open()">{{ tr('Help') }}</button>
-      </nav>
+      <ProjectMenu :satellite-status="satelliteStatus" :satellite-attribution="satelliteAttribution" />
     </header>
     <main class="citizen-home__main">
       <div class="citizen-home__map">
         <LocationMap :location="location" :observations="nearby?.observations" :selecting="selecting"
-          @ready="mapReady = true" @selected="select" />
+          @ready="mapReady = true" @selected="select" @satellite="updateSatellite" />
       </div>
       <section aria-labelledby="location-title" class="citizen-home__panel">
         <h1 id="location-title">{{ tr(homeCopy.locationTitle) }}</h1>
@@ -182,11 +187,6 @@ onBeforeUnmount(() => {
         </div>
       </section>
     </main>
-    <MapDialog ref="help" :title="tr(homeCopy.help)">
-      <p>{{ tr(homeCopy.disclaimer) }}</p>
-      <p><a href="tel:112">{{ tr(homeCopy.call) }}</a></p>
-      <p><a href="/operator">{{ tr(homeCopy.operator) }}</a></p>
-    </MapDialog>
     <MapDialog ref="details" :title="tr('Location details')">
           <section>
             <h3>{{ tr(status.title) }}</h3>
@@ -196,7 +196,7 @@ onBeforeUnmount(() => {
               <p>{{ tr('First modeled impact') }} · {{ captureTime.format(new Date(activeHazard.firstHazardAt)) }}</p>
             </template>
             <template v-if="nearby">
-              <p>{{ tr(observationCopy.total, { count: nearby.count }) }} · {{ tr('Search radius') }} {{ nearby.radiusM / 1000 }} km</p>
+              <p>{{ tr(observationCopy.total, { count: nearby.count }) }} · Satellite detections checked within {{ nearby.radiusM / 1000 }} km of your point.</p>
               <p v-if="nearby.count > nearby.observations.length">
                 {{ tr(observationCopy.listLimit, { shown: nearby.observations.length, count: nearby.count }) }}
               </p>

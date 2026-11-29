@@ -12,6 +12,8 @@
   color-scheme: dark;
 }
 .operator-header {
+  position: relative;
+  z-index: 3;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -25,8 +27,6 @@
 .operator-mode { margin: 0; padding-inline: clamp(.45rem, 1.3vw, 1.2rem); border-inline: 1px solid #6c8291; font-weight: 750; white-space: nowrap; }
 .operator-header .operator-situations { border-color: #587382; background: #102938; }
 .operator-situations span { margin-inline-end: .2em; }
-.operator-header .operator-exit { margin-inline-start: auto; color: #f1f6fb; display: inline-grid; align-items: center; min-height: 38px; padding-inline: .55rem; text-decoration: none; }
-.operator-header .operator-exit:hover { text-decoration: underline; }
 .operator-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 .operator-scenario { min-width: 0; max-width: min(100%, 19rem); }
 .operator-header :is(select, button), .operator-link {
@@ -161,12 +161,12 @@
 @media (900px <= width < 1280px) {
   .operator-header { gap: .2rem; padding-inline: .4rem; font-size: .8rem; }
   .operator-header h1 { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
-  .operator-header :is(button, select), .operator-header .operator-exit { padding-inline: .3rem; }
+  .operator-header :is(button, select) { padding-inline: .3rem; }
   .operator-header .operator-scenario { flex: 1 1 auto; max-width: none; }
     .operator-scenario select { font-size: .75rem; }
   .operator-header .operator-mode { display: none; }
   .operator-header :deep(.backend-status[data-status='online']) { display: none; }
-  .operator-header .operator-primary, .operator-header .operator-exit { margin-inline-start: 0; }
+  .operator-header .operator-primary { margin-inline-start: 0; }
   .operator-actions { padding-inline: .2rem; }
     .operator-tool-picker select { width: 5rem; }
 }

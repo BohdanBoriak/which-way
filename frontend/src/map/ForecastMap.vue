@@ -105,7 +105,7 @@ watch([map, () => props.visibility, showHazard, showRoads, showRoute, showDestin
   for (const [ids, visible] of [
     [['hazard', 'navigation-hazard-hatch', 'navigation-hazard-outline', 'future-hazard-hatch', 'future-hazard-outline'], hazard],
     [['road-clock'], roads],
-    [['route-access', 'route-alternative', 'route-alternative-walk', 'route-outline', 'route', 'route-risk', 'route-walk',
+    [['route-access', 'route-alternative', 'route-alternative-walk', 'route-outline', 'route', 'route-walk',
       'comparison-blockers', 'navigation-origin'], route],
     [['destinations'], destinations],
     [['observation-area', 'observation-point'], observations],

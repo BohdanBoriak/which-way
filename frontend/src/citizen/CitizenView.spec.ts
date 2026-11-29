@@ -55,11 +55,12 @@ it('labels a historical incident with its observed sources and collapsed limitat
   expect(wrapper.text()).not.toContain('Training scenario')
 })
 
-it('offers a real 112 link in Help without a call simulation', async () => {
+it('offers a real 112 link in Menu without a call simulation', async () => {
   const wrapper = await citizen(synthetic)
-  await wrapper.get('.calm-help').trigger('click')
+  await wrapper.get('.project-menu__trigger').trigger('click')
   await flushPromises()
   expect(wrapper.text()).not.toContain('Simulate calling 112')
-  expect(wrapper.get('a.calm-help-call').attributes('href')).toBe('tel:112')
-  expect(wrapper.text()).toContain('Call 112 only in a real emergency')
+  expect(wrapper.get('.project-menu a[href="tel:112"]').text()).toBe('Call 112 in Ukraine')
+  expect(wrapper.get('.project-menu').text()).toContain('Follow official instructions.')
+  expect(wrapper.get('.project-menu').text()).toContain('Call 112 only in a real emergency.')
 })

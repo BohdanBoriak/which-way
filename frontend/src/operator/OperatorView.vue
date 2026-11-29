@@ -7,6 +7,7 @@ import { frameForDeparture } from '../map/forecastFrame'
 import ForecastMap from '../map/ForecastMap.vue'
 import ForecastDetails from '../map/ForecastDetails.vue'
 import ModeStatus from '../shared/ModeStatus.vue'
+import ProjectMenu from '../shared/ProjectMenu.vue'
 import ScenarioNotice from '../shared/ScenarioNotice.vue'
 import ScenarioProvenance from '../shared/ScenarioProvenance.vue'
 import StatusMessage from '../shared/StatusMessage.vue'
@@ -169,7 +170,7 @@ function openComparedRoute() {
       </nav>
       <button v-if="scenario && !incident" type="button" class="operator-primary" :disabled="busy || loadingScenario" @click="openIncident">{{ tr('Create incident') }}</button>
       <ModeStatus v-if="!mockMode" @retry="fetchScenarios" />
-      <a class="operator-exit" href="/" :aria-label="tr('Exit operator workspace')">{{ tr('Exit') }}</a>
+      <ProjectMenu operator />
     </header>
 
     <main class="operator-main" :class="{ 'operator-main--map': mapWorkspace }">
