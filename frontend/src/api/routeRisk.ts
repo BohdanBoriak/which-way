@@ -27,6 +27,12 @@ const shortReasons: Record<string, string> = {
   outside_forecast: 'The route falls outside the forecast window.',
   origin_outside_road_network: 'The starting point is too far from mapped roads.',
   unclassified: 'A route was found. Check the forecast limits.',
+  walking_too_far: 'No safe point within 5 km on foot. Driving may be needed.',
+  safe_point_destination: 'Destination is a safe point outside the modeled fire, not a named place.',
+}
+
+export function walkingTooFar(route: RouteResult) {
+  return route.status !== 'route_found' && Boolean(route.risk?.reasons.some(({ code }) => code === 'walking_too_far'))
 }
 
 const legacyReasons = [

@@ -1,6 +1,6 @@
 import { ApiError } from './client'
 import type {
-  ComparedRoutes, Destination, RouteComparison, RouteOptions, RouteOptionsRequest, RouteRequest, RouteResult, ScenarioType, TravelMode,
+  ComparedRoutes, Destination, Position, RouteComparison, RouteOptions, RouteOptionsRequest, RouteRequest, RouteResult, ScenarioType, TravelMode,
 } from './types'
 import { id, nonempty, nonnegative, record, utcTimestamp } from './validation'
 
@@ -11,9 +11,30 @@ export function eligibleDestination(destination: Destination, scenario: Scenario
     || ((scenario === 'historical' || scenario === 'current') && destination.verification_status === 'unverified' && destination.provenance === 'observed')
 }
 
+const samePosition = (a: readonly number[], b: readonly number[] | undefined) =>
+  Boolean(b) && a.length === b!.length && a.every((coordinate, index) => coordinate === b![index])
+
+/**
+ * A safe point is a routable node outside the modeled fire. It is not in the published list, so it is accepted
+ * only when it ends the route geometry, carries a safe_point_ ID and its provenance follows the scenario's road data.
+ */
+export function verifiedSafePoint(route: RouteResult, scenario: ScenarioType | undefined) {
+  if (route.status !== 'route_found' || route.destination.kind !== 'safe_point') return false
+  const { destination, geometry } = route
+  const real = scenario === 'historical' || scenario === 'current'
+  return destination.destination_id.startsWith('safe_point_')
+    && samePosition(destination.position.coordinates, geometry.coordinates.at(-1))
+    && (scenario === 'synthetic' ? destination.provenance === 'synthetic' && destination.verification_status === 'demonstration'
+      : real && destination.provenance === 'observed' && destination.verification_status === 'unverified')
+}
+
 export function verifyRouteDestination(route: RouteResult, scenario: ScenarioType, destinations: readonly Destination[]) {
   if (route.status !== 'route_found') return
   const destination = route.destination
+  if (destination.kind === 'safe_point') {
+    if (!verifiedSafePoint(route, scenario)) throw new ApiError('The route destination could not be verified against this forecast.')
+    return
+  }
   const matching = destinations.filter((item) => item.destination_id === destination.destination_id)
   const published = matching[0]
   if (matching.length !== 1 || !published || !eligibleDestination(destination, scenario)
@@ -30,12 +51,37 @@ export function validPosition(value: unknown): value is [number, number] {
     && Math.abs(value[0]) <= 180 && Math.abs(value[1]) <= 90
 }
 
+const destinationKinds = ['named_place', 'safe_point']
+const roadTypes = ['paved_road', 'unpaved_road', 'path', 'steps']
+const fireDistance = (value: unknown) => value === null || nonnegative(value)
+
+// Optional, but strict when present: known road types, each listed once with a positive length, summing to the route length.
+function validSummary(value: unknown, distance: number) {
+  if (value === undefined) return true
+  const summary = record(value)
+  const types = summary?.road_types
+  if (!summary || !Array.isArray(types) || !fireDistance(summary.min_distance_to_fire_m)
+    || !fireDistance(summary.destination_distance_to_fire_m)) return false
+  const seen = new Set<string>()
+  let total = 0
+  for (const item of types as unknown[]) {
+    const entry = record(item)
+    if (!entry || typeof entry.type !== 'string' || !roadTypes.includes(entry.type) || seen.has(entry.type)
+      || !nonnegative(entry.distance_m) || entry.distance_m === 0) return false
+    seen.add(entry.type)
+    total += entry.distance_m
+  }
+  return types.length === 0 || Math.abs(total - distance) <= 1 + 1e-6
+}
+
 function validDestination(value: unknown, requestedId?: string) {
   const destination = record(value)
   const position = record(destination?.position)
   if (!destination || !id(destination.destination_id) || !id(destination.source) || !nonempty(destination.name)
     || (requestedId && destination.destination_id !== requestedId)
-    || position?.type !== 'Point' || !validPosition(position.coordinates)) return false
+    || position?.type !== 'Point' || !validPosition(position.coordinates)
+    || (destination.kind !== undefined && !destinationKinds.includes(destination.kind as string))
+    || (destination.kind === 'safe_point' && !destination.destination_id.startsWith('safe_point_'))) return false
   return destination.provenance === 'synthetic' ? destination.verification_status === 'demonstration'
     : destination.provenance === 'observed' && (destination.verification_status === 'unverified' || destination.verification_status === 'officially_verified')
 }
@@ -64,9 +110,13 @@ export function parseRouteResult(value: unknown, request: RouteRequest): RouteRe
     || !validDestination(result.destination, request.destination_id)
     || !nonnegative(result.distance_m) || !nonnegative(result.duration_s) || !Number.isInteger(result.duration_s)
     || !Number.isFinite(eta) || eta !== Date.parse(request.departure_time) + result.duration_s * 1000
-    || (result.minimum_time_margin_s !== undefined && !nonnegative(result.minimum_time_margin_s))) {
+    || (result.minimum_time_margin_s !== undefined && !nonnegative(result.minimum_time_margin_s))
+    || !validSummary(result.route_summary, result.distance_m)) {
     throw invalid()
   }
+  const destination = result.destination as Destination
+  if (destination.kind === 'safe_point'
+    && !samePosition(destination.position.coordinates, (line.coordinates as Position[]).at(-1))) throw invalid()
   return result as RouteResult
 }
 
