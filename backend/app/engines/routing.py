@@ -109,10 +109,12 @@ def outgoing_from(transitions: tuple[Transition, ...]) -> dict[str, list[Transit
 
 def _search(
     outgoing: dict[str, list[Transition]], origin: str, goals: set[str], departure_s: Fraction,
-    horizon_s: int | None, *, use_deadlines: bool = True,
+    horizon_s: int | None, *, use_deadlines: bool = True, max_distance_m: float | None = None,
 ) -> tuple[str, Fraction, dict[str, str]] | None:
+    """Earliest arrival at any goal. With max_distance_m, nodes whose earliest path is longer are not expanded."""
     queue = [(departure_s, origin)]
     earliest = {origin: departure_s}
+    length = {origin: 0.0}
     previous: dict[str, str] = {}
     while queue:
         entry_s, node = heappop(queue)
@@ -127,9 +129,13 @@ def _search(
             if use_deadlines and transition.latest_exit_s is not None and exit_s >= transition.latest_exit_s:
                 continue
             edge = transition.edge
+            distance_m = length[node] + edge.length_m
+            if max_distance_m is not None and distance_m > max_distance_m:
+                continue
             current = earliest.get(edge.to_node_id)
             if current is None or exit_s < current:
                 earliest[edge.to_node_id] = exit_s
+                length[edge.to_node_id] = distance_m
                 previous[edge.to_node_id] = edge.edge_id
                 heappush(queue, (exit_s, edge.to_node_id))
     return None
@@ -201,8 +207,15 @@ def _replay(
 def earliest_route(
     graph: RoadNetwork, exposures: tuple[RoadClockEdge, ...], origin: str, goals: set[str],
     departure_s: Fraction, horizon_s: int, margin_s: float, mode: TravelMode = "driving",
-) -> RoutePath | Literal["no_route", "insufficient_data"]:
-    """Search the sealed Road Clock graph and recheck the chosen path in forward order."""
+    max_distance_m: float | None = None,
+) -> RoutePath | Literal["no_route", "insufficient_data", "too_far"]:
+    """Search the sealed Road Clock graph and recheck the chosen path in forward order.
+
+    With max_distance_m (walking), only paths up to that length count. "insufficient_data" then means a goal lies
+    within the length but beyond the horizon or coverage; "too_far" means goals are reachable only by longer paths.
+    The cap prunes on the length of each node's earliest path, so it is exact when time is proportional to length
+    and conservative otherwise.
+    """
     if not 0 <= departure_s <= horizon_s or not goals or origin in goals:
         return "insufficient_data"
     transitions = mode_transitions(graph, exposures, margin_s, mode)
@@ -210,15 +223,18 @@ def earliest_route(
         return "insufficient_data"
     outgoing = outgoing_from(tuple(transition for transition in transitions if not transition.affected))
 
-    result = _search(outgoing, origin, goals, departure_s, horizon_s)
+    cap = {} if max_distance_m is None else {"max_distance_m": max_distance_m}
+    result = _search(outgoing, origin, goals, departure_s, horizon_s, **cap)
     if result is not None:
         goal, arrival_s, previous = result
         clock = {item.edge_id: item for item in exposures}
         return _replay(graph, clock, previous, origin, goal, departure_s, arrival_s, horizon_s, Fraction(margin_s), mode) or "insufficient_data"
 
     # Relax only the sources of uncertainty. Known deadlines, restrictions and directions still apply.
-    if _search(outgoing, origin, goals, departure_s, None) is not None:
+    if _search(outgoing, origin, goals, departure_s, None, **cap) is not None:
         return "insufficient_data"
+    if max_distance_m is not None and _search(outgoing, origin, goals, departure_s, None) is not None:
+        return "too_far"
     return "no_route"
 
 

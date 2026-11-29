@@ -61,3 +61,19 @@ def location_search_radius_m() -> float:
     if not isfinite(value) or not 1000 <= value <= 100000:
         raise ValueError("WHICH_WAY_LOCATION_SEARCH_RADIUS_M requires metres from 1000 to 100000.")
     return value
+
+
+def walk_max_m() -> float:
+    """Longest walking route (metres) the backend offers before advising that driving may be needed."""
+    value = float(os.environ.get("WHICH_WAY_WALK_MAX_M", "5000"))
+    if not isfinite(value) or not 500 <= value <= 20000:
+        raise ValueError("WHICH_WAY_WALK_MAX_M requires metres from 500 to 20000.")
+    return value
+
+
+def walk_min_fire_m() -> float:
+    """Smallest distance (metres) from the fire for a walking safe point."""
+    value = float(os.environ.get("WHICH_WAY_WALK_MIN_FIRE_M", "1000"))
+    if not isfinite(value) or not 0 <= value <= 20000:
+        raise ValueError("WHICH_WAY_WALK_MIN_FIRE_M requires metres from 0 to 20000.")
+    return value

@@ -669,6 +669,94 @@
         }
       }
     },
+    "route_found_walking_safe_point": {
+      "operation_id": "calculateRoute",
+      "request": {
+        "incident_id": "incident_demo_01",
+        "forecast_id": "forecast_demo_01",
+        "origin": {
+          "type": "Point",
+          "coordinates": [24.006, 49.01]
+        },
+        "departure_time": "2026-11-27T12:05:00Z",
+        "travel_mode": "walking"
+      },
+      "status": 200,
+      "response": {
+        "forecast_id": "forecast_demo_01",
+        "travel_mode": "walking",
+        "status": "route_found",
+        "geometry": {
+          "type": "LineString",
+          "coordinates": [[24.006, 49.01], [24.006, 49.004]]
+        },
+        "destination": {
+          "destination_id": "safe_point_demo_path_1",
+          "name": "Safe point · 1.1 km from the fire",
+          "source": "source_demo_01",
+          "provenance": "synthetic",
+          "verification_status": "demonstration",
+          "kind": "safe_point",
+          "position": {
+            "type": "Point",
+            "coordinates": [24.006, 49.004]
+          }
+        },
+        "distance_m": 667,
+        "duration_s": 556,
+        "estimated_arrival_time": "2026-11-27T12:14:16Z",
+        "warnings": [
+          "Synthetic test route for UI development.",
+          "Walking times assume 1.2 m/s on mapped paths and roads; terrain, smoke, crowding and fitness are not modeled. Allow extra time and leave earlier than for driving."
+        ],
+        "risk": {
+          "level": "safe",
+          "reasons": [
+            {
+              "code": "outside_modeled_spread",
+              "severity": "info",
+              "message": "The destination is outside the modeled fire spread for 1 h."
+            },
+            {
+              "code": "safe_point_destination",
+              "severity": "info",
+              "message": "Destination is a safe point outside the modeled fire, not a named place."
+            }
+          ]
+        }
+      }
+    },
+    "walking_too_far": {
+      "operation_id": "calculateRoute",
+      "request": {
+        "incident_id": "incident_demo_01",
+        "forecast_id": "forecast_demo_01",
+        "origin": {
+          "type": "Point",
+          "coordinates": [24.006, 49.01]
+        },
+        "departure_time": "2026-11-27T12:05:00Z",
+        "travel_mode": "walking"
+      },
+      "status": 200,
+      "response": {
+        "forecast_id": "forecast_demo_01",
+        "travel_mode": "walking",
+        "status": "no_route",
+        "reason": "No safe point within 5 km on foot. Driving may be needed.",
+        "warnings": ["Synthetic test route for UI development."],
+        "risk": {
+          "level": "caution",
+          "reasons": [
+            {
+              "code": "walking_too_far",
+              "severity": "caution",
+              "message": "No safe point within 5 km on foot. Driving may be needed."
+            }
+          ]
+        }
+      }
+    },
     "walking_mode_not_supported": {
       "operation_id": "calculateRoute",
       "request": {

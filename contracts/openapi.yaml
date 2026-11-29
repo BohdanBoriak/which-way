@@ -203,6 +203,14 @@ paths:
         temporal margin and destination safety checks. The result echoes travel_mode. A scenario whose prepared
         graph has no walkable edges returns insufficient_data with risk code mode_not_supported for walking.
         If destination_id is omitted, select from the scenario destinations available to the pinned forecast.
+        Walking without destination_id also considers safe points (destination.kind safe_point): walkable graph
+        nodes classified safe within the horizon (no modeled hazard on roads within 500 m) and at least
+        WHICH_WAY_WALK_MIN_FIRE_M (default 1000 m) from the fire, i.e. the union of the hazard_forecast frames up
+        to the horizon and the scenario's fire observations. The earliest arrival among safe destinations wins. A
+        walking route is at most WHICH_WAY_WALK_MAX_M long (default 5000 m); when no destination is reachable
+        within it, the result is no_route with risk code walking_too_far ("No safe point within 5 km on foot.
+        Driving may be needed."). Driving uses named destinations only and has no length cap. A requested
+        destination_id always names a published destination; safe point IDs are not accepted.
         An origin that is not a unique graph node attaches to the nearest node with an outgoing edge usable by
         the travel mode within the configured WHICH_WAY_ROUTE_ATTACH_M distance (default 1500 m, 0 disables), preferring
         nodes whose outgoing access is not affected by the hazard at departure. The result then reports
@@ -611,6 +619,21 @@ components:
       required: [position]
       properties:
         position: { $ref: '#/components/schemas/Point' }
+    RouteDestination:
+      description: |
+        A published named place (kind absent or named_place), or for walking a virtual safe point (kind
+        safe_point). A safe point has destination_id safe_point_<node_id>, name "Safe point · N.N km from the
+        fire" (distance rounded down), source the road network source, provenance and verification_status from
+        the scenario road data (synthetic/demonstration, else observed/unverified), and position equal to the
+        last coordinate of geometry. Safe points are not part of the scenario evacuation points or the manifest.
+      allOf:
+        - $ref: '#/components/schemas/Destination'
+        - type: object
+          properties:
+            kind:
+              type: string
+              enum: [named_place, safe_point]
+              description: Absent means named_place.
     CreateLiveScenario:
       type: object
       additionalProperties: false
@@ -836,6 +859,8 @@ components:
             - outside_forecast
             - origin_outside_road_network
             - mode_not_supported
+            - walking_too_far
+            - safe_point_destination
           description: |
             outside_modeled_spread (info): destination has no modeled hazard on roads near it within the horizon.
             destination_at_risk: the modeled fire reaches the destination at `at`; caution when at least
@@ -853,6 +878,10 @@ components:
             (caution): the data do not resolve a route; message repeats reason.
             mode_not_supported (caution): the scenario's road data has no walkable edges, so walking routes
             are not available; message repeats reason.
+            walking_too_far (caution, with status no_route): no safe destination is reachable on foot within
+            the configured walking length (default 5 km); driving may be needed; message repeats reason.
+            safe_point_destination (info): the destination is a safe point outside the modeled fire, not a
+            named place.
         severity:
           type: string
           enum: [info, caution, unsafe]
@@ -871,7 +900,7 @@ components:
           properties:
             status: { type: string, const: route_found }
             geometry: { $ref: '#/components/schemas/LineString' }
-            destination: { $ref: '#/components/schemas/Destination' }
+            destination: { $ref: '#/components/schemas/RouteDestination' }
             distance_m: { type: number, minimum: 0 }
             duration_s: { type: integer, minimum: 0 }
             estimated_arrival_time:
