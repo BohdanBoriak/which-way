@@ -63,6 +63,14 @@ HIGHWAY_TIERS = (
 )
 PLACE_RANK = {"city": 0, "town": 1, "village": 2}
 MIN_DESTINATION_DISTANCE_M = 3000.0
+# Destinations are preferred at least this far from every detection, upwind or across the wind.
+PREFERRED_DESTINATION_DISTANCE_M = 4500.0
+# Places within this angle of the downwind direction lie in the fire's likely path; closer than
+# DOWNWIND_EXCLUSION_M to a detection they are never offered.
+DOWNWIND_SECTOR_DEG = 60.0
+CROSSWIND_LIMIT_DEG = 90.0
+DOWNWIND_EXCLUSION_M = 10000.0
+CALM_WIND_M_S = 0.5
 MAX_SNAP_M = 1500.0
 MAX_DESTINATIONS = 4
 MAX_STARTS = 3
@@ -250,6 +258,27 @@ def _spread(candidates, origin, limit: int, min_angle: float = 60.0):
     return picked
 
 
+def destination_preference(
+    origin: tuple[float, float], location: tuple[float, float], clearance_m: float,
+    wind_from_deg: float, wind_speed_m_s: float,
+) -> int | None:
+    """Preference tier for a candidate destination (lower is better), or None when it must not be offered.
+
+    wind_from_deg is where the wind comes from, clockwise from north, so the fire heads to wind_from_deg + 180.
+    Tier 0: upwind or across the wind, 1: oblique, 2: downwind but beyond DOWNWIND_EXCLUSION_M; +3 when closer than
+    PREFERRED_DESTINATION_DISTANCE_M. Calm wind ranks every direction as tier 0.
+    """
+    if clearance_m < MIN_DESTINATION_DISTANCE_M:
+        return None
+    near = 3 if clearance_m < PREFERRED_DESTINATION_DISTANCE_M else 0
+    if wind_speed_m_s < CALM_WIND_M_S:
+        return near
+    off = _angle(_bearing(origin, location), (wind_from_deg + 180) % 360)
+    if off < DOWNWIND_SECTOR_DEG:
+        return None if clearance_m < DOWNWIND_EXCLUSION_M else 2 + near
+    return (0 if off >= CROSSWIND_LIMIT_DEG else 1) + near
+
+
 def _overpass_elements(body: bytes) -> list[dict]:
     data = json.loads(body)
     # Overpass reports query timeouts and memory exhaustion in a remark next to partial results.
@@ -357,13 +386,14 @@ class LiveScenarioBuilder:
         for place in places:
             location = (place["lon"], place["lat"])
             clearance = min(_metres(location, spot) for spot in spots)
-            if clearance < MIN_DESTINATION_DISTANCE_M:
+            preference = destination_preference(origin, location, clearance, wind_from, wind_speed)
+            if preference is None:
                 continue
             node, snap_m = snap(location, used)
             if node is None or snap_m > MAX_SNAP_M:
                 continue
             rank = PLACE_RANK[place["tags"]["place"]]
-            candidates.append(((rank, -clearance), location, place, node, round(snap_m)))
+            candidates.append(((preference, rank, -clearance), location, place, node, round(snap_m)))
         candidates.sort(key=lambda item: item[0])
         destinations = []
         for _, location, place, node, snap_m in _spread(candidates, origin, MAX_DESTINATIONS):
