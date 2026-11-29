@@ -28,9 +28,9 @@ describe('live guidance', () => {
 
 describe('false-trigger guard', () => {
   it('offers a live route only within the threat radius', () => {
-    expect(withinThreatRadius([1800, 950])).toBe(true)
-    expect(withinThreatRadius([1000])).toBe(true)
-    expect(withinThreatRadius([1001, 4200])).toBe(false)
+    expect(withinThreatRadius([4200, 2950])).toBe(true)
+    expect(withinThreatRadius([3000])).toBe(true)
+    expect(withinThreatRadius([3001, 4200])).toBe(false)
     expect(withinThreatRadius([])).toBe(false)
   })
 
@@ -41,8 +41,8 @@ describe('false-trigger guard', () => {
         position: { type: 'Point', coordinates: [24.018, 49.026] }, source_id: 'firms_viirs_noaa20_nrt',
         observed_at: '2026-11-27T10:53:00Z', confidence: 'nominal', frp_mw: 16.6,
       },
-      distance_m: 3109, reused: false, limitations: ['Experimental.'], threat_radius_m: 1000,
+      distance_m: 4109, reused: false, limitations: ['Experimental.'], threat_radius_m: 3000,
     })
-    expect(parsed).toMatchObject({ status: 'no_nearby_threat', distanceM: 3109, threatRadiusM: 1000, incidentId: null })
+    expect(parsed).toMatchObject({ status: 'no_nearby_threat', distanceM: 4109, threatRadiusM: 3000, incidentId: null })
   })
 })

@@ -18,10 +18,10 @@ export type LiveGuidance = {
 const statuses = ['ready', 'pending', 'no_live_hotspot', 'no_nearby_threat', 'unavailable'] as const
 
 /**
- * False-trigger guard, mirroring the backend default WHICH_WAY_LIVE_GUIDANCE_THREAT_RADIUS_M (1000 m): the route
+ * False-trigger guard, mirroring the backend default WHICH_WAY_LIVE_GUIDANCE_THREAT_RADIUS_M (3000 m): the route
  * action is offered only when a satellite detection lies this close. The backend enforces it authoritatively.
  */
-export const THREAT_RADIUS_M = 1000
+export const THREAT_RADIUS_M = 3000
 
 export function withinThreatRadius(distancesM: readonly number[], radiusM = THREAT_RADIUS_M) {
   return distancesM.some((distance) => distance <= radiusM)

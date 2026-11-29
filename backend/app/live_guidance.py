@@ -58,7 +58,7 @@ def threat_radius_m() -> float:
 
     Guards against false triggers: a detection farther away does not warrant an evacuation route now.
     """
-    value = float(os.environ.get("WHICH_WAY_LIVE_GUIDANCE_THREAT_RADIUS_M", "1000"))
+    value = float(os.environ.get("WHICH_WAY_LIVE_GUIDANCE_THREAT_RADIUS_M", "3000"))
     if not (value == value and 100 <= value <= MAX_RADIUS_M):
         raise ValueError("WHICH_WAY_LIVE_GUIDANCE_THREAT_RADIUS_M requires 100 to 30000 metres.")
     return value

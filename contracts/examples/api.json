@@ -286,12 +286,12 @@
           "confidence": "nominal",
           "frp_mw": 16.6
         },
-        "distance_m": 3109,
+        "distance_m": 4109,
         "reused": false,
         "limitations": [
           "Experimental decision-support prototype. Follow official emergency instructions."
         ],
-        "threat_radius_m": 1000
+        "threat_radius_m": 3000
       }
     },
     "incident_created": {

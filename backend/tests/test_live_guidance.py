@@ -108,12 +108,12 @@ def test_included_point_widens_the_area_within_limits() -> None:
 
 def test_false_trigger_guard_builds_nothing_beyond_the_threat_radius(tmp_path, check_openapi) -> None:
     fetch = FakeFetch()
-    user = (LON + 0.0331, LAT + 0.0213)  # ~3.4 km from the detection, beyond the default 1000 m
+    user = (LON + 0.06, LAT + 0.02)  # ~4.8 km from the detection, beyond the default 3000 m
     with client_for(tmp_path, fetch) as client:
         response = client.post("/api/live-guidance", json=point(*user))
         body = response.json()
         assert body["status"] == "no_nearby_threat" and body["reason"] is None
-        assert body["threat_radius_m"] == 1000 and body["distance_m"] > 1000 and body["hotspot"] is not None
+        assert body["threat_radius_m"] == 3000 and body["distance_m"] > 3000 and body["hotspot"] is not None
         assert body["incident_id"] is None and body["forecast_id"] is None
         assert fetch.calls == []  # no Overpass or weather download, nothing built
         check_openapi(client, response, "/api/live-guidance", "requestLiveGuidance", request=point(*user))

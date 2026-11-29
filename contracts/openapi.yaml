@@ -307,7 +307,7 @@ paths:
         ready: incident_id and forecast_id name a completed forecast; request a route with POST /api/routes.
         pending: the forecast is still running; poll GET /api/forecasts/{forecast_id}.
         no_live_hotspot: no eligible detection lies within the radius. no_nearby_threat: the nearest eligible detection
-        is farther than the threat radius (threat_radius_m, default 1000 m), so no route is built (false-trigger
+        is farther than the threat radius (threat_radius_m, default 3000 m), so no route is built (false-trigger
         guard); hotspot and distance_m describe it. unavailable: reason names the failure.
         The position is used in memory only. A route is never a guarantee of safety.
       requestBody:

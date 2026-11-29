@@ -66,7 +66,7 @@ async function start() {
     } else if (result.status !== 'ready') {
       if (result.status === 'no_nearby_threat' && result.distanceM !== null) {
         messageParams.value = {
-          distance: (result.distanceM / 1000).toFixed(1), radius: ((result.threatRadiusM ?? 1000) / 1000).toFixed(1),
+          distance: (result.distanceM / 1000).toFixed(1), radius: ((result.threatRadiusM ?? 3000) / 1000).toFixed(1),
         }
         message.value = 'noThreat'
         return
