@@ -24,6 +24,16 @@ Set `WHICH_WAY_ROUTING_MARGIN_S` in the backend process environment before start
 
 An origin that equals a unique graph node is used as is. Any other origin, such as a tapped map point or a GPS fix, attaches to the nearest node with at least one outgoing drivable edge within `WHICH_WAY_ROUTE_ATTACH_M` metres (default 1500, range 0 to 5000, 0 disables attachment). Distance is planar in the scenario metric CRS and compares at millimetre resolution, with ties broken by node ID. A node with an outgoing edge that is neither burned-restricted nor affected at departure is preferred over a nearer node whose outgoing edges are all restricted or affected, so a start inside the fire area still attaches and receives the hazard outcome. The straight access leg to the attached node is not part of the road graph, so the Road Clock does not evaluate it against the hazard. The result reports `origin_attachment_m` and a warning. Geometry, `distance_m`, `duration_s` and the ETA cover only the graph path from the attached node. No candidate within the distance yields `insufficient_data` with an `origin_outside_road_network` reason. The Citizen map draws the access leg as a dashed line.
 
+## Travel modes
+
+`travel_mode` is `driving` or `walking`; the result echoes it. Driving uses `travel_time_s` on edges whose `modes` include `driving` and that pass the access rules. Walking uses `walking_time_s` (prepared at 1.2 m/s) on edges whose `modes` include `walking`, so footpaths that cars cannot use are available and car-only roads are not. Origin attachment picks the nearest node with an outgoing edge usable by the requested mode.
+
+Both modes read the same Road Clock exposures, burned-area restrictions, horizon and destination safety classification (location-based). The configured temporal margin is the same for both: it buffers the uncertain hazard timing, not the traveller, and walkers already face every deadline earlier because their exits come later. Terrain, smoke, crowding and fitness are not modeled; walking results carry a warning to that effect. The published evacuation deadlines remain driving-only.
+
+A graph prepared before walking support has no walkable edges. Walking then returns `insufficient_data` with risk code `mode_not_supported` rather than `no_route`.
+
+`POST /api/routes/options` takes the same body without `travel_mode` and returns `{driving, walking}`, each identical to the corresponding single request, so a client can show the alternatives side by side.
+
 ## Outcomes
 
 | Outcome | Evidence |

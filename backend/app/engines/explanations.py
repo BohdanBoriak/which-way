@@ -1,11 +1,11 @@
-"""Operator comparisons for a single pinned driving request."""
+"""Operator comparisons for a single pinned route request in its travel mode."""
 
 from dataclasses import dataclass
 from fractions import Fraction
 from typing import Literal
 
 from app.engines.contracts import RoadClockEdge
-from app.engines.routing import RoutePath, Transition, baseline_path, driving_transitions, earliest_route
+from app.engines.routing import RoutePath, Transition, TravelMode, baseline_path, earliest_route, mode_transitions
 from app.geodata.models import RoadEdge, RoadNetwork
 
 
@@ -70,9 +70,9 @@ def _reassess(
 
 def compare_routes(
     graph: RoadNetwork, exposures: tuple[RoadClockEdge, ...], origin: str, goal: str,
-    departure_s: Fraction, horizon_s: int, margin_s: float,
+    departure_s: Fraction, horizon_s: int, margin_s: float, mode: TravelMode = "driving",
 ) -> tuple[Comparison, ...]:
-    transitions = driving_transitions(graph, exposures, margin_s)
+    transitions = mode_transitions(graph, exposures, margin_s, mode)
     if transitions is None or origin == goal or not 0 <= departure_s <= horizon_s:
         return tuple(Comparison(strategy, "not_evaluated") for strategy in STRATEGIES)
     by_id = {transition.edge.edge_id: transition for transition in transitions}
@@ -84,7 +84,7 @@ def compare_routes(
     )
     fastest = baseline_path(graph, transitions, origin, goal, departure_s)
     static = baseline_path(graph, static_edges, origin, goal, departure_s)
-    adaptive = earliest_route(graph, exposures, origin, {goal}, departure_s, horizon_s, margin_s)
+    adaptive = earliest_route(graph, exposures, origin, {goal}, departure_s, horizon_s, margin_s, mode)
     return (
         _reassess("fastest", fastest, by_id, departure_s, horizon_s, margin),
         _reassess("static", static, by_id, departure_s, horizon_s, margin),

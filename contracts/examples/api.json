@@ -612,6 +612,169 @@
         }
       }
     },
+    "route_found_walking": {
+      "operation_id": "calculateRoute",
+      "request": {
+        "incident_id": "incident_demo_01",
+        "forecast_id": "forecast_demo_01",
+        "origin": {
+          "type": "Point",
+          "coordinates": [24.006, 49.01]
+        },
+        "departure_time": "2026-11-27T12:05:00Z",
+        "travel_mode": "walking",
+        "destination_id": "destination_demo_01"
+      },
+      "status": 200,
+      "response": {
+        "forecast_id": "forecast_demo_01",
+        "travel_mode": "walking",
+        "status": "route_found",
+        "geometry": {
+          "type": "LineString",
+          "coordinates": [
+            [24.006, 49.01],
+            [24.015, 49.014],
+            [24.021, 49.016]
+          ]
+        },
+        "destination": {
+          "destination_id": "destination_demo_01",
+          "name": "Synthetic meeting point",
+          "source": "source_demo_01",
+          "provenance": "synthetic",
+          "verification_status": "demonstration",
+          "position": {
+            "type": "Point",
+            "coordinates": [24.021, 49.016]
+          }
+        },
+        "distance_m": 1250,
+        "duration_s": 1042,
+        "estimated_arrival_time": "2026-11-27T12:22:22Z",
+        "minimum_time_margin_s": 95,
+        "warnings": [
+          "Synthetic test route for UI development.",
+          "Walking times assume 1.2 m/s on mapped paths and roads; terrain, smoke, crowding and fitness are not modeled. Allow extra time and leave earlier than for driving."
+        ],
+        "risk": {
+          "level": "safe",
+          "reasons": [
+            {
+              "code": "outside_modeled_spread",
+              "severity": "info",
+              "message": "The destination is outside the modeled fire spread for 1 h."
+            }
+          ]
+        }
+      }
+    },
+    "walking_mode_not_supported": {
+      "operation_id": "calculateRoute",
+      "request": {
+        "incident_id": "incident_demo_01",
+        "forecast_id": "forecast_demo_01",
+        "origin": {
+          "type": "Point",
+          "coordinates": [24.006, 49.01]
+        },
+        "departure_time": "2026-11-27T12:05:00Z",
+        "travel_mode": "walking"
+      },
+      "status": 200,
+      "response": {
+        "forecast_id": "forecast_demo_01",
+        "travel_mode": "walking",
+        "status": "insufficient_data",
+        "reason": "Walking routes are not available for this scenario's road data: the prepared graph has no walkable edges (mode_not_supported).",
+        "warnings": ["Synthetic test route for UI development."],
+        "risk": {
+          "level": "caution",
+          "reasons": [
+            {
+              "code": "mode_not_supported",
+              "severity": "caution",
+              "message": "Walking routes are not available for this scenario's road data: the prepared graph has no walkable edges (mode_not_supported)."
+            }
+          ]
+        }
+      }
+    },
+    "route_options": {
+      "operation_id": "calculateRouteOptions",
+      "request": {
+        "incident_id": "incident_demo_01",
+        "forecast_id": "forecast_demo_01",
+        "origin": {
+          "type": "Point",
+          "coordinates": [24.006, 49.01]
+        },
+        "departure_time": "2026-11-27T12:05:00Z",
+        "destination_id": "destination_demo_01"
+      },
+      "status": 200,
+      "response": {
+        "driving": {
+          "forecast_id": "forecast_demo_01",
+          "travel_mode": "driving",
+          "status": "route_found",
+          "geometry": {
+            "type": "LineString",
+            "coordinates": [
+              [24.006, 49.01],
+              [24.012, 49.011],
+              [24.021, 49.016]
+            ]
+          },
+          "destination": {
+            "destination_id": "destination_demo_01",
+            "name": "Synthetic meeting point",
+            "source": "source_demo_01",
+            "provenance": "synthetic",
+            "verification_status": "demonstration",
+            "position": {
+              "type": "Point",
+              "coordinates": [24.021, 49.016]
+            }
+          },
+          "distance_m": 1400,
+          "duration_s": 300,
+          "estimated_arrival_time": "2026-11-27T12:10:00Z",
+          "minimum_time_margin_s": 120,
+          "warnings": ["Synthetic test route for UI development."],
+          "risk": {
+            "level": "safe",
+            "reasons": [
+              {
+                "code": "outside_modeled_spread",
+                "severity": "info",
+                "message": "The destination is outside the modeled fire spread for 1 h."
+              }
+            ]
+          }
+        },
+        "walking": {
+          "forecast_id": "forecast_demo_01",
+          "travel_mode": "walking",
+          "status": "no_route",
+          "reason": "The known directed access and hazard restrictions rule out a route to the eligible destinations.",
+          "warnings": [
+            "Synthetic test route for UI development.",
+            "Walking times assume 1.2 m/s on mapped paths and roads; terrain, smoke, crowding and fitness are not modeled. Allow extra time and leave earlier than for driving."
+          ],
+          "risk": {
+            "level": "unsafe",
+            "reasons": [
+              {
+                "code": "no_route",
+                "severity": "unsafe",
+                "message": "The known directed access and hazard restrictions rule out a route to the eligible destinations."
+              }
+            ]
+          }
+        }
+      }
+    },
     "ewss_encode_request": {
       "operation_id": "encodeAlert",
       "request": {

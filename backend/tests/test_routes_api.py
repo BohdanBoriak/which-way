@@ -104,7 +104,7 @@ def test_unavailable_has_no_route_geometry(live, check_openapi, changes, status,
     response = client.post("/api/routes", json=command)
     body = response.json()
     assert response.status_code == 200 and body["status"] == status
-    assert set(body) == {"forecast_id", "status", "reason", "warnings", "risk"}
+    assert set(body) == {"forecast_id", "travel_mode", "status", "reason", "warnings", "risk"}
     assert body["risk"] == {"level": level, "reasons": [{"code": code, "severity": level, "message": body["reason"]}]}
     check_route_response(client, response, check_openapi, request=command)
 
@@ -114,7 +114,7 @@ def test_unavailable_has_no_route_geometry(live, check_openapi, changes, status,
     ({"forecast_id": "missing"}, 404, "forecast_not_found"),
     ({"destination_id": "missing"}, 404, "destination_not_found"),
     ({"destination_id": None}, 422, "invalid_request"),
-    ({"travel_mode": "walking"}, 422, "invalid_request"),
+    ({"travel_mode": "cycling"}, 422, "invalid_request"),
     ({"departure_time": "2026-11-27T12:00:00+00:00"}, 422, "invalid_request"),
     ({"origin": {"type": "Point", "coordinates": ["24.006", 49.01]}}, 422, "invalid_request"),
     ({"origin": {"type": "Point", "coordinates": [True, 49.01]}}, 422, "invalid_request"),

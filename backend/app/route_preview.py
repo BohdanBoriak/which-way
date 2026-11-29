@@ -66,7 +66,9 @@ def explain_route(
         return unavailable
     goal, destination = min(goals.items(), key=lambda item: item[1].destination_id)
     comparisons = []
-    for comparison in compare_routes(clock.graph, clock.edges, origin, goal, departure_s, clock.horizon_s, margin_s):
+    for comparison in compare_routes(
+        clock.graph, clock.edges, origin, goal, departure_s, clock.horizon_s, margin_s, command.travel_mode,
+    ):
         blocker = comparison.first_block
         evidence = None
         if blocker is not None:

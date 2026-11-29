@@ -1,4 +1,4 @@
-"""Attach a route origin that is not a graph node to the nearest drivable road node.
+"""Attach a route origin that is not a graph node to the nearest road node usable by the travel mode.
 
 The access leg from the chosen point to the attached node is not part of the road graph, so the
 Road Clock does not evaluate it against the hazard. Callers must report the attachment distance.
@@ -14,7 +14,7 @@ from pyproj.exceptions import ProjError
 
 from app.engines.contracts import RoadClockEdge
 from app.geodata.models import Position, RoadNetwork
-from app.geodata.osm import allows_driving
+from app.engines.routing import TravelMode, allows_mode
 
 
 @dataclass(frozen=True)
@@ -48,9 +48,9 @@ def _clear_at_departure(exposure: RoadClockEdge, departure_s: Fraction) -> bool:
 
 def attach_origin(
     graph: RoadNetwork, exposures: tuple[RoadClockEdge, ...], metric_crs: str, position: Position,
-    departure_s: Fraction, max_distance_m: float,
+    departure_s: Fraction, max_distance_m: float, mode: TravelMode = "driving",
 ) -> OriginAttachment | None:
-    """Return the nearest unique-position node with an outgoing drivable edge within the distance.
+    """Return the nearest unique-position node with an outgoing edge usable by the mode within the distance.
 
     Nodes with an outgoing edge that is not affected by the hazard at departure (nor burned-restricted)
     are preferred over nearer nodes whose every outgoing edge is affected. A start in the fire area
@@ -64,7 +64,7 @@ def attach_origin(
     usable: dict[str, bool] = {}
     for edge in graph.edges:
         exposure = clock.get(edge.edge_id)
-        if exposure is None or not allows_driving(edge):
+        if exposure is None or not allows_mode(edge, mode):
             continue
         clear = _clear_at_departure(exposure, departure_s)
         usable[edge.from_node_id] = usable.get(edge.from_node_id, False) or clear

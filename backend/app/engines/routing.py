@@ -1,4 +1,11 @@
-"""Deterministic earliest-arrival paths under monotone Road Clock closures."""
+"""Deterministic earliest-arrival paths under monotone Road Clock closures.
+
+Every search runs for one travel mode. Driving uses ``travel_time_s`` on edges that allow driving; walking uses
+``walking_time_s`` on edges that allow walking. Both modes read the same Road Clock exposures, apply the same burned
+area restrictions and keep the same configured temporal margin before a predicted hazard: the margin is a buffer on
+the hazard timing, not on the traveller, so it is not scaled for the slower mode. Walking durations are already
+longer, so any deadline binds earlier for walkers.
+"""
 
 from collections import defaultdict
 from dataclasses import dataclass
@@ -9,7 +16,10 @@ from typing import Literal
 
 from app.engines.contracts import RoadClockEdge
 from app.geodata.models import Position, RoadEdge, RoadNetwork
-from app.geodata.osm import allows_driving
+from app.geodata.osm import allows_driving, allows_walking
+
+
+TravelMode = Literal["driving", "walking"]
 
 
 @dataclass(frozen=True)
@@ -38,8 +48,30 @@ class Transition:
         return self.exposure.availability_status == "already_affected"
 
 
+def allows_mode(edge: RoadEdge, mode: TravelMode) -> bool:
+    return allows_walking(edge) if mode == "walking" else allows_driving(edge)
+
+
+def mode_time_s(edge: RoadEdge, mode: TravelMode) -> float | None:
+    """Traversal time of the edge in the mode, or None when the mode may not use it."""
+    if not allows_mode(edge, mode):
+        return None
+    return edge.walking_time_s if mode == "walking" else edge.travel_time_s
+
+
+def supports_mode(graph: RoadNetwork, mode: TravelMode) -> bool:
+    """Whether the prepared graph has any edge for the mode (bundles prepared before walking have none)."""
+    return any(allows_mode(edge, mode) for edge in graph.edges)
+
+
 def driving_transitions(
     graph: RoadNetwork, exposures: tuple[RoadClockEdge, ...], margin_s: float,
+) -> tuple[Transition, ...] | None:
+    return mode_transitions(graph, exposures, margin_s, "driving")
+
+
+def mode_transitions(
+    graph: RoadNetwork, exposures: tuple[RoadClockEdge, ...], margin_s: float, mode: TravelMode,
 ) -> tuple[Transition, ...] | None:
     """Use the same directed access, independent restrictions and exact deadlines for each search."""
     if not isfinite(margin_s) or margin_s < 0:
@@ -52,8 +84,11 @@ def driving_transitions(
     for edge in sorted(graph.edges, key=lambda item: item.edge_id):
         if not isfinite(edge.travel_time_s) or edge.travel_time_s <= 0:
             return None
+        time_s = mode_time_s(edge, mode)
+        if time_s is not None and (not isfinite(time_s) or time_s <= 0):
+            return None
         exposure = clock[edge.edge_id]
-        if exposure.burned_area_restricted or not allows_driving(edge):
+        if exposure.burned_area_restricted or time_s is None:
             continue
         latest_exit_s = None
         if exposure.availability_status == "predicted_affected":
@@ -61,7 +96,7 @@ def driving_transitions(
             if lower is None or not isfinite(lower) or lower < 0:
                 return None
             latest_exit_s = Fraction(lower) - margin
-        transitions.append(Transition(edge, Fraction(edge.travel_time_s), latest_exit_s, exposure))
+        transitions.append(Transition(edge, Fraction(time_s), latest_exit_s, exposure))
     return tuple(transitions)
 
 
@@ -116,6 +151,7 @@ def reconstruct(graph: RoadNetwork, previous: dict[str, str], origin: str, goal:
 def _replay(
     graph: RoadNetwork, clock: dict[str, RoadClockEdge], previous: dict[str, str],
     origin: str, goal: str, departure_s: Fraction, expected_arrival_s: Fraction, horizon_s: int, margin_s: Fraction,
+    mode: TravelMode,
 ) -> RoutePath | None:
     chain = reconstruct(graph, previous, origin, goal)
     if chain is None:
@@ -128,13 +164,14 @@ def _replay(
     minimum_margin_s = None
     for edge in chain:
         exposure = clock[edge.edge_id]
+        time_s = mode_time_s(edge, mode)
         if (
             edge.from_node_id != node or edge.coordinates[0] != coordinates[-1]
-            or edge.coordinates[-1] != positions[edge.to_node_id] or not allows_driving(edge)
-            or exposure.burned_area_restricted or edge.travel_time_s <= 0
+            or edge.coordinates[-1] != positions[edge.to_node_id] or time_s is None
+            or exposure.burned_area_restricted or time_s <= 0
         ):
             return None
-        exit_s += Fraction(edge.travel_time_s)
+        exit_s += Fraction(time_s)
         if exit_s > horizon_s:
             return None
         if exposure.availability_status == "predicted_affected":
@@ -163,12 +200,12 @@ def _replay(
 
 def earliest_route(
     graph: RoadNetwork, exposures: tuple[RoadClockEdge, ...], origin: str, goals: set[str],
-    departure_s: Fraction, horizon_s: int, margin_s: float,
+    departure_s: Fraction, horizon_s: int, margin_s: float, mode: TravelMode = "driving",
 ) -> RoutePath | Literal["no_route", "insufficient_data"]:
     """Search the sealed Road Clock graph and recheck the chosen path in forward order."""
     if not 0 <= departure_s <= horizon_s or not goals or origin in goals:
         return "insufficient_data"
-    transitions = driving_transitions(graph, exposures, margin_s)
+    transitions = mode_transitions(graph, exposures, margin_s, mode)
     if transitions is None:
         return "insufficient_data"
     outgoing = outgoing_from(tuple(transition for transition in transitions if not transition.affected))
@@ -177,7 +214,7 @@ def earliest_route(
     if result is not None:
         goal, arrival_s, previous = result
         clock = {item.edge_id: item for item in exposures}
-        return _replay(graph, clock, previous, origin, goal, departure_s, arrival_s, horizon_s, Fraction(margin_s)) or "insufficient_data"
+        return _replay(graph, clock, previous, origin, goal, departure_s, arrival_s, horizon_s, Fraction(margin_s), mode) or "insufficient_data"
 
     # Relax only the sources of uncertainty. Known deadlines, restrictions and directions still apply.
     if _search(outgoing, origin, goals, departure_s, None) is not None:

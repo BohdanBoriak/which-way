@@ -15,10 +15,11 @@ from app.engines.destination_safety import (
     DETECTION_STANDOFF_M, FALLBACK_CLEARANCE_S, SAFETY_RADIUS_M, classify_destinations, fallback_allowed,
     hazard_clock, nearest_detection_m,
 )
-from app.engines.routing import RoutePath, earliest_route
+from app.engines.routing import RoutePath, TravelMode, earliest_route, supports_mode
 from app.forecasts.models import RequestTime
 from app.forecasts.repository import StoredRoadClock
 from app.geodata.models import EntityId, Latitude, Longitude, Point, Position, Text
+from app.geodata.osm import WALKING_SPEED_M_S
 from app.scenarios import Destination
 
 
@@ -40,12 +41,13 @@ RouteTime = Annotated[
 ]
 
 
-class RouteRequest(BaseModel, extra="forbid"):
+class RouteOptionsRequest(BaseModel, extra="forbid"):
+    """One origin and departure, evaluated for every travel mode."""
+
     incident_id: EntityId
     forecast_id: EntityId
     origin: RouteOrigin
     departure_time: RouteTime
-    travel_mode: Literal["driving"]
     destination_id: EntityId | SkipJsonSchema[None] = None
 
     @field_validator("destination_id", mode="before")
@@ -54,6 +56,13 @@ class RouteRequest(BaseModel, extra="forbid"):
         if value is None:
             raise ValueError("Omit the destination ID to let the backend select a destination.")
         return value
+
+    def for_mode(self, travel_mode: TravelMode) -> "RouteRequest":
+        return RouteRequest(**self.model_dump(exclude_none=True), travel_mode=travel_mode)
+
+
+class RouteRequest(RouteOptionsRequest):
+    travel_mode: TravelMode
 
 
 class RouteLine(BaseModel, extra="forbid"):
@@ -70,6 +79,7 @@ RiskCode = Literal[
     "outside_modeled_spread", "destination_at_risk", "fallback_destination", "destination_unknown_coverage",
     "near_active_detection", "access_leg_unevaluated", "unverified_destination",
     "no_safe_route", "no_route", "insufficient_data", "outside_forecast", "origin_outside_road_network",
+    "mode_not_supported",
 ]
 _LEVEL_OF: dict[str, RiskLevel] = {"info": "safe", "caution": "caution", "unsafe": "unsafe"}
 _RANK = {"safe": 0, "caution": 1, "unsafe": 2}
@@ -120,6 +130,8 @@ def attachment_risk(distance_m: float) -> RouteRiskReason:
 
 class RouteOutcome(BaseModel, extra="forbid"):
     forecast_id: EntityId
+    # Echo of the requested travel mode. Optional so that earlier clients and fixtures stay valid.
+    travel_mode: TravelMode | SkipJsonSchema[None] = None
     warnings: tuple[Text, ...]
     # Structured summary of the same decisions that produce the warnings or the reason. Additive and optional.
     risk: RouteRisk | SkipJsonSchema[None] = None
@@ -145,13 +157,34 @@ class RouteUnavailable(RouteOutcome):
 RouteResult = Annotated[RouteFound | RouteUnavailable, Field(discriminator="status")]
 
 
+class RouteOptions(BaseModel, extra="forbid"):
+    """Driving and walking results for the same origin and departure, each as returned by a single route request."""
+
+    driving: RouteResult
+    walking: RouteResult
+
+
+DRIVING_TIMES_WARNING = (
+    "Driving times use the prepared road graph. Live traffic, turn restrictions and temporary closures are unverified."
+)
+WALKING_TIMES_WARNING = (
+    f"Walking times assume {WALKING_SPEED_M_S:g} m/s on mapped paths and roads; terrain, smoke, crowding and "
+    "fitness are not modeled. Allow extra time and leave earlier than for driving."
+)
+MODE_NOT_SUPPORTED = (
+    "Walking routes are not available for this scenario's road data: the prepared graph has no walkable edges "
+    "(mode_not_supported)."
+)
+
+
 def route_warnings(
     margin_s: float, *, synthetic: bool = False, historical: bool = False, current: bool = False,
+    travel_mode: TravelMode = "driving",
 ) -> tuple[str, ...]:
     warnings = (
         "WHICH WAY is an experimental decision-support prototype. Follow current instructions from authorities.",
         f"The configured {margin_s:g} s temporal margin is a demonstration assumption without empirical validation.",
-        "Driving times use the prepared road graph. Live traffic, turn restrictions and temporary closures are unverified.",
+        WALKING_TIMES_WARNING if travel_mode == "walking" else DRIVING_TIMES_WARNING,
         "Destinations must coincide with unique graph nodes. An eligible destination does not establish on-site conditions.",
     )
     if synthetic:
@@ -176,9 +209,10 @@ def attachment_warning(distance_m: float) -> str:
     )
 
 
-def outside_network_reason(max_distance_m: float) -> str:
+def outside_network_reason(max_distance_m: float, travel_mode: TravelMode = "driving") -> str:
+    kind = "walkable" if travel_mode == "walking" else "drivable"
     return (
-        f"The origin is outside the road network: no drivable road node lies within {max_distance_m:g} m "
+        f"The origin is outside the road network: no {kind} road node lies within {max_distance_m:g} m "
         "(origin_outside_road_network)."
     )
 
@@ -199,9 +233,10 @@ def resolve_origin(
         return UNMATCHED_ORIGIN
     attached = attach_origin(
         clock.graph, clock.edges, clock.snapshot.inputs.metric_crs, position, departure_s, attach_m,
+        command.travel_mode,
     )
     if attached is None:
-        return outside_network_reason(attach_m)
+        return outside_network_reason(attach_m, command.travel_mode)
     return attached.node_id, attached
 
 
@@ -236,7 +271,9 @@ def _choose_route(
     hours = f"{clock.horizon_s / 3600:g} h"
 
     def search(nodes: set[str]) -> RoutePath | str:
-        return earliest_route(clock.graph, clock.edges, origin, nodes, departure_s, clock.horizon_s, margin_s)
+        return earliest_route(
+            clock.graph, clock.edges, origin, nodes, departure_s, clock.horizon_s, margin_s, command.travel_mode,
+        )
 
     def at_risk_note(node: str, path: RoutePath) -> tuple[str, RouteRiskReason]:
         name = goals[node].name
@@ -336,15 +373,24 @@ def _choose_route(
 def evaluate_route(
     command: RouteRequest, clock: StoredRoadClock, margin_s: float, attach_m: float = 0,
 ) -> RouteFound | RouteUnavailable:
-    """Evaluate a pinned route. With attach_m > 0 an off-graph origin attaches to the nearest drivable node.
+    """Evaluate a pinned route in the requested travel mode and echo the mode in the result.
 
-    Distance, duration and arrival then cover only the graph path from the attached node.
+    With attach_m > 0 an off-graph origin attaches to the nearest node usable by the mode. Distance, duration and
+    arrival then cover only the graph path from the attached node. Walking uses the same Road Clock exposures,
+    destination safety and configured margin as driving, with walking times on walkable edges.
     """
+    result = _evaluate_route(command, clock, margin_s, attach_m)
+    return result.model_copy(update={"travel_mode": command.travel_mode})
+
+
+def _evaluate_route(
+    command: RouteRequest, clock: StoredRoadClock, margin_s: float, attach_m: float,
+) -> RouteFound | RouteUnavailable:
     snapshot = clock.snapshot
     synthetic = snapshot.inputs.scenario_type == "synthetic"
     warnings = route_warnings(
         margin_s, synthetic=synthetic, historical=snapshot.inputs.scenario_type == "historical",
-        current=snapshot.inputs.scenario_type == "current",
+        current=snapshot.inputs.scenario_type == "current", travel_mode=command.travel_mode,
     )
 
     attachment: dict[str, float] = {}
@@ -359,6 +405,8 @@ def evaluate_route(
     departure, subsecond, departure_s = route_departure(command.departure_time, clock.reference_time)
     if not 0 <= departure_s <= clock.horizon_s:
         return insufficient("Departure is outside the published forecast horizon.", "outside_forecast")
+    if not supports_mode(clock.graph, command.travel_mode):
+        return insufficient(MODE_NOT_SUPPORTED, "mode_not_supported")
 
     resolved = resolve_origin(command, clock, departure_s, attach_m)
     if isinstance(resolved, str):

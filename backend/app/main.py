@@ -42,13 +42,14 @@ from app.location import (
 )
 from app.route_preview import explain_route
 from app.routes import (
-    RouteRequest, RouteResult, RouteUnavailable, evaluate_route, risk_reason, route_risk, route_warnings,
+    RouteOptions, RouteOptionsRequest, RouteRequest, RouteResult, RouteUnavailable, evaluate_route, risk_reason,
+    route_risk, route_warnings,
 )
 from app.scenarios import LIVE_PREFIX, ScenarioDetail, ScenarioSummary, load_scenarios
 
 
 logger = logging.getLogger(__name__)
-NO_STORE_ERRORS = frozenset({"/api/routes", "/api/location/assessment", "/api/live-fires", "/api/live-scenarios", "/api/live-guidance"})
+NO_STORE_ERRORS = frozenset({"/api/routes", "/api/routes/options", "/api/location/assessment", "/api/live-fires", "/api/live-scenarios", "/api/live-guidance"})
 LIVE_FIRES_CACHE = "public, max-age=120"
 # Downloads of an operator live build end within this, behind the proxy's 60 s read timeout.
 LIVE_DOWNLOAD_BUDGET_S = 45.0
@@ -193,17 +194,15 @@ def create_app(
         response.headers["Cache-Control"] = "no-store"
         return status
 
-    @app.post(
-        "/api/routes", operation_id="calculateRoute", tags=["Routing"],
-        response_model=RouteResult, response_model_exclude_none=True,
-        responses={
-            **client_errors,
-            200: {"headers": {"Cache-Control": {"required": True, "schema": {"type": "string", "const": "no-store"}}}},
-            409: {"model": ErrorResponse, "description": "The forecast has not completed or belongs to a different incident."},
-            "default": {"model": ErrorResponse, "description": "Route evaluation failed."},
-        },
-    )
-    def calculate_route(command: RouteRequest, request: Request, response: Response) -> RouteResult | JSONResponse:
+    route_responses = {
+        **client_errors,
+        200: {"headers": {"Cache-Control": {"required": True, "schema": {"type": "string", "const": "no-store"}}}},
+        409: {"model": ErrorResponse, "description": "The forecast has not completed or belongs to a different incident."},
+        "default": {"model": ErrorResponse, "description": "Route evaluation failed."},
+    }
+
+    def pinned_clock(command: RouteOptionsRequest):
+        """Check the incident, forecast and destination; return the verified Road Clock or None."""
         incident = store.get(command.incident_id)
         if incident is None:
             raise ApiError(404, "incident_not_found", "The requested incident was not found.")
@@ -215,25 +214,36 @@ def create_app(
         if job.status != "completed":
             raise ApiError(409, "forecast_not_completed", "Route evaluation requires a completed forecast.")
 
-        response.headers["Cache-Control"] = "no-store"
         status = orchestrator.status(job.forecast_id)
         clock = jobs.load_road_clock(job.forecast_id) if status is not None and status.status == "completed" else None
         if clock is None or clock.snapshot.inputs.scenario_id != job.scenario_id:
-            clock = None
+            return None
+        if command.destination_id is not None and all(
+            item.destination_id != command.destination_id for item in clock.snapshot.destinations
+        ):
+            raise ApiError(404, "destination_not_found", "The requested destination was not found in the pinned forecast.")
+        return clock
+
+    def route_result(command: RouteRequest, clock) -> tuple[RouteResult, float]:
+        if clock is None:
             reason = "The completed forecast has no verified private Road Clock data."
-            result = RouteUnavailable(
-                forecast_id=job.forecast_id, status="insufficient_data", warnings=route_warnings(margin_s),
+            return RouteUnavailable(
+                forecast_id=command.forecast_id, travel_mode=command.travel_mode, status="insufficient_data",
+                warnings=route_warnings(margin_s, travel_mode=command.travel_mode),
                 reason=reason, risk=route_risk((risk_reason("insufficient_data", "caution", reason),)),
-            )
-            selected_margin = margin_s
-        else:
-            if command.destination_id is not None and all(
-                item.destination_id != command.destination_id for item in clock.snapshot.destinations
-            ):
-                raise ApiError(404, "destination_not_found", "The requested destination was not found in the pinned forecast.")
-            pinned_margin = clock.snapshot.evacuation_preview_margin_s
-            selected_margin = margin_s if pinned_margin is None else pinned_margin
-            result = evaluate_route(command, clock, selected_margin, attach_m)
+            ), margin_s
+        pinned_margin = clock.snapshot.evacuation_preview_margin_s
+        selected_margin = margin_s if pinned_margin is None else pinned_margin
+        return evaluate_route(command, clock, selected_margin, attach_m), selected_margin
+
+    @app.post(
+        "/api/routes", operation_id="calculateRoute", tags=["Routing"],
+        response_model=RouteResult, response_model_exclude_none=True, responses=route_responses,
+    )
+    def calculate_route(command: RouteRequest, request: Request, response: Response) -> RouteResult | JSONResponse:
+        clock = pinned_clock(command)
+        response.headers["Cache-Control"] = "no-store"
+        result, selected_margin = route_result(command, clock)
         if preview and request.query_params.getlist("include_explanation") == ["true"]:
             explanation = explain_route(command, clock, result, selected_margin, attach_m)
             return JSONResponse({
@@ -241,6 +251,19 @@ def create_app(
                 "explanation": explanation.model_dump(mode="json", exclude_none=True),
             }, headers={"Cache-Control": "no-store"})
         return result
+
+    @app.post(
+        "/api/routes/options", operation_id="calculateRouteOptions", tags=["Routing"],
+        response_model=RouteOptions, response_model_exclude_none=True, responses=route_responses,
+    )
+    def calculate_route_options(command: RouteOptionsRequest, response: Response) -> RouteOptions:
+        """Evaluate driving and walking for one origin and departure, exactly as two route requests would."""
+        clock = pinned_clock(command)
+        response.headers["Cache-Control"] = "no-store"
+        return RouteOptions(
+            driving=route_result(command.for_mode("driving"), clock)[0],
+            walking=route_result(command.for_mode("walking"), clock)[0],
+        )
 
     demo_incident = configured_demo_incident()
 

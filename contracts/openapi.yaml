@@ -196,11 +196,15 @@ paths:
     post:
       tags: [Routing]
       operationId: calculateRoute
-      summary: Calculate a driving route for a pinned forecast version
+      summary: Calculate a driving or walking route for a pinned forecast version
       description: |
+        travel_mode selects driving (travel_time_s on drivable edges) or walking (walking_time_s, 1.2 m/s, on
+        walkable edges). Both modes use the same Road Clock exposures, burned-area restrictions, configured
+        temporal margin and destination safety checks. The result echoes travel_mode. A scenario whose prepared
+        graph has no walkable edges returns insufficient_data with risk code mode_not_supported for walking.
         If destination_id is omitted, select from the scenario destinations available to the pinned forecast.
-        An origin that is not a unique graph node attaches to the nearest node with an outgoing drivable
-        edge within the configured WHICH_WAY_ROUTE_ATTACH_M distance (default 1500 m, 0 disables), preferring
+        An origin that is not a unique graph node attaches to the nearest node with an outgoing edge usable by
+        the travel mode within the configured WHICH_WAY_ROUTE_ATTACH_M distance (default 1500 m, 0 disables), preferring
         nodes whose outgoing access is not affected by the hazard at departure. The result then reports
         origin_attachment_m and a warning. The access leg is not evaluated against the hazard and is excluded
         from geometry, distance_m, duration_s and estimated_arrival_time. An origin farther from the road
@@ -220,6 +224,37 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/RouteResult' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409':
+          description: The forecast has not completed or belongs to a different incident.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '422': { $ref: '#/components/responses/InvalidRequest' }
+        default: { $ref: '#/components/responses/Error' }
+  /api/routes/options:
+    post:
+      tags: [Routing]
+      operationId: calculateRouteOptions
+      summary: Calculate driving and walking alternatives for one origin and departure
+      description: |
+        Convenience for showing both modes side by side. Each member is exactly the result POST /api/routes
+        returns for the same body with that travel_mode, including warnings, risk and attachment. Request
+        errors (404, 409, 422) apply to the shared body and are returned once. Operator explanations are not
+        available here.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/RouteOptionsRequest' }
+      responses:
+        '200':
+          description: One route result per travel mode.
+          headers:
+            Cache-Control: { $ref: '#/components/headers/NoStore' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RouteOptions' }
         '404': { $ref: '#/components/responses/NotFound' }
         '409':
           description: The forecast has not completed or belongs to a different incident.
@@ -717,10 +752,35 @@ components:
         forecast_id: { $ref: '#/components/schemas/EntityId' }
         origin: { $ref: '#/components/schemas/Point' }
         departure_time: { $ref: '#/components/schemas/UtcTime' }
-        travel_mode: { type: string, const: driving }
+        travel_mode: { $ref: '#/components/schemas/TravelMode' }
         destination_id:
           $ref: '#/components/schemas/EntityId'
           description: Optional destination available to the pinned forecast. Omit to request server selection.
+    RouteOptionsRequest:
+      type: object
+      additionalProperties: false
+      required: [incident_id, forecast_id, origin, departure_time]
+      properties:
+        incident_id: { $ref: '#/components/schemas/EntityId' }
+        forecast_id: { $ref: '#/components/schemas/EntityId' }
+        origin: { $ref: '#/components/schemas/Point' }
+        departure_time: { $ref: '#/components/schemas/UtcTime' }
+        destination_id:
+          $ref: '#/components/schemas/EntityId'
+          description: Optional destination available to the pinned forecast. Omit to request server selection.
+    RouteOptions:
+      type: object
+      additionalProperties: false
+      required: [driving, walking]
+      properties:
+        driving: { $ref: '#/components/schemas/RouteResult' }
+        walking: { $ref: '#/components/schemas/RouteResult' }
+    TravelMode:
+      type: string
+      enum: [driving, walking]
+      description: |
+        driving uses drivable edges and their driving times. walking uses walkable edges (footways, paths and
+        roads open to pedestrians) at an assumed 1.2 m/s; terrain, smoke and fitness are not modeled.
     RouteResult:
       oneOf:
         - $ref: '#/components/schemas/RouteFound'
@@ -730,6 +790,9 @@ components:
       required: [forecast_id, warnings]
       properties:
         forecast_id: { $ref: '#/components/schemas/EntityId' }
+        travel_mode:
+          $ref: '#/components/schemas/TravelMode'
+          description: Echo of the requested travel mode. Optional for earlier clients.
         warnings:
           type: array
           items: { type: string, minLength: 1 }
@@ -772,6 +835,7 @@ components:
             - insufficient_data
             - outside_forecast
             - origin_outside_road_network
+            - mode_not_supported
           description: |
             outside_modeled_spread (info): destination has no modeled hazard on roads near it within the horizon.
             destination_at_risk: the modeled fire reaches the destination at `at`; caution when at least
@@ -787,6 +851,8 @@ components:
             arrival. no_route (unsafe): access and hazard restrictions rule out a route.
             insufficient_data, outside_forecast (departure outside the horizon), origin_outside_road_network
             (caution): the data do not resolve a route; message repeats reason.
+            mode_not_supported (caution): the scenario's road data has no walkable edges, so walking routes
+            are not available; message repeats reason.
         severity:
           type: string
           enum: [info, caution, unsafe]

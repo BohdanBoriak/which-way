@@ -1,4 +1,8 @@
-"""Latest supported whole-second departure labels on the directed road graph."""
+"""Latest supported whole-second departure labels on the directed road graph.
+
+The published deadlines are for driving only: they use driving transitions (``travel_time_s`` on drivable edges).
+Walking routes are evaluated per request by the route engine; walkers need earlier departures than these labels.
+"""
 
 from collections import defaultdict
 from dataclasses import dataclass
