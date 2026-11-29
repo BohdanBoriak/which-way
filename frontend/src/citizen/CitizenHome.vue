@@ -49,7 +49,9 @@ const nearbyDistances = computed(() => nearby.value?.observations
 const nearbyThreat = computed(() => withinThreatRadius(nearbyDistances.value))
 const noThreatNote = computed(() => {
   if (!nearby.value || nearbyThreat.value) return undefined
-  const nearest = nearbyDistances.value.length ? Math.min(...nearbyDistances.value) : Math.min(...nearby.value.observations.map((item) => item.distanceM))
+  // Only low confidence detections: "X km away, beyond 3 km" would contradict a close low confidence point.
+  if (!nearbyDistances.value.length) return guidanceText('noHotspot')
+  const nearest = Math.min(...nearbyDistances.value)
   return guidanceText('noThreat', { distance: (nearest / 1000).toFixed(1), radius: (THREAT_RADIUS_M / 1000).toFixed(1) })
 })
 const assessmentReason = computed(() => {

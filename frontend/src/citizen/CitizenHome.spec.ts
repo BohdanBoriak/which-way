@@ -99,6 +99,24 @@ describe('Citizen location screen', () => {
     }))
   })
 
+  it('does not describe a close low confidence detection as beyond the threat radius', async () => {
+    const { wrapper, fetch } = await renderHome('denied', vi.fn())
+    fetch.mockResolvedValueOnce(Response.json({
+      ...manualAssessment, status: 'nearby_observations', reason: null, observation_count: 1,
+      observations: [{
+        observation_id: 'viirs_low', observation_type: 'thermal_anomaly', provenance: 'observed',
+        source_id: 'viirs_source', confidence: 'low', frp_mw: null,
+        position: { type: 'Point', coordinates: [24.019, 49.027] }, observed_at: '2026-11-27T11:55:00Z', distance_m: 400,
+      }],
+    }))
+    await wrapper.findAll('button').find((button) => button.text() === 'Choose on map')!.trigger('click')
+    await wrapper.findAll('button').find((button) => button.text() === 'Tap map')!.trigger('click')
+    await flushPromises()
+    expect(wrapper.find('.citizen-home__no-threat').text()).toContain('No recent nominal or high confidence satellite detection')
+    expect(wrapper.text()).not.toContain('beyond')
+    expect(wrapper.text()).not.toContain('Get a route away from this fire')
+  })
+
   it('reports unverified FIRMS coverage without implying the location is safe', async () => {
     const { wrapper, fetch } = await renderHome('denied', vi.fn())
     fetch.mockResolvedValueOnce(Response.json({
