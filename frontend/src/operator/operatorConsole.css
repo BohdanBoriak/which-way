@@ -44,7 +44,7 @@
 .operator-actions { display: flex; align-items: stretch; gap: .2rem; border-inline: 1px solid var(--operator-border); padding-inline: .4rem; }
 .operator-actions :is(button, select) { white-space: nowrap; }
 .operator-tool-picker { min-width: 0; display: flex; }
-.operator-tool-picker select { min-width: 0; max-width: 8rem; text-overflow: ellipsis; }
+.operator-tool-picker select { min-width: 0; max-width: 10rem; text-overflow: ellipsis; }
 .operator-actions button[aria-pressed='true'], .operator-tool-picker--active select { color: var(--operator-accent); background: #242821; border-color: #68603a; }
 .operator-console :deep(a) { color: #8ef1cc; }
 .operator-header .operator-primary { border-color: var(--operator-accent); color: var(--operator-accent); font-weight: 700; margin-inline-start: auto; }
@@ -163,13 +163,27 @@
   .operator-header h1 { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
   .operator-header :is(button, select) { padding-inline: .3rem; }
   .operator-header .operator-scenario { flex: 1 1 auto; max-width: none; }
-    .operator-scenario select { font-size: .75rem; }
+  .operator-scenario select { font-size: .75rem; }
   .operator-header .operator-mode { display: none; }
   .operator-header :deep(.backend-status[data-status='online']) { display: none; }
   .operator-header .operator-primary { margin-inline-start: 0; }
   .operator-actions { padding-inline: .2rem; }
-    .operator-tool-picker select { width: 5rem; }
+  .operator-tool-picker select { width: auto; max-width: 8.5rem; }
 }
 .operator-console :deep(.route-result[data-risk='unsafe']) { border-inline-start: .25rem solid #ec7772; }
 .operator-console :deep(.route-result[data-risk='caution']) { border-inline-start: .25rem solid #e7b459; }
 .operator-console :deep(.route-result[data-risk='safe']) { border-inline-start: .25rem solid #4db58d; }
+/* Compact header on phones: icon-only Situations button, short scenario label, brand and mode on one line, and the
+   backend status only when it needs attention. Keeps the header to about three short rows at 320 px. */
+@media (width < 600px) {
+  .operator-header { row-gap: .15rem; padding-block: .2rem; }
+  .operator-header :is(select, button), .operator-header .operator-link { min-height: 36px; }
+  .operator-situations-label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .operator-header .operator-situations { padding-inline: .6rem; }
+  .operator-header .operator-scenario { order: 0; flex: 1 1 6rem; max-width: none; }
+  .operator-header h1 { order: 1; font-size: .95rem; }
+  .operator-header h1 span:not(.operator-sr) { display: none; }
+  .operator-header .operator-mode { order: 1; flex: 1 1 auto; padding-inline: .45rem 0; border-inline-end: 0; font-size: .75rem; }
+  .operator-header :deep(.backend-status[data-status='online']) { display: none; }
+  .operator-actions { order: 3; }
+}

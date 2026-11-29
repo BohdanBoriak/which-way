@@ -1,3 +1,4 @@
+import { routeRisk } from '../../api/routeRisk'
 import type { RouteResult } from '../../api/types'
 
 export type ActionState =
@@ -53,6 +54,10 @@ export function actionState(context: ActionContext): ActionState {
   }
 }
 
+export function routeUnsafe(route: RouteResult | null) {
+  return route?.status === 'route_found' && routeRisk(route).level === 'unsafe'
+}
+
 function discardRoute(context: ActionContext): ActionContext {
   return {
     ...context, route: null,
@@ -90,7 +95,9 @@ export function transition(context: ActionContext, event: ActionEvent): ActionCo
     case 'assistance_changed':
       return { ...context, needsAssistance: event.needed }
     case 'evacuation_started':
-      return actionState(context) === 'route_available' ? { ...context, progress: 'evacuating' } : context
+      // An unsafe route can be reviewed but never started.
+      return actionState(context) === 'route_available' && !routeUnsafe(context.route)
+        ? { ...context, progress: 'evacuating' } : context
     case 'arrival_confirmed':
       return actionState(context) === 'evacuating' ? { ...context, route: null, progress: 'arrived' } : context
   }

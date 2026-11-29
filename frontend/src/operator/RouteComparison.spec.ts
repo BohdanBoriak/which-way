@@ -87,7 +87,7 @@ it('labels deadlines as driving-only when walking is selected', () => {
   expect(driving.find('.deadline-mode').exists()).toBe(false)
   expect(walking.get('h2').text()).toBe('Driving deadlines')
   expect(walking.get('section').attributes('aria-label')).toBe('Driving deadlines')
-  expect(walking.get('.deadline-mode').text()).toContain('Deadlines are for driving only.')
+  expect(walking.get('.deadline-mode').text()).toBe('Driving deadlines only. Walking departure limits are unavailable.')
 })
 
 // Walking contract v0.5 fixtures: route summary, safe point destination and per-variant comparison distance.

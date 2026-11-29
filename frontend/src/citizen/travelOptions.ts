@@ -47,7 +47,8 @@ export type TravelOption = {
   note?: string
 }
 
-const shortLabels: Record<RouteRiskLevel, string> = { safe: 'Safe', caution: 'Caution', unsafe: 'Unsafe' }
+// "Safe" would read as a guarantee; the model only says no modeled fire reaches the route.
+const shortLabels: Record<RouteRiskLevel, string> = { safe: 'No modeled fire', caution: 'Caution', unsafe: 'Unsafe' }
 
 export function travelOption(mode: TravelMode, route: RouteResult): TravelOption {
   const name = modeNames[mode]
@@ -67,9 +68,11 @@ export function travelOption(mode: TravelMode, route: RouteResult): TravelOption
 }
 
 // Replays (historical and synthetic) run on the scenario clock, so their arrival is shown in UTC; live routes use local time.
-export function arrivalText(timestamp: string, live: boolean) {
-  const time = new Intl.DateTimeFormat('en-GB', {
-    hour: '2-digit', minute: '2-digit', hourCycle: 'h23', ...(live ? {} : { timeZone: 'UTC' }),
-  }).format(new Date(timestamp))
-  return `Arrive ${time}${live ? '' : ' UTC'}`
+// The date is added when arrival falls on a different calendar day than the departure.
+export function arrivalText(timestamp: string, live: boolean, departure?: string) {
+  const zone = live ? {} : { timeZone: 'UTC' }
+  const time = new Intl.DateTimeFormat('en-GB', { hour: '2-digit', minute: '2-digit', hourCycle: 'h23', ...zone }).format(new Date(timestamp))
+  const day = (value: string) => new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'short', ...zone }).format(new Date(value))
+  const date = departure && !Number.isNaN(Date.parse(departure)) && day(departure) !== day(timestamp) ? `${day(timestamp)} ` : ''
+  return `Estimated arrival ${date}${time}${live ? '' : ' UTC'}`
 }

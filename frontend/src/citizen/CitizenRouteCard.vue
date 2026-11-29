@@ -19,7 +19,12 @@ defineProps<{
   attachment?: string
   // Compact road-type line, e.g. "2.3 km road · 0.8 km track". Fire distances stay in Details.
   roads?: string
+  // "Unverified destination" or "Safe point · unverified"; empty when the destination is verified or a demonstration.
+  verification?: string
 }>()
+const blockedText = (reason: string) =>
+  reason ? `Not recommended: ${reason.charAt(0).toLowerCase()}${reason.slice(1).replace(/\.$/, '')}. Follow official instructions.`
+    : 'Not recommended. Follow official instructions.'
 defineEmits<{ steps: []; closeSteps: []; begin: []; arrival: []; start: []; details: []; mode: [mode: TravelMode] }>()
 const heading = useTemplateRef('heading')
 defineExpose({ focusHeading: () => heading.value?.focus({ preventScroll: true }) })
@@ -35,11 +40,21 @@ defineExpose({ focusHeading: () => heading.value?.focus({ preventScroll: true })
       <ol class="route-guidance-list">
         <li v-for="step in guidance" :key="step">{{ step }}</li>
       </ol>
+      <section class="route-risk" :data-risk="riskLevel" aria-label="Route risk">
+        <strong>{{ riskLabels[riskLevel] }}</strong>
+        <p v-if="riskReason">{{ riskReason }}</p>
+      </section>
       <p class="route-guidance-note">{{ tr('Follow official instructions from emergency services.') }}</p>
-      <button type="button" class="route-cta" @click="$emit('begin')">{{ tr('Start route') }}</button>
+      <!-- An unsafe route stays reviewable but can never be started. -->
+      <template v-if="riskLevel === 'unsafe'">
+        <button type="button" class="route-cta" disabled aria-describedby="route-blocked">{{ tr('Start route') }}</button>
+        <p id="route-blocked" class="route-blocked">{{ blockedText(riskReason) }}</p>
+      </template>
+      <button v-else type="button" class="route-cta" @click="$emit('begin')">{{ tr('Start route') }}</button>
     </template>
     <template v-else>
     <h1 id="citizen-title" ref="heading" tabindex="-1">{{ title }}</h1>
+    <p v-if="verification" class="route-verification">{{ verification }}</p>
     <div class="route-trip">
       <span v-if="(mode ?? 'driving') === 'driving'" class="route-car" aria-hidden="true"><i /></span>
       <span v-else class="route-walk" aria-hidden="true" />
@@ -87,6 +102,9 @@ defineExpose({ focusHeading: () => heading.value?.focus({ preventScroll: true })
 .route-guidance-list { margin: 0; padding-inline-start: 1.25rem; text-align: start; }
 .route-guidance-list li + li { margin-top: .35rem; }
 .route-guidance-note { text-align: start; }
+.route-blocked { margin: 0; color: #ffaaa5; text-align: start; }
+.route-verification { margin: -.3rem 0 0; color: #efc578; }
+.route-card .route-cta:disabled { cursor: not-allowed; opacity: .55; }
 .route-trip { display: flex; align-items: start; gap: 1rem; border-top: 1px solid #486172; padding-top: clamp(.6rem, 1.25vw, 1.15rem); }
 .route-trip strong { display: block; font-size: clamp(1rem, 1.75vw, 1.5rem); line-height: 1.22; }
 .route-trip p { margin: .2rem 0 0; color: #afc0d2; font-size: clamp(1rem, 1.9vw, 1.8rem); line-height: 1.2; }

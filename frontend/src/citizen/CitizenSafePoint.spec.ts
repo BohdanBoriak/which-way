@@ -73,6 +73,10 @@ it('labels a safe point by its distance from the fire and keeps fire distances i
 
   const card = wrapper.get('.route-card')
   expect(card.get('h1').text()).toBe('Safe point · 1.4 km from the fire')
+  expect(card.get('.route-verification').text()).toBe('Safe point · unverified')
+  expect(card.text()).toContain('Estimated arrival 09:50 UTC')
+  expect(card.text()).toContain('No modeled fire')
+  expect(card.text()).not.toMatch(/Safe(?! point)/)
   expect(card.get('.route-roads').text()).toBe('2.3 km road · 0.8 km track · 0.5 km path')
   expect(card.text()).not.toContain('Closest to fire')
   await vi.waitFor(() => expect(map.destination?.name).toBe('Safe point · 1.4 km from the fire'))

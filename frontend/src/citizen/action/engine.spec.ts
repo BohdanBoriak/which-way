@@ -20,6 +20,15 @@ describe('Citizen Action Engine', () => {
     expect(arrived.route).toBeNull()
   })
 
+  it('never starts an evacuation on an unsafe route', () => {
+    const unsafe = { ...found, risk: { level: 'unsafe', reasons: [{ code: 'destination_at_risk', severity: 'unsafe', message: 'Destination at risk.' }] } } as RouteResult
+    const reviewed = transition(active, { type: 'route_resolved', route: unsafe })
+    expect(actionState(reviewed)).toBe('route_available')
+    const started = transition(reviewed, { type: 'evacuation_started' })
+    expect(started).toBe(reviewed)
+    expect(actionState(transition(started, { type: 'arrival_confirmed' }))).toBe('route_available')
+  })
+
   it('invalidates on forecast replacement, rejects an old response, and accepts a new outcome', () => {
     const changed = transition(active, { type: 'forecast_changed', forecastId: 'replacement' })
     expect(actionState(changed)).toBe('route_invalidated')

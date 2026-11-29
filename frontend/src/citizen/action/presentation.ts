@@ -42,7 +42,7 @@ export const guidance: Record<ActionState, { title: string; description: string 
     description: 'If you are in Ukraine, use the emergency number 112. Be ready to describe your location and situation.',
   },
   arrived: {
-    title: 'Arrival confirmed',
+    title: 'You marked arrival',
     description: 'Follow the instructions at the destination.',
   },
   connection_lost: {
