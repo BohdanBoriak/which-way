@@ -11,6 +11,12 @@ const found: RouteResult = {
 }
 
 describe('route risk', () => {
+  it('never labels a route as plainly safe', () => {
+    expect(Object.values(riskLabels)).not.toContain('Safe')
+    expect(riskLabels.safe).toBe('No modeled fire on this route within the forecast')
+    expect(riskSummary(routeRisk({ ...found, risk: { level: 'safe', reasons: [] } }), found)).toBe('')
+  })
+
   it('uses structured risk in preference to legacy warning classifications', () => {
     const route: RouteResult = { ...found, warnings: ['Destination chosen outside the modeled fire spread.'],
       risk: { level: 'unsafe', reasons: [{ code: 'destination_at_risk', severity: 'unsafe', message: 'Fire may reach the destination.',

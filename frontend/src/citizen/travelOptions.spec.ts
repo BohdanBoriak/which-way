@@ -52,7 +52,7 @@ describe('travel mode selection', () => {
 
 describe('travel option summaries', () => {
   it('shows mode, duration, short risk label and the primary reason', () => {
-    expect(travelOption('driving', { ...car, duration_s: 689 } as RouteResult)).toMatchObject({ name: 'Car', duration: '11 min 29 s', label: 'Safe', available: true })
+    expect(travelOption('driving', { ...car, duration_s: 689 } as RouteResult)).toMatchObject({ name: 'Car', duration: '11 min 29 s', label: 'No modeled fire', available: true })
     expect(travelOption('walking', { ...walk, duration_s: 3000 } as RouteResult)).toMatchObject({ name: 'Walk', duration: '50 min', level: 'safe' })
     expect(travelOption('walking', blocked)).toMatchObject({ label: 'No route', level: 'unsafe', available: true })
     expect(travelOption('walking', blocked).reason).not.toBe('')
@@ -71,9 +71,18 @@ describe('travel option summaries', () => {
   })
 
   it('shows arrival in UTC for replays and local time for live routes', () => {
-    expect(arrivalText('2020-04-05T19:11:40Z', false)).toBe('Arrive 19:11 UTC')
+    expect(arrivalText('2020-04-05T19:11:40Z', false)).toBe('Estimated arrival 19:11 UTC')
     const local = new Intl.DateTimeFormat('en-GB', { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(new Date('2020-04-05T19:11:40Z'))
-    expect(arrivalText('2020-04-05T19:11:40Z', true)).toBe(`Arrive ${local}`)
+    expect(arrivalText('2020-04-05T19:11:40Z', true)).toBe(`Estimated arrival ${local}`)
+  })
+
+  it('adds the date only when arrival falls on another calendar day than the departure', () => {
+    expect(arrivalText('2020-04-05T19:11:40Z', false, '2020-04-05T18:30:00Z')).toBe('Estimated arrival 19:11 UTC')
+    expect(arrivalText('2020-04-06T00:10:00Z', false, '2020-04-05T23:40:00Z')).toBe('Estimated arrival 6 Apr 00:10 UTC')
+    expect(arrivalText('2020-04-06T00:10:00Z', false, '')).toBe('Estimated arrival 00:10 UTC')
+    const day = (value: string) => new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'short' }).format(new Date(value))
+    const live = arrivalText('2020-04-06T12:00:00Z', true, '2020-04-04T12:00:00Z')
+    expect(live.startsWith(`Estimated arrival ${day('2020-04-06T12:00:00Z')} `)).toBe(true)
   })
 
   it('describes an attached start even when the route is safe', () => {

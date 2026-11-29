@@ -32,6 +32,12 @@ export function destinationLabel(route: Extract<RouteResult, { status: 'route_fo
   return metres == null ? route.destination.name : `Safe point · ${formatDistance(metres)} from the fire`
 }
 
+/** Shown next to the destination name on the citizen card; empty unless the destination is unverified. */
+export function verificationText(route: Extract<RouteResult, { status: 'route_found' }>) {
+  if (route.destination.verification_status !== 'unverified') return ''
+  return route.destination.kind === 'safe_point' ? 'Safe point · unverified' : 'Unverified destination'
+}
+
 export function formatAverageSpeed(metres: number, seconds: number) {
   if (seconds <= 0) return undefined
   return `${(metres / seconds * 3.6).toFixed(1)} km/h`

@@ -8,7 +8,7 @@ import ModeStatus from '../shared/ModeStatus.vue'
 import MapDialog from '../shared/MapDialog.vue'
 import ProjectMenu from '../shared/ProjectMenu.vue'
 import { attachmentText, closestFireText, destinationFireText, destinationLabel, formatAverageSpeed, formatDistance, roadTypesText,
-  speedAssumptions } from '../shared/routeMetrics'
+  speedAssumptions, verificationText } from '../shared/routeMetrics'
 import ScenarioNotice from '../shared/ScenarioNotice.vue'
 import ScenarioProvenance from '../shared/ScenarioProvenance.vue'
 import CitizenRouteCard from './CitizenRouteCard.vue'
@@ -17,6 +17,7 @@ import { mockMode } from '../shared/mode'
 import { formatUtc } from '../shared/time'
 import { destinationAtRisk, riskLabels, riskSummary, routeRisk } from '../api/routeRisk'
 import { guidance } from './action/presentation'
+import { routeUnsafe } from './action/engine'
 import { id } from '../api/validation'
 import { useCitizen } from './useCitizen'
 import { arrivalText, formatDuration, travelModes, travelOption } from './travelOptions'
@@ -87,6 +88,8 @@ const alternativeRoute = computed(() => {
   return other?.status === 'route_found' ? other.geometry : undefined
 })
 const primaryReason = computed(() => risk.value && assessedRoute.value ? riskSummary(risk.value, assessedRoute.value) : '')
+// The refusal names its reason once; a mode line repeats a reason only where it differs.
+const refusalReason = computed(() => unavailableRoute.value?.status === 'already_safe' ? unavailableRoute.value.reason : primaryReason.value)
 // Dashed straight line from the chosen point to the attached road node. It is not part of the evaluated route.
 const routeAccess = computed<LineString | undefined>(() => {
   const start = routeFound.value?.geometry.coordinates[0]
@@ -144,6 +147,8 @@ async function setSteps(visible: boolean) {
 }
 
 function confirmRouteStart() {
+  // The card disables "Start route" for an unsafe route; the engine refuses it as well.
+  if (routeUnsafe(routeFound.value ?? null)) return
   showingSteps.value = false
   dispatch({ type: 'evacuation_started' })
 }
@@ -237,8 +242,8 @@ watch(showMap, (visible) => { if (!visible) { mapReady.value = false; selectingS
           :title="tr(copy.title)"
           :distance="formatDistance(routeFound.distance_m)" :duration="tr(formatDuration(routeFound.duration_s))"
           :mode="travelMode" :options="travelChoices"
-          :arrival="tr(arrivalText(routeFound.estimated_arrival_time, currentScenario))"
-          :attachment="tr(attachmentText(routeFound.origin_attachment_m))" :roads="tr(routeRoads)" @mode="selectTravelMode"
+          :arrival="tr(arrivalText(routeFound.estimated_arrival_time, currentScenario, routeDeparture))"
+          :attachment="tr(attachmentText(routeFound.origin_attachment_m))" :roads="tr(routeRoads)" :verification="tr(verificationText(routeFound))" @mode="selectTravelMode"
           :confirming="state === 'evacuating'" :risk-level="risk.level" :risk-reason="primaryReason" :guidance="routeGuidance"
           @steps="setSteps(true)" @close-steps="setSteps(false)" @begin="confirmRouteStart" @arrival="confirmArrival"
           @start="toggleStartOptions" @details="routeDetails?.open()" />
@@ -297,13 +302,13 @@ watch(showMap, (visible) => { if (!visible) { mapReady.value = false; selectingS
             </template>
 
             <div v-if="unavailableRoute && risk" class="calm-refusal">
-              <p v-if="unavailableRoute.status === 'already_safe'"><strong>Already outside the fire area</strong> · {{ unavailableRoute.reason }}</p>
-              <p v-else><strong>{{ riskLabels[risk.level] }}</strong> · {{ primaryReason }}</p>
+              <p><strong>{{ unavailableRoute.status === 'already_safe' ? 'Already outside the fire area' : riskLabels[risk.level] }}</strong><template
+                v-if="refusalReason"> · {{ refusalReason }}</template></p>
               <ul v-if="travelChoices" class="calm-modes" :aria-label="tr('Travel modes')">
                 <li v-for="option in travelChoices" :key="option.mode">
                   <button type="button" :aria-pressed="option.mode === travelMode" :disabled="!option.available"
                     @click="selectTravelMode(option.mode)">{{ tr(option.name) }} · {{ tr(option.note ?? option.label) }}</button>
-                  <small v-if="option.reason">{{ option.reason }}</small>
+                  <small v-if="option.reason && option.reason !== refusalReason">{{ option.reason }}</small>
                 </li>
               </ul>
               <p>Follow official instructions from emergency services.</p>
