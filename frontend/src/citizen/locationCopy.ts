@@ -36,7 +36,6 @@ export const assessmentReasons: Record<string, string> = {
 
 export const homeCopy = {
   locationTitle: 'Your location',
-  intro: 'Use your location or choose a point on the map to check what wildfire information is available nearby.',
   locationAction: 'Use my location',
   refreshLocation: 'Update my location',
   obtaining: 'Obtaining your location…',
@@ -50,7 +49,6 @@ export const homeCopy = {
   mapLabel: 'Location map',
   chooseMap: 'Choose on map',
   chooseCenter: 'Use map center',
-  pickHint: 'Tap the map, or move the map and use its center.',
   cancel: 'Cancel',
   mapLoading: 'Loading map…',
   mapUnavailable: 'The map could not be loaded.',
