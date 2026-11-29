@@ -66,6 +66,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ inputs.revision || github.sha }}
+          fetch-depth: 0
           persist-credentials: false
       - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
         with:
@@ -73,7 +74,7 @@ jobs:
       - name: Validate isolated release and rollback
         run: |
           bash -n deploy/ssh_release.sh
-          python -m unittest deploy.test_release_bootstrap deploy.test_http_acceptance
+          python -m unittest deploy.test_release_bootstrap deploy.test_http_acceptance deploy.test_storage_generations
           python -m deploy.release_smoke
           python -m deploy.permissions_smoke
           python -m deploy.deployment_smoke

@@ -1,5 +1,5 @@
 #!/usr/bin/python3 -I
-"""Deploy the approved WHICH WAY pair using the existing production volumes."""
+"""Deploy an approved WHICH WAY image pair with an isolated data cutover."""
 
 import copy
 import json
@@ -7,6 +7,7 @@ import os
 import re
 import shlex
 import shutil
+import socket
 import stat
 import subprocess
 import sys
@@ -17,6 +18,7 @@ from tempfile import mkdtemp
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlsplit
 from urllib.request import HTTPRedirectHandler, ProxyHandler, build_opener
+from uuid import uuid4
 
 
 SOURCE = "https://github.com/BohdanBoriak/which-way"
@@ -29,6 +31,19 @@ SHA = r"[0-9a-f]{40}"
 DIGEST = r"sha256:[0-9a-f]{64}"
 VERSION = r"v[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}"
 REQUEST = re.compile(rf"deploy ({SHA}) ({VERSION}) ({DIGEST}) ({DIGEST})")
+VOLUMES = ("private_storage", "public_artifacts")
+DATA_PATHS = ("/var/lib/which-way/private", "/var/lib/which-way/artifacts")
+GENERATION = r"[0-9a-f]{32}"
+GENERATION_LABEL = "uk.worldarchive.whichway.storage-generation"
+PROJECT_LABEL = "uk.worldarchive.whichway.project"
+MIN_FREE_RESERVE = 256 * 1024 * 1024
+PHASES = {"prepared", "ingress_stopped", "writers_stopped", "checkpoint_verified", "volumes_allocated",
+          "copy_verified", "candidate_starting", "candidate_accepted", "activation_committed", "ingress_verified"}
+HTTP_CHECKS = (
+    ("/api/scenarios", 200), ("/operator", 401), ("/citizen", 200),
+    ("/private/incidents.sqlite3", 404), ("/data/private/incidents.sqlite3", 404),
+    ("/data/.staging/test/manifest.json", 404),
+)
 
 
 class DeploymentError(RuntimeError):
@@ -53,16 +68,78 @@ def write_json(path, data):
         file.flush()
         os.fsync(file.fileno())
     temporary.replace(path)
+    sync_directory(path.parent)
+
+
+def sync_directory(path):
     if os.name == "posix":
-        descriptor = os.open(path.parent, os.O_DIRECTORY)
+        descriptor = os.open(path, os.O_DIRECTORY)
         try:
             os.fsync(descriptor)
         finally:
             os.close(descriptor)
 
 
+def sync_tree_metadata(root):
+    for directory, _, filenames in os.walk(root, topdown=False):
+        path = Path(directory)
+        for filename in filenames:
+            with (path / filename).open("r+b") as file:
+                os.fsync(file.fileno())
+        sync_directory(path)
+    sync_directory(root.parent)
+
+
 def read_json(path):
     return json.loads(path.read_bytes())
+
+
+def same_implementation(old, new):
+    def fingerprint(receipt):
+        values = receipt.get("data_implementation")
+        if isinstance(values, list) and len(values) == 4 and all(isinstance(x, str) and re.fullmatch(SHA, x) for x in values):
+            return values
+        return None
+
+    previous = fingerprint(old)
+    return previous is not None and previous == fingerprint(new)
+
+
+def storage_names(project, generation):
+    require(re.fullmatch(r"[a-z0-9][a-z0-9_-]*", project), "Invalid Compose project identity.")
+    if generation is None:
+        return {key: f"{project}_{key}" for key in VOLUMES}
+    require(isinstance(generation, str) and re.fullmatch(GENERATION, generation), "Invalid storage generation identity.")
+    return {key: f"{project}-wwg-{generation}-{key}" for key in VOLUMES}
+
+
+def volume_metadata(info, names, generation, project):
+    require(info["Name"] in names.values() and info["Driver"] == "local" and info["Scope"] == "local"
+            and not info.get("Options"), "Unexpected storage volume driver, options or identity.")
+    labels = info.get("Labels") or {}
+    if generation is None:
+        key = next(key for key, value in names.items() if value == info["Name"])
+        require(labels.get("com.docker.compose.project") == project and labels.get("com.docker.compose.volume") == key,
+                "Legacy volume is not owned by the expected Compose project.")
+    else:
+        require(labels.get(PROJECT_LABEL) == project and labels.get(GENERATION_LABEL) == generation,
+                "Unexpected storage generation ownership.")
+
+
+def check_headroom(estimate, backup, clone):
+    requirements = {}
+
+    def add(device, free, need):
+        previous_free, previous_need = requirements.get(device, (free, 0))
+        requirements[device] = (min(previous_free, free), previous_need + need)
+
+    # Scratch can require a second database while replaying a retained SQLite journal.
+    add(backup["device"], backup["free"], sum(estimate["sizes"]) + estimate["database"])
+    for size, filesystem in zip(estimate["sizes"], estimate["filesystems"], strict=True):
+        add(filesystem["device"], filesystem["free"], size if clone else 0)
+    for free, need in requirements.values():
+        reserve = max(MIN_FREE_RESERVE, need // 5)
+        require(free >= need + reserve, f"Insufficient storage headroom (need {need + reserve:,} bytes, available {free:,}).")
 
 
 def image_info(ref):
@@ -145,6 +222,8 @@ class Site:
     port: int
     public: str
     ugv: str
+    state_helper: Path = Path(__file__).with_name("release_state.py").resolve()
+    candidate_port: int = 12782
 
     @property
     def control(self):
@@ -172,6 +251,48 @@ class Deployment:
     def receipt(self, release):
         return read_json(release / "receipt.json")
 
+    def generation(self, release):
+        receipt = self.receipt(release)
+        storage = receipt.get("storage")
+        if "storage" not in receipt:
+            return None, storage_names(self.site.project, None)
+        require(isinstance(storage, dict) and set(storage) == {"generation", "volumes"}, "Invalid release storage receipt.")
+        names = storage_names(self.site.project, storage["generation"])
+        require(storage["volumes"] == names, "Unexpected persistent volume names in release receipt.")
+        return storage["generation"], names
+
+    def set_generation(self, release, generation):
+        names = storage_names(self.site.project, generation)
+        write_json(release / "receipt.json", {**self.receipt(release), "storage": {"generation": generation, "volumes": names}})
+        if generation is not None:
+            write_json(release / "compose.storage.json", {
+                "volumes": {key: {"name": name, "external": True} for key, name in names.items()},
+            })
+
+    def verify_volumes(self, release):
+        generation, names = self.generation(release)
+        for name in names.values():
+            volumes = json.loads(run("docker", "volume", "inspect", name, capture=True))
+            require(len(volumes) == 1 and volumes[0]["Name"] == name, "Unexpected Docker volume inspection result.")
+            volume_metadata(volumes[0], names, generation, self.site.project)
+
+    def allocate_volumes(self, release):
+        generation, names = self.generation(release)
+        require(generation is not None, "Cannot allocate legacy storage.")
+        for name in names.values():
+            existing = run("docker", "volume", "ls", "--filter", f"name={name}", "--format", "{{.Name}}",
+                           capture=True).decode().splitlines()
+            require(name not in existing, "A generated volume already exists.")
+            run("docker", "volume", "create", "--driver", "local", "--label", f"{PROJECT_LABEL}={self.site.project}",
+                "--label", f"{GENERATION_LABEL}={generation}", name)
+        self.verify_volumes(release)
+
+    def assert_no_writers(self, release):
+        _, names = self.generation(release)
+        for name in names.values():
+            running = run("docker", "ps", "--filter", f"volume={name}", "--quiet", capture=True)
+            require(not running.strip(), "A container still has a persistent volume mounted. Copy refused.")
+
     def snapshot(self, revision, version, refs, ids, *, was_local=False):
         self.releases.mkdir(exist_ok=True)
         release = Path(mkdtemp(prefix=f"{revision}-", dir=self.releases))
@@ -198,39 +319,51 @@ class Deployment:
                                     for name in ("app", "Dockerfile", "pyproject.toml", "requirements.lock")],
         })
 
-    def compose(self, release, *args, capture=False, overlay=True, registered=True):
+    def compose(self, release, *args, capture=False, overlay=True, registered=True, isolated=False):
+        generation = self.generation(release)[0] if registered else None
+        # The host owns this loopback-only port, which is outside its public tunnel.
+        environment = {**os.environ, "WHICH_WAY_FRONTEND_PORT": str(self.site.candidate_port)} if isolated else None
         return run(
             "docker", "compose", "--project-name", self.site.project, "--project-directory", str(release),
             "--env-file", str(release / ("release.env" if registered else ".env.release")),
             *(("--env-file", str(release / "images.env")) if registered else ()),
             "-f", str(release / "compose.release.yaml"),
+            *(("-f", str(release / "compose.storage.json")) if generation is not None else ()),
             *(("-f", str(release / "compose.resources.yaml" if registered else self.site.config / "compose.resources.yaml"))
               if overlay else ()),
-            *args, capture=capture,
+            *args, capture=capture, env=environment,
         )
 
-    def configuration(self, release):
-        base = json.loads(self.compose(release, "config", "--format", "json", capture=True, overlay=False))
-        full = json.loads(self.compose(release, "config", "--format", "json", capture=True))
+    def configuration(self, release, *, isolated=False):
+        base = json.loads(self.compose(release, "config", "--format", "json", capture=True, overlay=False, isolated=isolated))
+        full = json.loads(self.compose(release, "config", "--format", "json", capture=True, isolated=isolated))
         require(without_resources(base) == without_resources(full), "The resource override changes non-resource settings.")
         services = full["services"]
         require(set(services) == set(ROLES), "Expected exactly the two WHICH WAY services.")
         require(full.get("name") == self.site.project, "Unexpected Compose project.")
-        for volume in ("private_storage", "public_artifacts"):
-            entry = full.get("volumes", {}).get(volume, {})
-            require(entry.get("name") == f"{self.site.project}_{volume}" and not entry.get("external"),
-                    f"Unexpected volume for {volume}.")
+        generation, names = self.generation(release)
+        require(set(full.get("volumes", {})) == set(names), "Unexpected Compose volume declarations.")
+        for key, name in names.items():
+            entry = full["volumes"][key]
+            require(entry.get("name") == name and bool(entry.get("external")) == (generation is not None)
+                    and set(entry) <= {"name", "external"}, f"Unexpected volume for {key}.")
         frontend, backend = services["frontend"], services["backend"]
         require(not backend.get("ports") and backend.get("read_only") is True, "Backend isolation failed.")
-        require(not any(svc.get("privileged") or svc.get("network_mode") for svc in services.values()),
-                "Unexpected privileged container or external network mode.")
+        require(not backend.get("user") or backend["user"] == "10001:10001", "Unexpected backend user override.")
+        forbidden = ("privileged", "network_mode", "volumes_from", "devices", "device_cgroup_rules", "cap_add",
+                     "pid", "ipc", "uts", "userns_mode", "configs", "develop", "post_start", "pre_stop")
+        require(not any(svc.get(key) for svc in services.values() for key in forbidden),
+                "Unexpected privileged container, hook, mount or host namespace.")
         require(all(set(svc.get("networks", {})) == {"default"} for svc in services.values())
                 and set(full.get("networks", {})) == {"default"}
                 and full["networks"]["default"].get("name") == f"{self.site.project}_default"
                 and not full["networks"]["default"].get("external"), "Unexpected project network.")
         ports = frontend.get("ports", [])
+        expected_port = self.site.candidate_port if isolated else self.site.port
+        require(not isolated or expected_port not in (self.site.port, 12780), "Invalid candidate loopback port.")
         require(len(ports) == 1 and ports[0].get("host_ip") == "127.0.0.1"
-                and str(ports[0].get("published")) == str(self.site.port) and ports[0].get("target") == 80
+                and str(ports[0].get("published")) == str(expected_port)
+                and ports[0].get("target") == 80
                 and ports[0].get("protocol") == "tcp", "Unexpected frontend port.")
         expected = {
             "backend": {
@@ -243,23 +376,39 @@ class Deployment:
             },
         }
         for role, svc in services.items():
-            mounts = {m["target"]: (m["type"], m["source"], m.get("read_only", False)) for m in svc.get("volumes", [])}
-            require(mounts == expected[role], f"Unexpected {role} mounts.")
+            specs = svc.get("volumes", [])
+            mounts = {m["target"]: (m["type"], m["source"], m.get("read_only", False)) for m in specs}
+            require(len(specs) == len(mounts) and mounts == expected[role], f"Unexpected {role} mounts.")
+            require(not any(m.get("volume") for m in specs), f"Unexpected {role} volume mount options.")
+            require(svc.get("tmpfs", []) == (["/tmp"] if role == "backend" else []), f"Unexpected {role} tmpfs mounts.")
             require(svc.get("image") == self.receipt(release)["images"][role], f"Unexpected {role} image.")
             cpu, memory, pids = resource_limits(svc)
             require(cpu > 0 and memory > 0 and pids >= 0, f"Missing positive {role} CPU or memory limit.")
         require(backend["environment"].get("WHICH_WAY_EVACUATION_PREVIEW") == "1"
                 and backend["environment"].get("WHICH_WAY_ROUTING_MARGIN_S") == "60", "Unexpected demonstration settings.")
+        require((backend["environment"].get("WHICH_WAY_PRIVATE_DIR"), backend["environment"].get("WHICH_WAY_PUBLIC_ARTIFACTS_DIR"))
+                == DATA_PATHS, "Backend uses unexpected persistent data paths.")
         credential = self.site.config / "operator.htpasswd"
-        require(Path(full["secrets"]["operator_htpasswd"]["file"]) == credential and credential.is_file(),
+        operator_secrets = frontend.get("secrets")
+        require(set(full.get("secrets", {})) == {"operator_htpasswd"}
+                and Path(full["secrets"]["operator_htpasswd"]["file"]) == credential and credential.is_file()
+                and not backend.get("secrets")
+                and operator_secrets in (
+                    [{"source": "operator_htpasswd"}],
+                    [{"source": "operator_htpasswd", "target": "/run/secrets/operator_htpasswd"}],
+                ),
                 "Unexpected operator credential path.")
         return services
 
-    def containers(self, release, registered=True):
+    def containers(self, release, registered=True, *, all_states=False, allow_missing=False):
         containers = {}
         for role in ROLES:
-            identifiers = self.compose(release, "ps", "--quiet", role, capture=True, registered=registered).decode().split()
-            require(len(identifiers) == 1, f"Expected one running {role} container.")
+            identifiers = self.compose(release, "ps", "--quiet", *(("--all",) if all_states else ()), role,
+                                       capture=True, registered=registered).decode().split()
+            if not identifiers and allow_missing:
+                print(f"Active {role} container is absent; validating its registered image and volumes.", flush=True)
+                continue
+            require(len(identifiers) == 1, f"Expected one registered {role} container.")
             containers[role] = json.loads(run("docker", "container", "inspect", identifiers[0], capture=True))[0]
         return containers
 
@@ -282,17 +431,25 @@ class Deployment:
                 and labels.get("org.opencontainers.image.version") == version,
                 f"{role} image digest, platform or OCI identity does not match the approved pair.")
 
-    def accept(self, release, containers=None):
-        services = self.configuration(release)
-        containers = self.containers(release) if containers is None else containers
+    def verify_containers(self, release, containers, *, healthy=False, isolated=False):
+        services = self.configuration(release, isolated=isolated)
         ids = self.receipt(release)["image_ids"]
+        _, names = self.generation(release)
+        local_port = self.site.candidate_port if isolated else self.site.port
         for role, container in containers.items():
-            require(container["Image"] == ids[role] and container["State"]["Health"]["Status"] == "healthy",
-                    f"{role} is not healthy on the approved image.")
+            require(container["Image"] == ids[role], f"{role} is not running the registered image.")
+            if healthy:
+                require(container["State"].get("Health", {}).get("Status") == "healthy",
+                        f"{role} is not healthy on the approved image.")
             host = container["HostConfig"]
-            ports = {"80/tcp": [{"HostIp": "127.0.0.1", "HostPort": str(self.site.port)}]} if role == "frontend" else {}
-            require((host.get("PortBindings") or {}) == ports, f"Unexpected live {role} port binding.")
+            ports = {"80/tcp": [{"HostIp": "127.0.0.1", "HostPort": str(local_port)}]} if role == "frontend" else {}
+            bindings = host.get("PortBindings") or {}
+            require(bindings == ports, f"Unexpected live {role} port binding.")
+            require(not host.get("Privileged") and host.get("NetworkMode") == f"{self.site.project}_default",
+                    f"Unexpected live {role} privilege or network.")
             require(host.get("ReadonlyRootfs") is True or role == "frontend", "Live backend root filesystem is writable.")
+            require(role == "frontend" or container["Config"].get("User") == "10001:10001",
+                    "Live backend user does not match the storage owner.")
             cpu, memory, pids = resource_limits(services[role])
             actual_cpu = host.get("NanoCpus") or (
                 round(host["CpuQuota"] * 1_000_000_000 / (host.get("CpuPeriod") or 100_000))
@@ -301,33 +458,41 @@ class Deployment:
             require(actual_cpu == cpu and host.get("Memory") == memory and (not pids or host.get("PidsLimit") == pids),
                     f"Live {role} resource limits do not match the release.")
             mounts = {m["Destination"]: m for m in container["Mounts"]}
-            expected_volumes = {"private_storage": "/var/lib/which-way/private", "public_artifacts": "/var/lib/which-way/artifacts"}
+            expected_volumes = dict(zip(VOLUMES, DATA_PATHS, strict=True))
+            expected_targets = set(DATA_PATHS)
             if role == "frontend":
                 expected_volumes = {"public_artifacts": "/srv/which-way/artifacts"}
-                require("/var/lib/which-way/private" not in mounts, "Frontend has a private mount.")
+                expected_targets = {*expected_volumes.values(), "/etc/nginx/conf.d/default.conf", "/run/secrets/operator_htpasswd"}
+                require(mounts.keys() == expected_targets, "Unexpected live frontend mounts.")
                 nginx = mounts["/etc/nginx/conf.d/default.conf"]
                 require(nginx["Type"] == "bind" and not nginx["RW"], "Nginx config is not a read-only bind.")
+                secret = mounts["/run/secrets/operator_htpasswd"]
+                require(secret["Type"] == "bind" and not secret["RW"], "Operator secret is not a read-only bind.")
                 if os.name == "posix":
                     expected_path = self.site.app / FILES[1] if self.receipt(release)["was_local"] and Path(nginx["Source"]) == self.site.app / FILES[1] else release / FILES[1]
                     require(Path(nginx["Source"]) == expected_path
                             and expected_path.read_bytes() == (release / FILES[1]).read_bytes(),
                             "Live Nginx bind does not match the release.")
+                    require(Path(secret["Source"]) == self.site.config / "operator.htpasswd", "Unexpected operator secret mount.")
+            require(mounts.keys() == expected_targets, f"Unexpected live {role} mounts.")
             for name, target in expected_volumes.items():
                 mount = mounts.get(target, {})
-                require(mount.get("Type") == "volume" and mount.get("Name") == f"{self.site.project}_{name}"
+                require(mount.get("Type") == "volume" and mount.get("Name") == names[name]
                         and mount.get("RW") == (role == "backend"), f"Unexpected live mount at {target}.")
+        return local_port
 
-        local = f"http://127.0.0.1:{self.site.port}"
+    def accept(self, release, containers=None, *, isolated=False):
+        containers = self.containers(release) if containers is None else containers
+        port = self.verify_containers(release, containers, healthy=True, isolated=isolated)
+        local = f"http://127.0.0.1:{port}"
+        probe = local if isolated else self.site.public
         for attempt in range(6):
             try:
                 check_http(local + "/api/health", 200, health=True)
-                check_http(self.site.public + "/api/health", 200, health=True)
-                for path, status in (
-                    ("/api/scenarios", 200), ("/operator", 401), ("/citizen", 200),
-                    ("/private/incidents.sqlite3", 404), ("/data/private/incidents.sqlite3", 404),
-                    ("/data/.staging/test/manifest.json", 404),
-                ):
-                    check_http(self.site.public + path, status)
+                if not isolated:
+                    check_http(probe + "/api/health", 200, health=True)
+                for path, status in HTTP_CHECKS:
+                    check_http(probe + path, status)
                 check_http(self.site.ugv, 200)
                 return
             except (DeploymentError, OSError, ValueError, URLError) as error:
@@ -354,12 +519,14 @@ class Deployment:
                     f"{role} labels name a different revision.")
             run("docker", "image", "tag", ids[role], refs[role])
         release = self.snapshot(BASE, "v0.1.0", refs, ids, was_local=True)
+        self.set_generation(release, None)
+        self.verify_volumes(release)
         self.accept(release, containers)
+        sync_tree_metadata(release)
         write_json(self.active, {"current": release.name, "previous": None})
         print(f"Registered the live baseline at {release.name}.", flush=True)
 
     def deploy(self, revision, version, backend, frontend):
-        require(not self.pending.exists(), "A deployment is unfinished. Ask the host administrator to recover it.")
         state = read_json(self.active)
         current = self.releases / state["current"]
         previous = self.receipt(current)
@@ -367,7 +534,11 @@ class Deployment:
         self.git("merge-base", "--is-ancestor", previous["revision"], revision)
         refs = {role: f"{REPOS[role]}@{digest}" for role, digest in zip(ROLES, (backend, frontend), strict=True)}
         if previous["revision"] == revision:
-            require(previous["images"] == refs and previous["version"] == version, "This revision is already registered with another image pair or version.")
+            require(previous["images"] == refs and previous["version"] == version,
+                    "This revision is already registered with another image pair or version.")
+        if self.pending.exists():
+            self.recover(allow_degraded=previous["revision"] != revision)
+        if previous["revision"] == revision:
             self.verify_images(current)
             self.accept(current)
             print(f"Release {revision} is already active and healthy.", flush=True)
@@ -381,77 +552,215 @@ class Deployment:
         candidate = self.snapshot(revision, version, refs, ids)
         self.switch(state, candidate)
 
+    def state_operation(self, release, operation, checkpoint=None, *, image_release=None):
+        args = []
+        _, names = self.generation(release)
+        if operation != "verify":
+            self.verify_volumes(release)
+            for key, target in zip(VOLUMES, DATA_PATHS, strict=True):
+                readonly = "" if operation == "restore" else ",readonly"
+                args.extend(("--mount", f"type=volume,source={names[key]},target={target},volume-nocopy{readonly}"))
+        if checkpoint is not None:
+            readonly = "" if operation == "backup" else ",readonly"
+            args.extend(("--mount", f"type=bind,source={checkpoint},target=/backup{readonly}"))
+        image_id = self.receipt(image_release or release)["image_ids"]["backend"]
+        helper = self.site.state_helper
+        capabilities = ("DAC_OVERRIDE", "CHOWN", "FOWNER", "FSETID") if operation in ("backup", "restore") else ("DAC_OVERRIDE",)
+        cpu, memory, pids = resource_limits(self.configuration(release)["backend"])
+        return run(
+            "docker", "run", "--rm", "--name", f"{self.site.project}-state-helper",
+            "--label", f"{PROJECT_LABEL}={self.site.project}", "--pull", "never", "--network", "none", "--read-only",
+            "--security-opt", "no-new-privileges", "--no-healthcheck", "--user", "0:0", "--cap-drop", "ALL",
+            *(item for cap in capabilities for item in ("--cap-add", cap)),
+            "--cpus", str(cpu / 1_000_000_000), "--memory", str(memory),
+            *(("--pids-limit", str(pids)) if pids else ()),
+            "--mount", f"type=bind,source={helper},target=/ops/release_state.py,readonly",
+            *args, "--entrypoint", "python", image_id, "-B", "/ops/release_state.py", operation,
+            capture=operation == "estimate",
+        )
+
+    def stop_state_helper(self):
+        name = f"{self.site.project}-state-helper"
+        containers = run("docker", "container", "ls", "--all", "--quiet", "--filter", f"name=^/{name}$",
+                         "--filter", f"label={PROJECT_LABEL}={self.site.project}", capture=True).decode().split()
+        if containers:
+            require(len(containers) == 1, "Unexpected checkpoint helper containers.")
+            run("docker", "container", "rm", "--force", containers[0])
+
+    def check_disk(self, current, clone):
+        estimate = json.loads(self.state_operation(current, "estimate"))
+        backup = {"device": self.site.backups.stat().st_dev, "free": shutil.disk_usage(self.site.backups).free}
+        check_headroom(estimate, backup, clone)
+
     def checkpoint(self, current):
         checkpoint = Path(mkdtemp(prefix="pre-" + current.name + "-", dir=self.site.backups))
         for filename in (*FILES, "release.env", "compose.resources.yaml", "images.env", "receipt.json"):
             target = checkpoint / filename
             target.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(current / filename, target)
+        generation, names = self.generation(current)
+        write_json(checkpoint / "receipt.json", {
+            **self.receipt(current), "storage": {"generation": generation, "volumes": names},
+        })
+        if generation is not None:
+            shutil.copy2(current / "compose.storage.json", checkpoint / "compose.storage.json")
+        sync_tree_metadata(checkpoint)
         state = checkpoint / "db-state"
         state.mkdir()
-        for operation in ("backup", "verify"):
-            suffix = ":ro" if operation == "verify" else ""
-            self.compose(current, "run", "--rm", "--no-deps", "--pull", "never", "--user", "0",
-                         "-v", f"{current / FILES[2]}:/ops/release_state.py:ro", "-v", f"{state}:/backup{suffix}",
-                         "backend", "python", "/ops/release_state.py", operation)
+        self.state_operation(current, "backup", state)
+        self.state_operation(current, "verify", state)
+        # The helper already synced state contents inside the container.
+        for directory in (state, checkpoint):
+            sync_directory(directory)
         print(f"Checkpoint verified at {checkpoint}.", flush=True)
+        return state
 
-    def start(self, release):
+    def start(self, release, *, isolated=False):
+        self.configuration(release, isolated=isolated)
         self.verify_images(release)
-        self.compose(release, "up", "--no-build", "--pull", "never", "--detach", "--wait", "--wait-timeout", "90")
-        self.accept(release)
+        self.verify_volumes(release)
+        self.compose(release, "up", "--no-build", "--pull", "never", "--detach", "--wait", "--wait-timeout", "90", isolated=isolated)
+        self.accept(release, isolated=isolated)
+
+    def stop(self, release, role):
+        self.compose(release, "stop", role)
+
+    def phase(self, journal, phase, **details):
+        journal.update(phase=phase, **details)
+        write_json(self.pending, journal)
+        print(f"Deployment phase: {phase}.", flush=True)
+
+    def clear_pending(self):
+        self.pending.unlink()
+        sync_directory(self.pending.parent)
 
     def switch(self, state, candidate):
         require(not self.pending.exists(), "A deployment is unfinished. Recover it first.")
+        require(read_json(self.active) == state, "Active release changed before preparing the candidate.")
         current = self.releases / state["current"]
+        require(current != candidate, "Candidate must be a different release snapshot.")
         old, new = self.receipt(current), self.receipt(candidate)
-        policy = self.site.config / "rollback-compatible"
-        approved = policy.read_text().splitlines() if policy.is_file() else []
-        pair = f"{old['revision']} {new['revision']}"
-        reverse = f"{new['revision']} {old['revision']}"
-        require(old["data_implementation"] == new["data_implementation"] or pair in approved or reverse in approved,
-                "Data compatibility is unconfirmed. Preserve service and review both directions or use fresh-volume recovery.")
-        self.configuration(candidate)
+        clone = not same_implementation(old, new)
+        self.set_generation(candidate, uuid4().hex if clone else self.generation(current)[0])
+        services = self.configuration(candidate)
+        previous_services = self.configuration(current)
+        require(all(resource_limits(services[role]) == resource_limits(previous_services[role]) for role in ROLES),
+                "The candidate changes effective application resource limits.")
+        self.configuration(candidate, isolated=True)
         self.verify_images(candidate)
         self.verify_images(current)
-        self.accept(current)
-        write_json(self.pending, {"state": state, "candidate": candidate.name})
+        self.verify_volumes(current)
+        self.verify_containers(current, self.containers(current, all_states=True, allow_missing=True))
+        with socket.socket() as reservation:
+            # Closed probe connections from a previous candidate can still be in TIME_WAIT.
+            if os.name == "posix":
+                reservation.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            try:
+                reservation.bind(("127.0.0.1", self.site.candidate_port))
+                reservation.listen(1)
+            except OSError as error:
+                raise DeploymentError("The candidate loopback port is unavailable.") from error
+        self.stop_state_helper()
+        self.check_disk(current, clone)
+        sync_tree_metadata(candidate)
+        journal = {"format": 2, "state": state, "candidate": candidate.name,
+                   "strategy": "clone" if clone else "reuse", "checkpoint": None}
+        self.phase(journal, "prepared")
         try:
-            self.compose(current, "stop", "frontend")
-            self.compose(current, "stop", "backend")
-            self.checkpoint(current)
-            self.start(candidate)
+            self.stop(current, "frontend")
+            self.phase(journal, "ingress_stopped")
+            self.stop(current, "backend")
+            self.assert_no_writers(current)
+            self.phase(journal, "writers_stopped")
+            self.check_disk(current, clone)
+            checkpoint = self.checkpoint(current)
+            self.phase(journal, "checkpoint_verified", checkpoint=checkpoint.parent.name)
+            if clone:
+                self.allocate_volumes(candidate)
+                self.phase(journal, "volumes_allocated")
+                # Checkpoint verification uses the original application contract. The candidate can migrate after startup.
+                self.state_operation(candidate, "restore", checkpoint, image_release=current)
+                self.phase(journal, "copy_verified")
+            self.phase(journal, "candidate_starting")
+            self.start(candidate, isolated=True)
+            self.state_operation(candidate, "verify-candidate", checkpoint)
+            self.phase(journal, "candidate_accepted")
+            # active.json is the commit record. After it is durable, recovery only moves forward.
             write_json(self.active, {"current": candidate.name, "previous": current.name})
+            self.phase(journal, "activation_committed")
+            self.start(candidate)
+            self.phase(journal, "ingress_verified")
         except Exception as error:
+            if read_json(self.active)["current"] == candidate.name:
+                raise DeploymentError(f"Activation is committed; public readiness requires forward recovery: {error}") from error
             print(f"Candidate rejected. Restoring the previous pair: {error}", file=sys.stderr, flush=True)
-            self.recover()
-            raise DeploymentError("Deployment failed. The previous release passed acceptance.") from error
-        self.pending.unlink()
+            health = self.recover()
+            raise DeploymentError(f"Deployment failed. Previous generation restored; current acceptance: {health}.") from error
+        self.clear_pending()
         print(f"Active release: {self.receipt(candidate)}", flush=True)
 
-    def recover(self):
-        require(self.pending.is_file(), "No interrupted deployment requires recovery.")
+    def recover(self, *, allow_degraded=False):
+        if not self.pending.is_file():
+            print("No interrupted deployment requires recovery.", flush=True)
+            return
         journal = read_json(self.pending)
+        require(journal.get("format") == 2, "The previous deployer must recover this legacy journal before migration.")
+        require(journal.get("phase") in PHASES and journal.get("strategy") in ("reuse", "clone"),
+                "Unrecognized deployment journal phase or strategy.")
+        active = read_json(self.active)
+        candidate = self.releases / journal["candidate"]
         current = self.releases / journal["state"]["current"]
-        self.verify_images(current)
-        self.compose(current, "stop", "frontend")
-        self.compose(current, "stop", "backend")
-        self.start(current)
-        write_json(self.active, journal["state"])
-        self.pending.unlink()
-        print(f"Recovered previous release {current.name}.", flush=True)
+        committed = active == {"current": candidate.name, "previous": current.name}
+        require(committed or active == journal["state"], "Active release does not match either transaction outcome.")
+        self.stop_state_helper()
+        if committed:
+            if allow_degraded:
+                health = self.restore_service(candidate)
+            else:
+                self.start(candidate)
+                health = "passed"
+            self.clear_pending()
+            print(f"Recovered committed release {candidate.name}; current acceptance: {health}.", flush=True)
+            return health
+        health = self.restore_service(current)
+        self.clear_pending()
+        print(f"Recovered previous release {current.name}; current acceptance: {health}.", flush=True)
+        return health
+
+    def restore_service(self, release):
+        self.configuration(release)
+        self.verify_images(release)
+        self.verify_volumes(release)
+        self.stop(release, "frontend")
+        self.stop(release, "backend")
+        # Restore the registered containers even when an application health check is failing.
+        for role in ROLES:
+            self.compose(release, "up", "--no-build", "--pull", "never", "--detach", "--no-deps", role)
+        self.verify_containers(release, self.containers(release, all_states=True))
+        try:
+            self.compose(release, "up", "--no-build", "--pull", "never", "--detach", "--wait", "--wait-timeout", "30")
+            self.accept(release)
+        except (DeploymentError, subprocess.SubprocessError, OSError, ValueError, URLError) as error:
+            print(f"Registered release restored with degraded availability: {error}", file=sys.stderr, flush=True)
+            return "degraded"
+        return "passed"
 
     def rollback(self):
         state = read_json(self.active)
         require(state["previous"], "There is no previous release to roll back to.")
-        self.switch(state, self.releases / state["previous"])
+        current, previous = (self.releases / state[key] for key in ("current", "previous"))
+        require(self.generation(current) == self.generation(previous)
+                and same_implementation(self.receipt(current), self.receipt(previous)),
+                "Cross-generation rollback requires an explicit data reconciliation plan. Keep the active generation.")
+        self.switch(state, previous)
 
 
 def production_site():
     config = Path("/etc/which-way")
     app = Path("/opt/which-way")
     backups = Path("/var/backups/which-way")
-    for path in (app, app / ".ww-release", config, config / "docker", backups):
+    helper = Path("/usr/local/libexec/which-way/release_state.py")
+    for path in (app, app / ".ww-release", config, config / "docker", backups, helper.parent):
         mode = path.lstat()
         require(stat.S_ISDIR(mode.st_mode) and mode.st_uid == 0 and not mode.st_mode & 0o022,
                 f"Deployment directory must be root-controlled: {path}")
@@ -459,6 +768,9 @@ def production_site():
         mode = path.lstat()
         require(stat.S_ISREG(mode.st_mode) and mode.st_uid == 0 and not mode.st_mode & 0o077,
                 f"Deployment settings must be private root-owned files: {path}")
+    mode = helper.lstat()
+    require(stat.S_ISREG(mode.st_mode) and mode.st_uid == 0 and not mode.st_mode & 0o022,
+            "The independently installed checkpoint helper must be a root-controlled regular file.")
     ugv = (config / "ugv-health-url").read_text().strip()
     url = urlsplit(ugv)
     require(url.scheme == "https" and url.hostname and not url.username and not url.password
@@ -466,7 +778,7 @@ def production_site():
             and re.fullmatch(r"https://[A-Za-z0-9.:-]+(?:/[A-Za-z0-9/_%.-]*)?", ugv),
             "Configure a separate HTTPS UGV health URL without credentials or query parameters.")
     return Site(app, config, backups,
-                "which-way-release", 12781, "https://whichway.worldarchive.uk", ugv)
+                "which-way-release", 12781, "https://whichway.worldarchive.uk", ugv, state_helper=helper)
 
 
 def main():

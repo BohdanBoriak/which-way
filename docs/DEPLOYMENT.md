@@ -1,12 +1,12 @@
 # Demonstration deployment
 
-The target is `v0.1.0`. The established production configuration uses Ubuntu 24.04, `/opt/which-way`, project `which-way-release`, loopback port `12781`, and the existing Cloudflare Tunnel for `https://whichway.worldarchive.uk`. Manifest 1.1 preview is enabled with a 60 s modeled routing margin.
+The established production configuration uses Ubuntu 24.04, `/opt/which-way`, project `which-way-release`, loopback port `12781`, and the existing Cloudflare Tunnel for `https://whichway.worldarchive.uk`. Manifest 1.1 preview is enabled with a 60 s modeled routing margin.
 
 ## Production updates
 
 Use the [private Git preflight and GHCR migration](CI_CD.md) for the first release. After registering the local-image baseline, publish with `publish_only=true`. Once both digest pulls are verified on the VPS, deploy the retained pair by its publication run ID and reviewed attempt. Keep automatic deployment disabled through first-release acceptance. [Rollback runbook](ROLLBACK.md) · [Release acceptance](RELEASE_CHECKLIST.md)
 
-The existing tunnel, Operator credentials, resource override and named volumes are host configuration. The installed deployer captures release snapshots and does not require a working-tree update, a Docker build on the VPS or changes to the UGV application.
+Existing registered installations require the [one-time WW-CD-01 administrator migration](CI_CD.md#one-time-ww-cd-01-administrator-migration). Later deployments use digest-pinned images and retain both volumes for each generation. Release preflight checks available disk space, and the candidate uses loopback 12782 temporarily. Only loopback 12781 is connected to the existing public tunnel. Keep the host checkout, Operator credentials, resource override and UGV service intact.
 
 ## Manual local or new demonstration host
 

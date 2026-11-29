@@ -4,7 +4,7 @@ GitHub Actions checks pull requests and updates to protected `main`. Releases va
 
 ## Before provisioning
 
-- Use `vmi3780005`, the existing Ubuntu 24.04 host with Docker Engine/Compose, Python 3, Git, OpenSSH and sudo. Keep `which-way-release`, its default project bridge, its two named volumes, the Operator credential file and the existing Cloudflare route. The SSH account and the script never use the UGV project's configuration or Docker resources.
+- Use `vmi3780005`, the existing Ubuntu 24.04 host with Docker Engine/Compose, Python 3, Git, OpenSSH and sudo. Keep `which-way-release`, its default project bridge, the Operator credential file and the existing Cloudflare route. Each storage generation contains a private volume and a public volume. The SSH account and the script use only WHICH WAY Docker resources.
 - Use a root-controlled checkout for staging `/opt/which-way`. The running local-image baseline must still be `08e13d31c86b8ef8044f87475ec3d3f5e0d9463b`; the script compares the current release Compose, Nginx and checkpoint source against those Git objects. Review deviations before registration.
 - Record the existing UGV public HTTPS health URL that reliably returns 200 without a redirect. Only this anonymous probe touches UGV. Confirm its URL over the existing admin channel. The script checks WHICH WAY at `https://whichway.worldarchive.uk` and on `127.0.0.1:12781`.
 - Verify `/opt/which-way/.env.release` includes port `12781`, preview `1`, margin `60`, and the Operator credential path `/etc/which-way/operator.htpasswd`. Keep its current local-image settings for baseline discovery. Keep `/etc/which-way/compose.resources.yaml` resource-only, with a positive CPU and memory limit for each service. The deployer verifies effective CPU, memory and any configured PID limit on the running containers.
@@ -32,6 +32,8 @@ sudo passwd -l whichway-deploy
 sudo install -d -o root -g root -m 0755 /var/lib/which-way-ssh /var/lib/which-way-ssh/.ssh /usr/local/libexec
 sudo install -o root -g root -m 0755 "$reviewed_checkout/deploy/ssh_release.sh" /usr/local/libexec/which-way-release-ssh
 sudo install -o root -g root -m 0755 "$reviewed_checkout/deploy/deploy_release.py" /usr/local/sbin/which-way-release
+sudo install -d -o root -g root -m 0755 /usr/local/libexec/which-way
+sudo install -o root -g root -m 0644 "$reviewed_checkout/deploy/release_state.py" /usr/local/libexec/which-way/release_state.py
 ssh-keygen -lf "$actions_public_key"
 printf 'restrict,command="/usr/local/libexec/which-way-release-ssh" %s\n' "$(cat "$actions_public_key")" \
   | sudo tee /var/lib/which-way-ssh/.ssh/authorized_keys >/dev/null
@@ -59,7 +61,7 @@ sudo chown root:root /etc/which-way/ugv-health-url
 sudo chmod 0600 /etc/which-way/ugv-health-url
 ~~~
 
-If the account and paths already exist, install the reviewed `deploy/deploy_release.py` at `/usr/local/sbin/which-way-release` with the same root-owned 0755 mode. Reuse the account, key files and sudoers policy.
+For an already registered host, use the [one-time WW-CD-01 migration](#one-time-ww-cd-01-administrator-migration). Reuse the account, key files and sudoers policy.
 
 ### Private Git preflight on the VPS
 
@@ -145,7 +147,7 @@ unset registry_token
    )
    ~~~
 
-5. **Record compatibility.** Verify both update directions between the registered baseline and the approved release. Record the full SHA pair in the root-owned `/etc/which-way/rollback-compatible`. The WW-11 Dockerfile permissions fix changes a file covered by this gate. [Compatibility commands](ROLLBACK.md#registered-production-rollbacks)
+5. **Verify the installed deployer.** The first changed-backend release requires the reviewed WW-CD-01 deployer and checkpoint helper. Check disk capacity and ensure loopback port 12782 is available to the deployer alone. [Installation and migration](#one-time-ww-cd-01-administrator-migration)
 6. **Deploy the validated pair.** Dispatch **Release** on `main` again with the same full `revision`, `publish_only=false`, and the reviewed `publication_run_id` and `publication_run_attempt`. This dispatch skips the build and publish jobs. It reads the record for exactly that successful publish-only attempt. A rerun of the publishing workflow does not change the selection. If the artifact is missing or expired, review a new explicit publish-only run before deploying. Retention is 30 days, subject to repository policy. Keep `ENABLE_AUTO_DEPLOY=false`. [Workflow run attempt API](https://docs.github.com/en/rest/actions/workflow-runs#get-a-workflow-run-attempt) · [GitHub CLI artifact download](https://cli.github.com/manual/gh_run_download)
 7. **Verify health.** Confirm the active receipt matches the reviewed SHA and both digests. The deployer also checks access guards, resource limits and the configured UGV URL. Recheck local and public health as administrator.
 
@@ -159,8 +161,56 @@ unset registry_token
 
 ## Operation and failure diagnosis
 
-The server snapshots the exact Git Compose, Nginx and checkpoint files. Snapshots copy the current server environment and resource override and pin the image pair in a generated env overlay. Routine deployment uses the protected snapshot rather than running Compose from the original checkout. The script pulls and inspects images before interrupting service, stops ingress then the writer, verifies a checkpoint, starts the pair with local pull/build disabled and records activation after complete acceptance. Keep the original `.env.release` as host settings input. Manage future config changes through the same review process.
+The server snapshots the exact Git Compose and Nginx files, the release metadata, and the previous checkpoint script for archival purposes. Snapshots copy the server environment and resource override and pin the image pair in a generated env overlay. The installed helper is the only checkpoint script executed by routine deployments. The deployer validates the pair, the Compose mounts and resources, and disk headroom before stopping ingress on port 12781 and stopping backend writers.
 
-Read the release job output for the phase and acceptance failure. Using an admin session, inspect `/opt/which-way/.ww-release/{active,pending}.json`, retained snapshots and `docker compose` logs for project `which-way-release`. Never dump `.env.release` or the Docker auth config into CI logs. A pending journal blocks subsequent SSH deployments. After diagnosing an interrupted run, use `sudo /usr/local/sbin/which-way-release recover`. If unrelated external checks are failing, recovery can start the old pair and retain the journal until the complete acceptance passes. [Manual rollback and retention](ROLLBACK.md)
+An exact, complete match of backend fingerprints reuses the active storage. A changed or unknown fingerprint restores a full checkpoint into a fresh pair of host-named volumes. The candidate initially listens only on host loopback 12782, outside the tunnel, and must pass local acceptance, SQLite and preserved-data checks, and the UGV availability probe. The durable `active.json` update commits the activation. The deployer then restores the standard binding on port 12781 and runs public acceptance. Allow temporary downtime while the writer is stopped and storage is copied.
 
-Update the installed deployer and forced command only from a separately reviewed checkout with an administrator. The runtime deployer executes only its installed entry point on the host. The checkpoint implementation from the previous release runs in its existing backend image with explicit mounts. Changes to the data implementation require a root-recorded compatibility decision before same-volume cutover.
+Read release job output and use an administrator session to inspect `/opt/which-way/.ww-release/{active,pending}.json` and the project logs. Keep release env and Docker credential contents out of logs. An authorized deployment request recovers any pending transaction under the deployment lock. An administrator can also run `sudo /usr/local/sbin/which-way-release recover`. Before commit, recovery restarts the previous image pair and its original volumes, reporting current health separately. After commit, recovery reopens ingress against the committed generation and retries public acceptance. [Rollback and retention](ROLLBACK.md)
+
+## One-time WW-CD-01 administrator migration
+
+Arrange independent review of both scripts and record their SHA-256 values from the exact approved Git revision. Perform this procedure in an existing administrator session after isolated acceptance. Keep automatic deployment disabled during installation. Reserve loopback 12782 for the candidate and verify the Cloudflare tunnel, other proxies and firewall do not forward to it. Leave the UGV listener on 12780 untouched.
+
+Export the two files from the approved Git revision as an ordinary user. The two approved hashes come from the independent review.
+
+~~~bash
+stage="$(mktemp -d)"
+git show "$approved_revision:deploy/deploy_release.py" > "$stage/deploy_release.py"
+git show "$approved_revision:deploy/release_state.py" > "$stage/release_state.py"
+sudo bash -s -- "$stage" "$approved_deployer_sha256" "$approved_helper_sha256" <<'INSTALL'
+set -euo pipefail
+umask 077
+control=/opt/which-way/.ww-release
+entry=/usr/local/sbin/which-way-release
+lib=/usr/local/libexec/which-way
+exec 9>>"$control/deploy.lock"
+flock -n 9
+test -f "$control/active.json"
+test ! -L "$control/active.json"
+test ! -e "$control/pending.json"
+test ! -L "$control/pending.json"
+test -z "$(ss -H -ltn 'sport = :12782')"
+staged="$(mktemp -d)"
+trap 'rm -f -- "$staged/deploy_release.py" "$staged/release_state.py"; rmdir -- "$staged"' EXIT
+install -o root -g root -m 0600 "$1/deploy_release.py" "$staged/deploy_release.py"
+install -o root -g root -m 0600 "$1/release_state.py" "$staged/release_state.py"
+printf '%s  %s\n' "$2" "$staged/deploy_release.py" "$3" "$staged/release_state.py" | sha256sum --check --strict
+backup="$(mktemp -d /var/backups/which-way/deployer-install.XXXXXXXX)"
+install -o root -g root -m 0700 "$entry" "$backup/which-way-release"
+install -o root -g root -m 0600 "$control/active.json" "$backup/active.json"
+install -d -o root -g root -m 0755 "$lib"
+if test -f "$lib/release_state.py"; then
+  install -o root -g root -m 0600 "$lib/release_state.py" "$backup/release_state.py"
+fi
+install -o root -g root -m 0644 "$staged/release_state.py" "$lib/release_state.py.new"
+install -o root -g root -m 0755 "$staged/deploy_release.py" "$entry.new"
+mv -f -- "$lib/release_state.py.new" "$lib/release_state.py"
+mv -f -- "$entry.new" "$entry"
+printf '%s  %s\n' "$2" "$entry" "$3" "$lib/release_state.py" | sha256sum --check --strict
+printf 'Previous deployer saved in %s\n' "$backup"
+INSTALL
+~~~
+
+Verify the forced command still accepts only the existing immutable-pair input with zero sudo arguments. Use `sudo sshd -t`, `sudo visudo -c` and `sudo -l -U whichway-deploy`. Confirm current local and HTTPS health and observe the unchanged active receipt. Existing receipts infer the initial volume identities and need no re-registration. Retain the previous scripts and metadata backup privately.
+
+If installation fails before any WW-CD-01 activation, hold the same lock, confirm `pending.json` is absent and the active receipt matches the installation backup, and atomically reinstall the saved entry point and prior helper if present. After a release uses a new storage generation, recover with the WW-CD-01 version and the journal. The old entry point does not understand generation receipts. Administrators install future helper changes explicitly from independently reviewed files.
