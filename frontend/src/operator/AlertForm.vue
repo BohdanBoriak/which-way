@@ -9,6 +9,7 @@ import type { ForecastData } from '../map/artifacts'
 import { alertDuration, alertFrameOffset, fitEllipse, hazardVertices, minuteOnset } from './alertEllipse'
 import { mockMode } from '../shared/mode'
 import { atOffset, formatUtc, fromUtcInput, utcInput } from '../shared/time'
+import { tr } from '../shared/locale'
 
 const props = defineProps<{
   bounds: Bounds; referenceTime: string; scenarioId: string; incidentId?: string; forecast?: ForecastData; offset?: number
@@ -152,7 +153,7 @@ function prefillFromForecast() {
   const through = alertFrameOffset(data, props.offset ?? 0)
   const ellipse = fitEllipse(hazardVertices(data, through))
   if (!ellipse) {
-    prefillMessage.value = 'The forecast has no hazard polygons up to this frame.'
+    prefillMessage.value = tr('The forecast has no hazard polygons up to this frame.')
     return
   }
   reference.value = utcInput(manifest.forecast_reference_time)
@@ -163,7 +164,9 @@ function prefillFromForecast() {
   minor.value = ellipse.semi_minor_axis_m
   azimuth.value = ellipse.azimuth_deg
   duration.value = alertDuration(manifest.forecast_horizon_s)
-  prefillMessage.value = `Ellipse covers forecast polygons through ${formatUtc(atOffset(manifest.forecast_reference_time, through))}. Check before encoding.`
+  prefillMessage.value = tr('Ellipse covers forecast polygons through {time}. Check before encoding.', {
+    time: formatUtc(atOffset(manifest.forecast_reference_time, through)),
+  })
 }
 
 async function copyCitizenLink() {
@@ -172,12 +175,12 @@ async function copyCitizenLink() {
   try {
     await navigator.clipboard.writeText(citizenUrl.value)
     if (decoded.value !== verified) return
-    copyMessage.value = 'Citizen link copied.'
+    copyMessage.value = tr('Citizen link copied.')
   } catch {
     if (decoded.value !== verified) return
     linkField.value?.focus()
     linkField.value?.select()
-    copyMessage.value = 'The link is selected. Use your browser’s copy command.'
+    copyMessage.value = tr('The link is selected. Use your browser’s copy command.')
   }
 }
 
@@ -200,65 +203,65 @@ onBeforeUnmount(cancel)
 <template>
   <section class="panel">
     <h2>Galileo EWSS</h2>
-    <p class="alert-demo-label"><strong>Test / Demonstration only</strong> · Galileo EWSS CAMF Issue 1.2 · Local encoding and decoding</p>
-    <p v-if="mockMode">The contract fixtures cover an encode request and an invalid decode. A verified CAMF payload is pending.</p>
-    <label class="field">CAMF reference time (UTC)
+    <p class="alert-demo-label"><strong>{{ tr('Test / Demonstration only') }}</strong> · Galileo EWSS CAMF Issue 1.2 · {{ tr('Local encoding and decoding') }}</p>
+    <p v-if="mockMode">{{ tr('The contract fixtures cover an encode request and an invalid decode. A verified CAMF payload is pending.') }}</p>
+    <label class="field">{{ tr('CAMF reference time (UTC)') }}
       <input v-model="reference" form="encode-alert" type="datetime-local" step="1" required />
     </label>
     <details>
-      <summary>Encode demonstration message</summary>
+      <summary>{{ tr('Encode demonstration message') }}</summary>
       <div v-if="forecast" class="actions">
-        <button type="button" class="secondary" :disabled="busy" @click="prefillFromForecast">Prefill from current forecast</button>
+        <button type="button" class="secondary" :disabled="busy" @click="prefillFromForecast">{{ tr('Prefill from current forecast') }}</button>
       </div>
       <p v-if="prefillMessage" role="status">{{ prefillMessage }}</p>
       <form id="encode-alert" class="form-stack" @submit.prevent="run('encode')">
         <div class="field-pair">
-          <label class="field">Center longitude <input v-model.number="longitude" type="number" min="-180" max="180" step="any" required /></label>
-          <label class="field">Center latitude <input v-model.number="latitude" type="number" min="-90" max="90" step="any" required /></label>
-          <label class="field">Semi-major axis (m) <input v-model.number="major" type="number" min="0.01" step="any" required /></label>
-          <label class="field">Semi-minor axis (m) <input v-model.number="minor" type="number" min="0.01" step="any" required /></label>
-          <label class="field">Azimuth (° from east) <input v-model.number="azimuth" type="number" min="-90" max="89.999999" step="any" required /></label>
-          <label class="field">Duration (s) <input v-model.number="duration" type="number" min="1" max="86399" required /></label>
+          <label class="field">{{ tr('Center longitude') }} <input v-model.number="longitude" type="number" min="-180" max="180" step="any" required /></label>
+          <label class="field">{{ tr('Center latitude') }} <input v-model.number="latitude" type="number" min="-90" max="90" step="any" required /></label>
+          <label class="field">{{ tr('Semi-major axis (m)') }} <input v-model.number="major" type="number" min="0.01" step="any" required /></label>
+          <label class="field">{{ tr('Semi-minor axis (m)') }} <input v-model.number="minor" type="number" min="0.01" step="any" required /></label>
+          <label class="field">{{ tr('Azimuth (° from east)') }} <input v-model.number="azimuth" type="number" min="-90" max="89.999999" step="any" required /></label>
+          <label class="field">{{ tr('Duration (s)') }} <input v-model.number="duration" type="number" min="1" max="86399" required /></label>
         </div>
-        <label class="field">Onset time (UTC) <input v-model="onset" type="datetime-local" step="60" required /></label>
-        <p>Wildfire · Evacuate · Demonstration only</p>
-        <button :disabled="busy" type="submit">Encode</button>
+        <label class="field">{{ tr('Onset time (UTC)') }} <input v-model="onset" type="datetime-local" step="60" required /></label>
+        <p>{{ tr('Wildfire · Evacuate · Demonstration only') }}</p>
+        <button :disabled="busy" type="submit">{{ tr('Encode') }}</button>
       </form>
       <div v-if="encoded" role="status">
-        <p>Demonstration only · CAMF {{ encoded.response.specification_version }} · {{ formatUtc(encoded.reference) }}</p>
-        <p>Base64 payload</p>
+        <p>{{ tr('Demonstration only') }} · CAMF {{ encoded.response.specification_version }} · {{ formatUtc(encoded.reference) }}</p>
+        <p>{{ tr('Base64 payload') }}</p>
         <pre class="payload">{{ encoded.response.encoded_message }}</pre>
         <p v-for="warning in encoded.response.validation.warnings" :key="warning">{{ warning }}</p>
-        <button type="button" :disabled="busy" @click="decodeEncoded">Decode encoded payload</button>
+        <button type="button" :disabled="busy" @click="decodeEncoded">{{ tr('Decode encoded payload') }}</button>
       </div>
     </details>
     <details ref="decode-panel">
-      <summary>Decode demonstration message</summary>
+      <summary>{{ tr('Decode demonstration message') }}</summary>
       <form class="form-stack" @submit.prevent="run('decode')">
-        <label class="field">Base64 payload <textarea v-model="payload" rows="2" required /></label>
-        <button v-if="mockMode" type="button" :disabled="busy" @click="payload = 'AA=='">Use invalid test payload</button>
-        <button type="submit" :disabled="busy">Decode</button>
+        <label class="field">{{ tr('Base64 payload') }} <textarea v-model="payload" rows="2" required /></label>
+        <button v-if="mockMode" type="button" :disabled="busy" @click="payload = 'AA=='">{{ tr('Use invalid test payload') }}</button>
+        <button type="submit" :disabled="busy">{{ tr('Decode') }}</button>
       </form>
       <div v-if="decoded" role="status">
-        <p>Demonstration only · CAMF {{ decoded.response.specification_version }} · {{ formatUtc(decoded.reference) }}</p>
+        <p>{{ tr('Demonstration only') }} · CAMF {{ decoded.response.specification_version }} · {{ formatUtc(decoded.reference) }}</p>
         <dl class="metadata">
-          <dt>Hazard</dt><dd>{{ decoded.response.alert.hazard_type }}</dd>
-          <dt>Onset</dt><dd>{{ formatUtc(decoded.response.alert.onset_time) }}</dd>
-          <dt>Duration band</dt><dd>{{ decoded.response.alert.duration_band.replaceAll('_', ' ') }}</dd>
-          <dt>Action</dt><dd>{{ decoded.response.alert.recommended_action }}</dd>
-          <dt>Center</dt><dd>{{ decoded.response.alert.area.center.coordinates.join(', ') }}</dd>
-          <dt>Ellipse</dt><dd>{{ decoded.response.alert.area.semi_major_axis_m }} × {{ decoded.response.alert.area.semi_minor_axis_m }} m · {{ decoded.response.alert.area.azimuth_deg }}°</dd>
+          <dt>{{ tr('Hazard') }}</dt><dd>{{ decoded.response.alert.hazard_type }}</dd>
+          <dt>{{ tr('Onset') }}</dt><dd>{{ formatUtc(decoded.response.alert.onset_time) }}</dd>
+          <dt>{{ tr('Duration band') }}</dt><dd>{{ decoded.response.alert.duration_band.replaceAll('_', ' ') }}</dd>
+          <dt>{{ tr('Action') }}</dt><dd>{{ decoded.response.alert.recommended_action }}</dd>
+          <dt>{{ tr('Center') }}</dt><dd>{{ decoded.response.alert.area.center.coordinates.join(', ') }}</dd>
+          <dt>{{ tr('Ellipse') }}</dt><dd>{{ decoded.response.alert.area.semi_major_axis_m }} × {{ decoded.response.alert.area.semi_minor_axis_m }} m · {{ decoded.response.alert.area.azimuth_deg }}°</dd>
         </dl>
         <p v-for="warning in decoded.response.validation.warnings" :key="warning">{{ warning }}</p>
       </div>
     </details>
-    <section v-if="citizenTo && decoded?.matchesEncoded" aria-label="Citizen handoff">
-      <h3>Citizen handoff</h3>
-      <p>CAMF round trip verified. This browser link opens the incident independently of the CAMF payload.</p>
-      <label class="field">Citizen link <input ref="citizen-link" :value="citizenUrl" readonly /></label>
+    <section v-if="citizenTo && decoded?.matchesEncoded" :aria-label="tr('Citizen handoff')">
+      <h3>{{ tr('Citizen handoff') }}</h3>
+      <p>{{ tr('CAMF round trip verified. This browser link opens the incident independently of the CAMF payload.') }}</p>
+      <label class="field">{{ tr('Citizen link') }} <input ref="citizen-link" :value="citizenUrl" readonly /></label>
       <div class="actions">
-        <RouterLink :to="citizenTo" target="_blank" rel="noopener">Open Citizen Interface</RouterLink>
-        <button type="button" class="secondary" @click="copyCitizenLink">Copy Citizen link</button>
+        <RouterLink :to="citizenTo" target="_blank" rel="noopener">{{ tr('Open Citizen Interface') }}</RouterLink>
+        <button type="button" class="secondary" @click="copyCitizenLink">{{ tr('Copy Citizen link') }}</button>
       </div>
       <p v-if="copyMessage" role="status">{{ copyMessage }}</p>
     </section>

@@ -224,7 +224,44 @@ export function useOperator() {
     if (id) return run((signal) => refreshPublished(id, signal))
   }
 
-  watch(scenarioId, selectScenario, { flush: 'sync' })
+  // Reopens an existing incident (for example the one created by deploy/local/seed_demo.py) with the existing
+  // getIncident call: switches to its scenario if needed, then loads its active forecast through refreshPublished.
+  async function openIncidentById(raw: string) {
+    const id = raw.trim()
+    if (busy.value || loadingScenario.value) return
+    actionError.value = ''
+    if (!/^[A-Za-z0-9_-]+$/.test(id)) {
+      actionError.value = 'Enter a valid incident ID.'
+      return
+    }
+    if (incident.value?.incident_id === id) return
+    busy.value = true
+    let found: Incident
+    try {
+      found = await api.incident(id, session.signal)
+      if (found?.incident_id !== id) throw new ApiError('Could not verify the incident for this ID.')
+      if (!scenarios.value.some((item) => item.scenario_id === found.scenario_id)) {
+        throw new ApiError('This incident belongs to a scenario that is not available here.')
+      }
+    } catch (error) {
+      if (!session.signal.aborted) actionError.value = describeError(error)
+      return
+    } finally {
+      busy.value = false
+    }
+    if (found.scenario_id !== scenarioId.value) {
+      scenarioId.value = found.scenario_id
+      await selectionDone
+    } else if (incident.value) {
+      // Same scenario, different incident: start from a clean scenario state.
+      await (selectionDone = selectScenario())
+    }
+    if (scenario.value?.scenario_id !== found.scenario_id || scenarioError.value) return
+    return run((signal) => refreshPublished(id, signal))
+  }
+
+  let selectionDone: Promise<void> = Promise.resolve()
+  watch(scenarioId, () => { selectionDone = selectScenario() }, { flush: 'sync' })
   onMounted(fetchScenarios)
   onBeforeUnmount(() => {
     session.abort()
@@ -235,6 +272,6 @@ export function useOperator() {
   return {
     scenarios, scenarioId, scenario, incident, forecast, offset, jobId, jobStatus, loadingScenarios,
     loadingScenario, busy, polling, listError, scenarioError, actionError, fetchScenarios, selectScenario,
-    createIncident, loadTrainingIncident, startForecast, retryPolling, refresh, stopPolling: () => work?.abort(),
+    createIncident, loadTrainingIncident, openIncidentById, startForecast, retryPolling, refresh, stopPolling: () => work?.abort(),
   }
 }

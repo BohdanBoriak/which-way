@@ -288,7 +288,7 @@ describe('app routes', () => {
     const { wrapper } = await renderAt('/operator')
     await wrapper.findAll('button').find((button) => button.text() === 'Create incident')!.trigger('click')
     await flushPromises()
-    await wrapper.get('form').trigger('submit')
+    await wrapper.get('form:not(.open-incident)').trigger('submit')
     await flushPromises()
     expect(wrapper.text()).toContain(jobId)
     await wrapper.findAll('button').find((button) => button.text() === 'Resume checking')!.trigger('click')

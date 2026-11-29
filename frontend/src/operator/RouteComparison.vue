@@ -88,23 +88,23 @@ onBeforeUnmount(clear)
 
 <template>
   <section class="panel">
-    <h2>Route comparison</h2>
-    <p>Driving · forecast <code>{{ manifest.forecast_id }}</code> · {{ manifest.scenario_type }}</p>
-    <p v-if="!preview">This forecast supports the standard Adaptive result. Comparisons require the Manifest 1.1 preview.</p>
-    <p v-if="synthetic && !destinations.length" role="status">This forecast has no eligible destination for comparison.</p>
+    <h2>{{ tr('Route comparison') }}</h2>
+    <p>{{ tr('Driving · forecast') }} <code>{{ manifest.forecast_id }}</code> · {{ manifest.scenario_type }}</p>
+    <p v-if="!preview">{{ tr('This forecast supports the standard Adaptive result. Comparisons require the Manifest 1.1 preview.') }}</p>
+    <p v-if="synthetic && !destinations.length" role="status">{{ tr('This forecast has no eligible destination for comparison.') }}</p>
     <form v-else class="form-stack" @submit.prevent="submit">
       <label v-if="starts.length" class="field">{{ tr('Starting point (road graph node)') }}
         <select v-model="startId">
-          <option v-for="item in starts" :key="item.id" :value="item.id">{{ item.name }}</option>
+          <option v-for="item in starts" :key="item.id" :value="item.id">{{ item.name }} · {{ tr('demonstration start point') }}</option>
           <option value="custom">{{ tr('Custom coordinates') }}</option>
         </select>
       </label>
       <small v-if="startId === 'custom'">{{ tr('Custom origins must match a road graph node exactly.') }}</small>
       <div v-if="startId === 'custom'" class="field-pair">
-        <label class="field">Origin longitude <input v-model.number="longitude" type="number" min="-180" max="180" step="any" required /></label>
-        <label class="field">Origin latitude <input v-model.number="latitude" type="number" min="-90" max="90" step="any" required /></label>
+        <label class="field">{{ tr('Origin longitude') }} <input v-model.number="longitude" type="number" min="-180" max="180" step="any" required /></label>
+        <label class="field">{{ tr('Origin latitude') }} <input v-model.number="latitude" type="number" min="-90" max="90" step="any" required /></label>
       </div>
-      <label class="field">Destination
+      <label class="field">{{ tr('Destination') }}
         <select v-model="destination" :required="synthetic">
           <option v-if="!synthetic" value="">{{ tr('Let the backend choose') }}</option>
           <option v-for="item in destinations" :key="item.destination_id" :value="item.destination_id">
@@ -112,47 +112,47 @@ onBeforeUnmount(clear)
           </option>
         </select>
       </label>
-      <label class="field">Departure (model UTC) <input v-model="departure" type="datetime-local" step="1" required /></label>
-      <div><button type="submit" :disabled="busy">{{ preview ? 'Compare routes' : 'Evaluate Adaptive route' }}</button></div>
+      <label class="field">{{ tr('Departure (model UTC)') }} <input v-model="departure" type="datetime-local" step="1" required /></label>
+      <div><button type="submit" :disabled="busy">{{ tr(preview ? 'Compare routes' : 'Evaluate Adaptive route') }}</button></div>
     </form>
     <StatusMessage :loading="busy" :error="error" />
     <section v-if="result" class="route-result">
-      <h3>Adaptive Routing result · {{ result.route.status }}</h3>
+      <h3>{{ tr('Adaptive Routing result') }} · {{ status(result.route.status) }}</h3>
       <template v-if="result.route.status === 'route_found'">
         <p>{{ result.route.destination.name }} ·
           <span :class="{ 'demo-label': result.route.destination.verification_status !== 'officially_verified' }">{{ status(result.route.destination.verification_status) }}</span></p>
         <p>{{ (result.route.distance_m / 1000).toFixed(1) }} km ·
           {{ tr('{minutes} min {seconds} s', { minutes: Math.floor(result.route.duration_s / 60), seconds: Math.round(result.route.duration_s % 60) }) }} ·
           {{ tr('Estimated arrival') }} {{ formatUtc(result.route.estimated_arrival_time) }}</p>
-        <button type="button" @click="emit('showMap')">Show Adaptive route on map</button>
+        <button type="button" @click="emit('showMap')">{{ tr('Show Adaptive route on map') }}</button>
       </template>
-      <p v-else>{{ result.route.reason }}</p>
+      <p v-else>{{ tr(result.route.reason) }}</p>
       <h4 v-if="result.route.warnings.length">{{ tr('Warnings') }}</h4>
       <ul v-if="result.route.warnings.length" class="compact-list route-warnings">
-        <li v-for="warning in result.route.warnings" :key="warning">{{ warning }}</li>
+        <li v-for="warning in result.route.warnings" :key="warning">{{ tr(warning) }}</li>
       </ul>
-      <p v-if="!result.explanation" role="status">Comparison details are unavailable for this response.</p>
+      <p v-if="!result.explanation" role="status">{{ tr('Comparison details are unavailable for this response.') }}</p>
       <template v-else>
-        <p v-if="result.explanation.destination_id">Common destination <code>{{ result.explanation.destination_id }}</code></p>
-        <p>Raw margins measure the modeled interval between edge exit and hazard arrival. The search applies the configured margin.</p>
+        <p v-if="result.explanation.destination_id">{{ tr('Common destination') }} <code>{{ result.explanation.destination_id }}</code></p>
+        <p>{{ tr('Raw margins measure the modeled interval between edge exit and hazard arrival. The search applies the configured margin.') }}</p>
         <article v-for="entry in result.explanation.comparisons" :key="entry.strategy" class="route-result">
-          <h3>{{ strategyName[entry.strategy] }} · {{ entry.outcome }}</h3>
+          <h3>{{ tr(strategyName[entry.strategy]) }} · {{ status(entry.outcome) }}</h3>
           <dl class="metadata">
-            <template v-if="entry.duration_s !== undefined"><dt>Duration</dt><dd>{{ Math.round(entry.duration_s) }} s</dd></template>
+            <template v-if="entry.duration_s !== undefined"><dt>{{ tr('Duration') }}</dt><dd>{{ Math.round(entry.duration_s) }} s</dd></template>
             <template v-if="entry.minimum_time_margin_s !== undefined">
-              <dt>Minimum raw margin</dt><dd>{{ Math.round(entry.minimum_time_margin_s) }} s</dd>
+              <dt>{{ tr('Minimum raw margin') }}</dt><dd>{{ Math.round(entry.minimum_time_margin_s) }} s</dd>
             </template>
             <template v-if="entry.first_blocking_constraint">
-              <dt>First blocker</dt><dd><code>{{ entry.first_blocking_constraint.code }}</code></dd>
-              <dt>Edge</dt><dd><code>{{ entry.first_blocking_constraint.edge_id }}</code></dd>
+              <dt>{{ tr('First blocker') }}</dt><dd><code>{{ entry.first_blocking_constraint.code }}</code></dd>
+              <dt>{{ tr('Edge') }}</dt><dd><code>{{ entry.first_blocking_constraint.edge_id }}</code></dd>
               <template v-if="entry.first_blocking_constraint.exit_time">
-                <dt>Exit time (UTC)</dt><dd>{{ entry.first_blocking_constraint.exit_time }}</dd>
+                <dt>{{ tr('Exit time (UTC)') }}</dt><dd>{{ entry.first_blocking_constraint.exit_time }}</dd>
               </template>
               <template v-if="entry.first_blocking_constraint.hazard_arrival_time">
-                <dt>Hazard arrival (UTC)</dt><dd>{{ entry.first_blocking_constraint.hazard_arrival_time }}</dd>
+                <dt>{{ tr('Hazard arrival (UTC)') }}</dt><dd>{{ entry.first_blocking_constraint.hazard_arrival_time }}</dd>
               </template>
               <template v-if="entry.first_blocking_constraint.margin_s !== undefined">
-                <dt>Configured margin</dt><dd>{{ entry.first_blocking_constraint.margin_s }} s</dd>
+                <dt>{{ tr('Configured margin') }}</dt><dd>{{ entry.first_blocking_constraint.margin_s }} s</dd>
               </template>
             </template>
           </dl>

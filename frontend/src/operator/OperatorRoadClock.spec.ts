@@ -25,8 +25,12 @@ it('lists modeled impacts first, then unknown roads, and shows more than two row
     layers: [{ role: 'road_clock', features }],
   } as unknown as ForecastData
   const wrapper = mount(OperatorRoadClock, { props: { forecast, offset: 0 } })
+  const ids = wrapper.findAll('.road-row').map((item) => item.attributes('title'))
+  expect(ids.slice(0, 4)).toEqual(['early', 'late', 'unknown_1', 'clear_0'])
+  expect(ids).toHaveLength(10)
+  // Readable labels instead of raw edge ids; the id stays in the tooltip.
   const names = wrapper.findAll('.road-name strong').map((item) => item.text())
-  expect(names.slice(0, 4)).toEqual(['early', 'late', 'unknown_1', 'clear_0'])
-  expect(names).toHaveLength(10)
+  expect(names.slice(0, 2)).toEqual(['Road segment 1', 'Road segment 2'])
+  expect(wrapper.text()).not.toContain('clear_0')
   wrapper.unmount()
 })

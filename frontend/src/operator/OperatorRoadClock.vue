@@ -40,6 +40,18 @@ const frameTime = (offset: number) => manifest.value
   ? time(atOffset(manifest.value.forecast_reference_time, offset)) : ''
 const percent = (seconds: number) => manifest.value ? 100 * seconds / manifest.value.forecast_horizon_s : 0
 const arrival = (road: RoadProperties) => road.hazard_arrival_time ? time(road.hazard_arrival_time) : '—'
+// Raw edge ids (osm_28442100_0_forward) are not readable; show a road name or class when the layer carries one,
+// otherwise a numbered segment label. The raw id stays available in the row tooltip.
+function roadLabel(road: RoadProperties, index: number) {
+  const extra = road as RoadProperties & { name?: unknown; road_name?: unknown; road_class?: unknown; highway?: unknown }
+  const name = [extra.name, extra.road_name].find((value) => typeof value === 'string' && value.trim())
+  if (typeof name === 'string') return name
+  const roadClass = [extra.road_class, extra.highway].find((value) => typeof value === 'string' && value.trim())
+  const number = (props.compact ? 0 : firstRoad.value) + index + 1
+  return typeof roadClass === 'string'
+    ? tr('{class} road · segment {number}', { class: tr(roadClass.replaceAll('_', ' ')), number })
+    : tr('Road segment {number}', { number })
+}
 </script>
 
 <template>
@@ -60,9 +72,9 @@ const arrival = (road: RoadProperties) => road.hazard_arrival_time ? time(road.h
       </template>
       <p v-if="!roads.length" class="road-muted">{{ tr('Road Clock data is unavailable for this forecast.') }}</p>
       <ul v-else class="roads" :class="{ 'roads--timeline': !compact }">
-        <li v-for="road in visibleRoads" :key="road.edge_id" class="road-row">
+        <li v-for="(road, index) in visibleRoads" :key="road.edge_id" class="road-row" :title="road.edge_id">
           <div class="road-name">
-            <strong>{{ road.edge_id }}</strong>
+            <strong>{{ roadLabel(road, index) }}</strong>
             <small>{{ tr(status[roadStatus(road, offset)]) }} · {{ road.provenance }}</small>
           </div>
           <div v-if="!compact" class="road-track" :class="'road-track--' + road.availability_status"

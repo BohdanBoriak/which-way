@@ -45,6 +45,13 @@ docker compose --env-file .env.local -f compose.release.yaml -f compose.local.ya
 - `/` (Citizen) and `/demo` (training incident with a route) open without a login.
 - `/operator` returns 401 until you log in with the operator credentials.
 
+## Open the seeded incidents
+
+The seed creates two incidents and prints their IDs at the end (`Training incident ID: …` and `EMSR435 incident ID: …`). To read them again later: `docker compose --env-file .env.local -f compose.release.yaml -f compose.local.yaml -p which-way-local logs seed`. Without Docker, run the seed against a local backend: `python deploy/local/seed_demo.py http://127.0.0.1:8000` (add `--historical` to seed only EMSR435).
+
+- Operator: open `/operator`, press **Situations**, type the ID into **Open incident by ID** and press **Open**. The dashboard switches to the incident's scenario (for EMSR435: the Chornobyl 2020 historical replay) and loads its active forecast; no new incident is created.
+- Citizen: open `/citizen?incident_id=<EMSR435 incident ID>`. The same link is in the operator's incident panel under **Open Citizen Interface**.
+
 ## Limits
 
 - The quick tunnel URL changes every time the tunnel restarts. It has no uptime guarantee and is meant for demonstrations.

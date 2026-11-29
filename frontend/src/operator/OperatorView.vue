@@ -15,6 +15,7 @@ import { atOffset, formatUtc, fromUtcInput } from '../shared/time'
 import AlertForm from './AlertForm.vue'
 import DeadlinePanel from './DeadlinePanel.vue'
 import ForecastForm from './ForecastForm.vue'
+import OpenIncidentForm from './OpenIncidentForm.vue'
 import OperatorRoadClock from './OperatorRoadClock.vue'
 import RouteComparison from './RouteComparison.vue'
 import ScenarioDetails from './ScenarioDetails.vue'
@@ -23,7 +24,7 @@ import { useOperator } from './useOperator'
 const {
   scenarios, scenarioId, scenario, incident, forecast, offset, jobId, jobStatus, loadingScenarios,
   loadingScenario, busy, polling, listError, scenarioError, actionError, fetchScenarios, selectScenario,
-  createIncident, loadTrainingIncident, startForecast, retryPolling, refresh, stopPolling,
+  createIncident, loadTrainingIncident, openIncidentById, startForecast, retryPolling, refresh, stopPolling,
 } = useOperator()
 const incidentHeading = useTemplateRef('incident-heading')
 type Workspace = 'map' | 'roads' | 'scenario' | 'incident' | 'forecast' | 'layers' | 'analysis' | 'comparison' | 'alerts'
@@ -123,7 +124,7 @@ function openComparedRoute() {
       </button>
       <label v-if="scenarios.length" class="operator-scenario">
         <span class="operator-sr">{{ tr('Scenario') }}</span>
-        <select v-model="scenarioId" :disabled="busy">
+        <select v-model="scenarioId" :disabled="busy" :title="scenario?.name">
           <option v-for="item in scenarios" :key="item.scenario_id" :value="item.scenario_id">
             {{ item.scenario_type === 'synthetic' && scenarios.length === 1 ? tr('Situation') : item.name }}
           </option>
@@ -189,7 +190,8 @@ function openComparedRoute() {
           <ScenarioDetails v-if="scenario" :scenario="scenario" :manifest="forecast?.manifest" />
           <button v-if="scenario?.scenario_type === 'synthetic' && !incident" type="button" :disabled="busy || loadingScenario"
             @click="loadTrainingIncident">{{ tr('Load published training forecast') }}</button>
-          <StatusMessage v-if="!incident" :loading="busy" :error="actionError" />
+          <OpenIncidentForm :disabled="busy || loadingScenario" @open="openIncidentById" />
+          <StatusMessage v-if="!incident || workspace === 'scenario'" :loading="busy" :error="actionError" />
         </section>
 
         <section v-if="incident" v-show="workspace === 'incident'" class="panel" aria-labelledby="incident-heading">
