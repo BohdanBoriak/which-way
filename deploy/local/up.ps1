@@ -22,6 +22,12 @@ function Invoke-Docker {
     & docker @args
     if ($LASTEXITCODE -ne 0) { throw "docker $($args -join ' ') failed with exit code $LASTEXITCODE" }
 }
+# Value of NAME=value from .env.local: the first matching line, trimmed, without surrounding quotes ('' if absent).
+function Get-EnvLocalValue([string]$Name) {
+    $line = Get-Content '.env.local' | Where-Object { $_ -match "^$Name=" } | Select-Object -First 1
+    if (-not $line) { return '' }
+    return ($line.Substring($Name.Length + 1).Trim() -replace '^([''"])(.*)\1$', '$2').Trim()
+}
 $compose = @('compose', '--env-file', '.env.local', '-f', 'compose.release.yaml', '-f', 'compose.local.yaml', '-p', 'which-way-local')
 
 if (-not (Get-Command docker -ErrorAction SilentlyContinue)) { throw 'Docker is not installed or not on PATH.' }
@@ -31,7 +37,7 @@ if ($LASTEXITCODE -ne 0) { throw 'Docker engine is not running. Start Docker Des
 if (-not (Test-Path '.env.local')) { Copy-Item '.env.local.example' '.env.local'; Write-Host 'Created .env.local' }
 
 # Containers on some hosts reach the internet only through Docker Desktop's proxy. Use compose.proxy.yaml then.
-$proxy = ((Get-Content '.env.local' | Where-Object { $_ -match '^WHICH_WAY_OUTBOUND_PROXY=.+' }) -replace '^WHICH_WAY_OUTBOUND_PROXY=', '')
+$proxy = Get-EnvLocalValue 'WHICH_WAY_OUTBOUND_PROXY'
 if (-not $proxy) { $proxy = (& docker info --format '{{.HTTPSProxy}}' | Out-String).Trim() }
 if ($proxy) {
     if ($proxy -notmatch '://') { $proxy = "http://$proxy" }
@@ -65,7 +71,7 @@ Invoke-Docker @compose run --rm seed
 # A stack seeded before the historical scenario existed already has the demo, so seed EMSR435 explicitly (run once).
 if ($Historical) { Invoke-Docker @compose run --rm seed python /seed/seed_demo.py http://backend:8000 --historical }
 
-$port = ((Get-Content '.env.local' | Where-Object { $_ -match '^WHICH_WAY_FRONTEND_PORT=' }) -replace '^WHICH_WAY_FRONTEND_PORT=', '')
+$port = Get-EnvLocalValue 'WHICH_WAY_FRONTEND_PORT'
 if (-not $port) { $port = '8080' }
 Write-Host ''
 Write-Host "Citizen:  http://127.0.0.1:$port/"
