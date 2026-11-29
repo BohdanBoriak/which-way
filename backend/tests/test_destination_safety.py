@@ -187,3 +187,38 @@ def test_live_builder_prefers_upwind_and_crosswind_places():
     names = {item.name for item in scenario.evacuation_points}
     assert "Downwind town" not in names
     assert names == {"Upwind village", "North village", "South village"}
+
+
+def test_nearest_detection_distance():
+    from app.engines.destination_safety import nearest_detection_m
+    from app.geodata.models import Point
+
+    spot = Point(type="Point", coordinates=(24.0, 49.0091))  # ~1 km north of O, beside the road O-F
+    assert nearest_detection_m((POSITIONS["O"], POSITIONS["F"]), [spot]) == pytest.approx(0, abs=1)
+    assert nearest_detection_m((POSITIONS["O"], POSITIONS["Q"]), [spot]) == pytest.approx(1006, abs=5)
+    assert nearest_detection_m((POSITIONS["Q"],), [spot]) > 1000
+    assert nearest_detection_m((POSITIONS["O"],), []) is None
+
+
+def test_current_route_close_to_a_detection_is_flagged(clock):
+    from app.geodata.models import Observation
+
+    def current(edges_clock, spot):
+        observation = Observation.model_validate({
+            "observation_id": "firms_test_001", "source_id": "firms_test", "observed_at": "2026-11-27T11:00:00Z",
+            "observation_type": "active_fire", "provenance": "observed",
+            "geometry": {"type": "Point", "coordinates": spot},
+        })
+        inputs = edges_clock.snapshot.inputs.model_copy(update={"scenario_type": "current", "observations": (observation,)})
+        destinations = tuple(
+            item.model_copy(update={"verification_status": "unverified", "provenance": "observed"})
+            for item in edges_clock.snapshot.destinations
+        )
+        return replace(edges_clock, snapshot=edges_clock.snapshot.model_copy(update={"inputs": inputs, "destinations": destinations}))
+
+    near = current(clock, [24.003, 49.015])  # ~220 m west of the road to F
+    result = evaluate_route(command(near), near, 60)
+    assert result.status == "route_found" and result.destination.destination_id == "destination_far"
+    assert any(item.startswith("The route passes about 220 m from a satellite fire detection") for item in result.warnings)
+    far = current(clock, [24.05, 48.95])
+    assert not any("satellite fire detection" in item for item in evaluate_route(command(far), far, 60).warnings)

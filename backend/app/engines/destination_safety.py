@@ -112,3 +112,25 @@ def hazard_clock(reference_time: datetime, hazard_s: float) -> str:
     """HH:MM UTC, rounded down so the warning never states a later time than modeled."""
     moment = reference_time + timedelta(seconds=int(hazard_s))
     return moment.strftime("%H:%M UTC")
+
+
+# Live detections seed the forecast as points at the reference time, so the modeled hazard right next to a detection
+# can be understated (sensor footprint, growth since acquisition). Routes this close to one carry a warning.
+DETECTION_STANDOFF_M = 1000.0
+
+
+def _vertices(geometry) -> list[Position]:
+    if geometry.type == "Point":
+        return [tuple(geometry.coordinates)]
+    polygons = (geometry.coordinates,) if geometry.type == "Polygon" else geometry.coordinates
+    return [tuple(point) for polygon in polygons for ring in polygon for point in ring]
+
+
+def nearest_detection_m(path: tuple[Position, ...], detections: Iterable) -> float | None:
+    """Smallest distance in metres from a path (a point or a polyline) to the vertices of detection geometries."""
+    points = [point for item in detections for point in _vertices(item)]
+    if not points or not path:
+        return None
+    if len(path) == 1:
+        return min(hypot(*_local_metres(point, path[0])) for point in points)
+    return min(_segment_distance_m(point, a, b) for point in points for a, b in zip(path, path[1:]))

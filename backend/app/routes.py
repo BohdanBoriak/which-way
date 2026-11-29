@@ -12,7 +12,8 @@ from pydantic.json_schema import SkipJsonSchema
 from app.engines.destinations import bind_destinations, unique_nodes
 from app.engines.origin import OriginAttachment, attach_origin
 from app.engines.destination_safety import (
-    FALLBACK_CLEARANCE_S, SAFETY_RADIUS_M, DestinationSafety, classify_destinations, fallback_allowed, hazard_clock,
+    DETECTION_STANDOFF_M, FALLBACK_CLEARANCE_S, SAFETY_RADIUS_M, classify_destinations, fallback_allowed,
+    hazard_clock, nearest_detection_m,
 )
 from app.engines.routing import RoutePath, earliest_route
 from app.forecasts.models import RequestTime
@@ -320,6 +321,20 @@ def evaluate_route(
                 f"{FALLBACK_CLEARANCE_S / 60:g} min after arrival."
             ),
         )
+    if snapshot.inputs.scenario_type == "current":
+        detections = [
+            item.geometry for item in snapshot.inputs.observations
+            if item.observation_type == "active_fire" and item.observed_at <= clock.reference_time
+        ]
+        # The unevaluated access leg from the requested position counts too.
+        path = (command.origin.coordinates, *route.coordinates) if attached is not None else route.coordinates
+        closest = nearest_detection_m(path, detections)
+        if closest is not None and closest < DETECTION_STANDOFF_M:
+            safety_notes = (*safety_notes, (
+                f"The route passes about {round(closest, -1):.0f} m from a satellite fire detection. The forecast "
+                "starts from the detection point, so conditions next to it may be worse than modeled; keep away "
+                "from it if another way is possible."
+            ))
     warnings = with_notes(safety_notes)
 
     duration = ceil(route.duration_s)
