@@ -29,7 +29,8 @@ const props = withDefaults(
   },
 )
 
-const emit = defineEmits<{ ready: [map: MapLibreMap] }>()
+// `failed` fires when no map can be shown at all (no WebGL, or even the plain background style failed).
+const emit = defineEmits<{ ready: [map: MapLibreMap]; failed: [] }>()
 
 const container = ref<HTMLDivElement | null>(null)
 const map = shallowRef<MapLibreMap | null>(null)
@@ -127,6 +128,7 @@ onMounted(() => {
       if (mapLoaded) return
       if (backgroundOnly) {
         error.value = 'The map could not be loaded.'
+        emit('failed')
         return
       }
       useBackground()
@@ -139,6 +141,7 @@ onMounted(() => {
   } catch (cause) {
     console.error('Map initialization failed', cause)
     error.value = 'The map could not be displayed. WebGL may be unavailable in this browser.'
+    emit('failed')
   }
 })
 

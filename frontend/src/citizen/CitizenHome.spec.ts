@@ -3,13 +3,14 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import apiFixtures from '../../../contracts/examples/api.json?raw'
 import CitizenHome from './CitizenHome.vue'
 
+const mapState = vi.hoisted(() => ({ failed: false }))
 vi.mock('../map/LocationMap.vue', async () => {
   const { defineComponent, h, onMounted } = await import('vue')
   return { __esModule: true, default: defineComponent({
     props: ['location', 'selecting', 'observations'],
-    emits: ['ready', 'selected'],
+    emits: ['ready', 'unavailable', 'selected'],
     setup(props, { emit }) {
-      onMounted(() => emit('ready'))
+      onMounted(() => emit(mapState.failed ? 'unavailable' : 'ready'))
       return () => props.selecting ? h('button', { onClick: () => emit('selected', [24.018, 49.026]) }, 'Tap map') : null
     },
   }) }
@@ -48,12 +49,26 @@ async function renderHome(state?: PermissionState, getCurrentPosition?: Geolocat
 afterEach(() => {
   for (const wrapper of mounted.splice(0)) wrapper.unmount()
   vi.unstubAllGlobals()
+  mapState.failed = false
 })
 
 describe('Citizen location screen', () => {
-  it.each(['granted', 'prompt'] as const)('assesses a quick position on %s and shows unavailable on API failure', async (state) => {
+  it.each(['prompt', 'denied'] as const)('never asks for the location on load when permission is %s', async (state) => {
     const getPosition = vi.fn((success) => success(sample(18)))
     const { wrapper, fetch } = await renderHome(state, getPosition)
+    expect(getPosition).not.toHaveBeenCalled()
+    expect(fetch).not.toHaveBeenCalled()
+    if (state === 'prompt') {
+      await wrapper.get('.citizen-home__primary').trigger('click')
+      await flushPromises()
+      expect(getPosition).toHaveBeenCalledOnce()
+      expect(wrapper.text()).toContain('Current location available')
+    }
+  })
+
+  it('assesses a quick position when permission is already granted and shows unavailable on API failure', async () => {
+    const getPosition = vi.fn((success) => success(sample(18)))
+    const { wrapper, fetch } = await renderHome('granted', getPosition)
     expect(getPosition).toHaveBeenCalledWith(expect.any(Function), expect.any(Function),
       { maximumAge: 30_000, timeout: 5_000, enableHighAccuracy: false })
     expect(wrapper.text()).toContain('Current location available')
@@ -92,7 +107,8 @@ describe('Citizen location screen', () => {
     expect(wrapper.text()).toContain('Map point selected')
     expect(wrapper.text()).toContain('49.02600°, 24.01800°')
     expect(wrapper.text()).not.toContain('Estimated accuracy')
-    expect(wrapper.text()).toContain('Nearby satellite thermal anomalies')
+    expect(wrapper.text()).toContain('Satellite heat detections nearby')
+    expect(wrapper.text()).not.toContain('Nearby satellite thermal anomalies')
     expect(wrapper.text()).toContain('NASA FIRMS')
     expect(fetch).toHaveBeenCalledWith('/api/location/assessment', expect.objectContaining({
       method: 'POST', body: expect.stringContaining('"source":"manual","accuracy_m":null'),
@@ -114,7 +130,7 @@ describe('Citizen location screen', () => {
     await flushPromises()
     expect(wrapper.find('.citizen-home__no-threat').text()).toContain('No recent nominal or high confidence satellite detection')
     expect(wrapper.text()).not.toContain('beyond')
-    expect(wrapper.text()).not.toContain('Get a route away from this fire')
+    expect(wrapper.text()).not.toContain('Check a route from here')
   })
 
   it('reports unverified FIRMS coverage without implying the location is safe', async () => {
@@ -176,7 +192,7 @@ describe('Citizen location screen', () => {
     finishFirst(Response.json({ ...cases.location_active_hazard.response, position_source: 'manual' }))
     await flushPromises()
     expect(wrapper.text()).toContain('Coverage is unconfirmed, so hazards may still be present.')
-    expect(wrapper.findAllComponents(RouterLinkStub).some((item) => item.text() === 'Open incident')).toBe(false)
+    expect(wrapper.findAllComponents(RouterLinkStub).some((item) => item.text() === 'View incident map')).toBe(false)
   })
 
   it('shows the backend incident link exclusively for a validated active hazard', async () => {
@@ -186,7 +202,7 @@ describe('Citizen location screen', () => {
     await wrapper.findAll('button').find((button) => button.text() === 'Choose on map')!.trigger('click')
     await wrapper.findAll('button').find((button) => button.text() === 'Tap map')!.trigger('click')
     await flushPromises()
-    const link = wrapper.findAllComponents(RouterLinkStub).find((item) => item.text() === 'Open incident')
+    const link = wrapper.findAllComponents(RouterLinkStub).find((item) => item.text() === 'View incident map')
     expect(link?.props('to')).toEqual({ name: 'citizen', query: { incident_id: response.incident_id } })
   })
 
@@ -204,7 +220,7 @@ describe('Citizen location screen', () => {
     expect(wrapper.text()).toContain('Satellite detection confidence: nominal')
     expect(wrapper.text()).toContain(response.observation_data.attribution)
     expect(wrapper.get('time').attributes('datetime')).toBe(response.observations[0].observed_at)
-    expect(wrapper.text()).not.toContain('Open incident')
+    expect(wrapper.text()).not.toContain('View incident map')
   })
 
   it.each([
@@ -230,5 +246,40 @@ describe('Citizen location screen', () => {
     const { wrapper } = await renderHome(undefined, undefined, secure)
     expect(wrapper.text()).toContain(message)
     expect(wrapper.get('a[href="/operator"]').text()).toBe('Operator login')
+  })
+
+  it('offers typed coordinates when the map cannot render and location is unavailable, with validation', async () => {
+    mapState.failed = true
+    const { wrapper, fetch } = await renderHome(undefined, undefined)
+    fetch.mockResolvedValueOnce(Response.json({ ...manualAssessment, status: 'insufficient_coverage', reason: 'coverage_unverified' }))
+    expect(wrapper.text()).toContain('Location is unavailable. Enter coordinates instead.')
+    expect(wrapper.findAll('button').some((button) => button.text() === 'Choose on map')).toBe(false)
+    await wrapper.findAll('button').find((button) => button.text() === 'Enter coordinates')!.trigger('click')
+    const form = wrapper.get('form.manual-coordinates')
+    await form.get('input[name=latitude]').setValue('95')
+    await form.get('input[name=longitude]').setValue('30.5')
+    await form.trigger('submit')
+    expect(wrapper.get('[role=alert]').text()).toContain('latitude between -90 and 90')
+    expect(form.get('input[name=latitude]').attributes('aria-invalid')).toBe('true')
+    expect(fetch).not.toHaveBeenCalled()
+    await form.get('input[name=latitude]').setValue('50,4501')
+    await form.get('input[name=longitude]').setValue('abc')
+    await form.trigger('submit')
+    expect(wrapper.get('[role=alert]').text()).toContain('longitude between -180 and 180')
+    await form.get('input[name=longitude]').setValue('30.5234')
+    await form.trigger('submit')
+    await flushPromises()
+    expect(wrapper.find('form.manual-coordinates').exists()).toBe(false)
+    expect(wrapper.text()).toContain('Map point selected')
+    expect(wrapper.text()).toContain('50.45010°, 30.52340°')
+    expect(fetch).toHaveBeenCalledWith('/api/location/assessment', expect.objectContaining({
+      body: expect.stringContaining('"coordinates":[30.5234,50.4501]'),
+    }))
+  })
+
+  it('keeps the map selection when the map renders', async () => {
+    const { wrapper } = await renderHome('denied', vi.fn())
+    expect(wrapper.findAll('button').some((button) => button.text() === 'Enter coordinates')).toBe(false)
+    expect(wrapper.text()).toContain('Location permission was denied. Choose a point on the map.')
   })
 })

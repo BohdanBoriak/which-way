@@ -5,6 +5,7 @@ import { ApiError } from '../api/client'
 import type { Position } from '../api/types'
 import { tr } from '../shared/locale'
 import { requestLiveGuidance, waitForForecast, type LiveGuidance } from './liveGuidance'
+import { savePendingStart } from './queryStart'
 import { guidanceText as t, type LiveGuidanceMessage } from './liveGuidanceCopy'
 
 /** One primary action: route away from a live detection, through an existing or a freshly built live forecast. */
@@ -40,9 +41,10 @@ watch(() => props.position, () => {
 })
 onBeforeUnmount(() => controller?.abort())
 
+// The chosen point is handed over in transient tab state and consumed once by the route view; the URL only names the incident.
 function open(incidentId: string) {
-  const [lon, lat] = props.position
-  return router.push({ name: 'citizen', query: { incident_id: incidentId, lon: lon.toFixed(6), lat: lat.toFixed(6) } })
+  savePendingStart(incidentId, props.position)
+  return router.push({ name: 'citizen', query: { incident_id: incidentId } })
 }
 
 async function start() {
