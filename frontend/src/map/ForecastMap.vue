@@ -134,6 +134,11 @@ watch([map, () => props.data, () => props.bounds, () => props.offset, () => prop
   )
 })
 
+// Width of the citizen card docked over the right side of a wide navigation map (calm.css, min-width: 900px).
+function navigationPanelWidth(width: number) {
+  return width >= 900 ? Math.min(width * .42, 600) : 0
+}
+
 const forecastBounds = computed(() => props.data?.manifest.bounds ?? props.bounds)
 watch([map, () => props.active, forecastBounds, () => props.route, routeUp, visibilityPanel, () => props.destination, mapSize],
   ([instance, active, bounds, route, follow, panel, destination], previous, onCleanup) => {
@@ -170,7 +175,7 @@ watch([map, () => props.active, forecastBounds, () => props.route, routeUp, visi
       const { clientWidth: width, clientHeight: height } = instance.getContainer()
       const side = Math.min(width * .13, 48)
       const vertical = Math.min(height * .16, 64)
-      const padding = { top: vertical, bottom: vertical, left: side, right: width >= 900 ? Math.min(width * .42, 600) : side }
+      const padding = { top: vertical, bottom: vertical, left: side, right: navigationPanelWidth(width) || side }
       const camera = instance.cameraForBounds(routeBounds, { bearing: heading, padding, maxZoom: 15.5 })
       instance.easeTo({ ...camera, bearing: heading, duration: rotationChanged ? 300 : 0 })
     } else if (bounds && props.visibility && props.data) {
@@ -236,7 +241,9 @@ watch([map, () => props.data, () => props.destination, () => props.visibility &&
     tag.className = atRisk ? 'map-destination-tag map-destination-tag--risk' : 'map-destination-tag'
     tag.textContent = atRisk ? destination.name + ' (at risk)' : destination.name
     const width = instance.getContainer().clientWidth
-    tag.style.maxWidth = `min(17rem, ${width * .6}px)`
+    // Keep the label clear of the citizen card, which covers the right side of a wide navigation map.
+    const visibleWidth = props.navigation ? width - navigationPanelWidth(width) : width
+    tag.style.maxWidth = `min(17rem, ${visibleWidth * .6}px)`
     const position = destination.position.coordinates
     const marker = new Marker({ element: tag, anchor: 'bottom', offset: [0, -8] })
       .setLngLat(position).addTo(instance)
@@ -244,7 +251,7 @@ watch([map, () => props.data, () => props.destination, () => props.visibility &&
     const inset = tag.offsetWidth / 2 + 6
     const placeLabel = () => {
       const { x } = instance.project(marker.getLngLat())
-      const center = Math.max(inset, Math.min(width - inset, x))
+      const center = Math.max(inset, Math.min(visibleWidth - inset, x))
       const offset = x >= 0 && x <= width ? Math.round(center - x) : 0
       if (marker.getOffset().x !== offset) marker.setOffset([offset, -8])
     }
