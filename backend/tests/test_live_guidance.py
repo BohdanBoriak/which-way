@@ -164,6 +164,9 @@ class _SlowWorld:
     def register(self, scenario):
         pass  # not in the catalog, so a later request cannot reuse it and builds its own
 
+    def ensure_capacity(self):
+        pass
+
     def create(self, scenario_id):
         return _Incident(f"incident_{len(self.started)}")
 
@@ -243,3 +246,104 @@ def test_completed_forecasts_leave_the_inflight_set() -> None:
     service.inflight.add((scenario.inputs.scenario_id, "incident_x", "forecast_x"))
     assert service._reusable((LON, LAT), (LON, LAT)) is None
     assert service.inflight == set()
+
+
+def _aged(scenario, number, hours_ago):
+    from datetime import UTC, datetime, timedelta
+    inputs = scenario.inputs.model_copy(update={
+        "scenario_id": f"scenario_live_test_{number:03d}",
+        "forecast_reference_time": datetime.now(UTC) - timedelta(hours=hours_ago),
+    })
+    return scenario.model_copy(update={"inputs": inputs})
+
+
+def test_the_live_catalog_prunes_old_unused_scenarios(tmp_path) -> None:
+    from app.live_scenarios import LiveScenarioRegistry
+    base = LiveScenarioBuilder(FakeFetch()).build(FakeProvider().snapshots(), (LON, LAT))
+    scenes = {}
+    in_use = {"scenario_live_test_000"}
+    registry = LiveScenarioRegistry(tmp_path, scenes, limit=3, protected=lambda: set(in_use))
+    for number, hours in ((0, 9), (1, 8), (2, 7)):
+        registry.register(_aged(base, number, hours))
+    folder = tmp_path / "live_scenarios"
+    registry.register(_aged(base, 3, 2))  # full: the oldest unused one (001) goes, the protected 000 stays
+    assert sorted(scenes) == ["scenario_live_test_000", "scenario_live_test_002", "scenario_live_test_003"]
+    assert not (folder / "scenario_live_test_001.json").exists()
+    assert (folder / "scenario_live_test_000.json").exists()
+    in_use.update(scenes)
+    with pytest.raises(LiveScenarioError) as error:
+        registry.ensure_capacity()
+    assert error.value.code == "live_scenario_limit"
+    in_use.clear()
+    registry.register(_aged(base, 4, 0))  # young scenarios are never pruned; 000 (oldest) goes
+    assert "scenario_live_test_000" not in scenes and len(scenes) == 3
+
+
+def test_a_full_live_catalog_is_reported_before_any_download(tmp_path) -> None:
+    import asyncio
+    from app.live_scenarios import LiveScenarioRegistry
+    base = LiveScenarioBuilder(FakeFetch()).build(FakeProvider().snapshots(), (LON, LAT))
+    world = _SlowWorld(base)
+    service = _service(world, budget_s=1.0)
+    service.registry = LiveScenarioRegistry(tmp_path, world.scenes, limit=1)
+    service.registry.register(_aged(base, 0, 0))  # young, so it cannot be pruned
+    result = asyncio.run(service.guide((LON, LAT)))
+    assert (result.status, result.reason) == ("unavailable", "live_scenario_limit")
+    assert world.builds == 0 and not service.builds  # no download, no build slot used
+
+
+def test_downloads_share_one_deadline(monkeypatch) -> None:
+    clock = [1000.0]
+    monkeypatch.setattr(live_scenarios, "_monotonic", lambda: clock[0])
+    timeouts = []
+
+    def fetch(url, data, timeout_s):
+        timeouts.append(timeout_s)
+        if len(timeouts) == 1:
+            clock[0] += 20  # the first Overpass instance times out
+            raise TimeoutError("slow")
+        clock[0] += 4.5
+        return FakeFetch().roads
+
+    with pytest.raises(LiveScenarioError) as error:
+        LiveScenarioBuilder(fetch).build(FakeProvider().snapshots(), (LON, LAT), deadline=1025.0)
+    assert timeouts == [20.0, 5.0]  # the second instance gets only what is left; weather has < 1 s and is skipped
+    assert error.value.code == "weather_data_unavailable"
+
+
+def test_http_fetch_bounds_each_read_by_the_time_left(monkeypatch) -> None:
+    clock = [0.0]
+    monkeypatch.setattr(live_scenarios, "_monotonic", lambda: clock[0])
+    socket_timeouts = []
+
+    class Sock:
+        def settimeout(self, value):
+            socket_timeouts.append(value)
+
+    class Response:
+        def __init__(self):
+            self.fp = type("Fp", (), {"raw": type("Raw", (), {"_sock": Sock()})()})()
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def read1(self, size):
+            assert size <= 64 * 1024
+            clock[0] += 3.0
+            return b"x" * 10
+
+    monkeypatch.setattr(live_scenarios, "urlopen", lambda request, timeout: Response())
+    with pytest.raises(TimeoutError):
+        live_scenarios.http_fetch("https://overpass.invalid/api", b"data=1", 10.0)
+    assert socket_timeouts == [10.0, 7.0, 4.0, 1.0]
+
+
+def test_operator_build_failures_are_not_server_errors(tmp_path) -> None:
+    import json as _json
+    broken = _json.dumps({"elements": [{"type": "node", "lat": LAT, "lon": LON}]}).encode()  # a node without id
+    with client_for(tmp_path, FakeFetch(roads=broken)) as client:
+        response = client.post("/api/live-scenarios", json=point(LON, LAT))
+        assert response.status_code == 422 and response.json()["error"]["code"] == "invalid_live_inputs"
