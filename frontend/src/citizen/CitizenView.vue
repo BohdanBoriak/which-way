@@ -11,7 +11,7 @@ import ScenarioProvenance from '../shared/ScenarioProvenance.vue'
 import CitizenRouteCard from './CitizenRouteCard.vue'
 import StatusMessage from '../shared/StatusMessage.vue'
 import { mockMode } from '../shared/mode'
-import { formatUtc } from '../shared/time'
+import { formatUtc, formatUtcShort } from '../shared/time'
 import { guidance } from './action/presentation'
 import { discoverDemo, parseIncidentId } from './demoIncident'
 import { demoCopy } from './locationCopy'
@@ -62,6 +62,10 @@ const {
   loadError, routeError, state, action, dispatch, refresh, calculate, confirmManual,
 } = useCitizen(incidentId, demoAlert, toRef(props, 'demonstration'))
 const localTime = (value: string) => new Date(value).toLocaleTimeString(language.value, { hour: 'numeric', minute: '2-digit' })
+// Live incidents show the viewer's local clock. Replays show date and time in UTC, labelled, so a 2020 replay does not
+// look like "today, 10:16 PM" and matches the UTC times in the details and the Operator Dashboard.
+const arrivalTime = (value: string) => currentScenario.value ? localTime(value)
+  : formatUtcShort(value, language.value === 'uk' ? 'uk-UA' : 'en-GB')
 const routeRoadOffset = computed(() => forecast.value && routeDeparture.value
   ? (Date.parse(routeDeparture.value) - Date.parse(forecast.value.manifest.forecast_reference_time)) / 1000 : undefined)
 const title = useTemplateRef('title')
@@ -104,12 +108,15 @@ const needsRouteInputs = computed(() =>
   && ['location_required', 'route_invalidated', 'no_route', 'insufficient_data'].includes(state.value),
 )
 const canRequestRoute = computed(() => currentScenario.value ? canLocate || Boolean(manualPosition.value) : Boolean(point.value && departure.value))
+const startPromptText = computed(() => mapStartAvailable.value
+  ? 'Choose a starting point first: pick it on the map or in Route options.'
+  : 'Choose a starting point first in Route options.')
 const routeStartLabel = computed(() => manualPosition.value && (currentScenario.value || start.value === 'manual') ? 'Selected map point'
   : currentScenario.value ? 'Confirmed GPS position' : origins.value.find(({ id }) => id === start.value)?.name ?? 'Starting position')
 const routeGuidance = computed(() => showingSteps.value && routeFound.value ? [
   tr('Start at {position}.', { position: tr(routeStartLabel.value) }),
   tr('Follow the highlighted driving route on the map.'),
-  tr('Confirm arrival at {destination}.', { destination: routeFound.value.destination.name }),
+  tr('Confirm arrival at {destination}.', { destination: tr(routeFound.value.destination.name) }),
 ] : undefined)
 const arrived = computed(() => state.value === 'arrived')
 const copy = computed(() => {
@@ -118,7 +125,7 @@ const copy = computed(() => {
   if (resolvingDemo.value) return { title: 'Checking demonstration availability', description: '' }
   if (action.value.officialInstruction) return { title: 'Follow the official instruction', description: action.value.officialInstruction }
   if (routeFound.value) {
-    return { ...guidance.route_available, title: tr('Route to {destination}', { destination: routeFound.value.destination.name }) }
+    return { ...guidance.route_available, title: tr('Route to {destination}', { destination: tr(routeFound.value.destination.name) }) }
   }
   if (state.value === 'forecast_unavailable') {
     if (loading.value) return { title: 'Checking incident details', description: '' }
@@ -190,7 +197,27 @@ function useMapStart(position: Position) {
   selectingStart.value = false
 }
 
+// Shown when "Find driving route" is pressed before a usable start exists, so the button is never a silent no-op.
+const startPrompt = ref(false)
+watch([() => point.value, () => manualPosition.value], () => { startPrompt.value = false })
+
+async function promptForStart() {
+  startPrompt.value = true
+  if (!currentScenario.value) {
+    startDialog.value?.open()
+    return
+  }
+  editingStart.value = true
+  await nextTick()
+  chooseStart.value?.focus()
+}
+
 function requestRoute(useGeolocation = false) {
+  if (!useGeolocation && !canRequestRoute.value) {
+    void promptForStart()
+    return
+  }
+  startPrompt.value = false
   startDialog.value?.close()
   if (useGeolocation) manualPosition.value = undefined
   selectingStart.value = false
@@ -236,13 +263,13 @@ watch(showMap, (visible) => { if (!visible) { mapReady.value = false; selectingS
         <CitizenRouteCard v-if="routeFound && !editingStart" ref="route-card"
           :title="tr(copy.title)"
           :duration="tr('{minutes} min {seconds} s', { minutes: Math.floor(routeFound.duration_s / 60), seconds: routeFound.duration_s % 60 })"
-          :arrival="localTime(routeFound.estimated_arrival_time)" :confirming="state === 'evacuating'"
+          :arrival="arrivalTime(routeFound.estimated_arrival_time)" :confirming="state === 'evacuating'"
           :warnings="!trainingLabel && Boolean(routeFound.warnings.length)" :guidance="routeGuidance" :attachment="routeFound.origin_attachment_m"
           @steps="setSteps(true)" @close-steps="setSteps(false)" @begin="confirmRouteStart" @arrival="confirmArrival"
           @start="toggleStartOptions" @details="routeDetails?.open()" />
         <div v-if="arrived" class="calm-action-content calm-arrival">
           <h1 id="citizen-title" ref="title" tabindex="-1">{{ tr(copy.title) }}</h1>
-          <strong v-if="arrivedDestination">{{ arrivedDestination.name }}</strong>
+          <strong v-if="arrivedDestination">{{ tr(arrivedDestination.name) }}</strong>
           <p>{{ tr(copy.description) }}</p>
           <RouterLink class="calm-primary" to="/">{{ tr(demoCopy.home) }}</RouterLink>
         </div>
@@ -288,7 +315,7 @@ watch(showMap, (visible) => { if (!visible) { mapReady.value = false; selectingS
                 <ul v-if="routeFound.warnings.length" class="compact-list calm-warnings">
                   <li v-for="warning in routeFound.warnings" :key="warning">{{ routeWarning(warning) }}</li>
                 </ul>
-                <p>{{ tr('Destination') }} · {{ routeFound.destination.name }} · {{ routeFound.destination.verification_status.replaceAll('_', ' ') }}</p>
+                <p>{{ tr('Destination') }} · {{ tr(routeFound.destination.name) }} · {{ tr(routeFound.destination.verification_status.replaceAll('_', ' ')) }}</p>
                 <p>{{ tr('Departure used for this calculation') }} · {{ formatUtc(routeDeparture) }}</p>
                 <p>{{ tr('Estimated arrival') }} · {{ formatUtc(routeFound.estimated_arrival_time) }}</p>
                 <p>{{ tr('Map orientation uses the initial route segment. The marker shows the route’s starting point.') }}</p>
@@ -306,7 +333,8 @@ watch(showMap, (visible) => { if (!visible) { mapReady.value = false; selectingS
                 <li v-for="warning in route.warnings" :key="warning">{{ routeWarning(warning) }}</li>
               </ul>
             </template>
-            <template v-if="!currentScenario && !demoRoutingUnavailable && (trainingScenario ? Boolean(forecast) : needsRouteInputs)">
+            <!-- Also rendered next to a found route, so "Change starting point" on the route card can open this dialog. -->
+            <template v-if="!currentScenario && !demoRoutingUnavailable && (trainingScenario ? Boolean(forecast) : needsRouteInputs || Boolean(routeFound))">
               <button v-if="!routeFound" class="calm-text-button" type="button" @click="toggleStartOptions">
                 {{ tr('Route options') }}
               </button>
@@ -315,7 +343,7 @@ watch(showMap, (visible) => { if (!visible) { mapReady.value = false; selectingS
                 <label class="field">{{ tr('Starting position') }}
                   <select v-model="start" required>
                     <option value="" disabled>{{ tr('Select a starting position') }}</option>
-                    <option v-for="origin in origins" :key="origin.id" :value="origin.id">{{ origin.name }} · synthetic</option>
+                    <option v-for="origin in origins" :key="origin.id" :value="origin.id">{{ tr(origin.name) }} · {{ tr('demonstration start point') }}</option>
                     <option v-if="!trainingScenario && manualPosition" value="manual">{{ tr('Manually entered coordinates') }}</option>
                   </select>
                 </label>
@@ -327,7 +355,7 @@ watch(showMap, (visible) => { if (!visible) { mapReady.value = false; selectingS
                   <select v-model="destination">
                     <option value="">{{ tr('Let the backend choose') }}</option>
                     <option v-for="item in destinations" :key="item.destination_id" :value="item.destination_id">
-                      {{ item.name }} · {{ item.verification_status.replaceAll('_', ' ') }}
+                      {{ tr(item.name) }} · {{ tr(item.verification_status.replaceAll('_', ' ')) }}
                     </option>
                   </select>
                 </label>
@@ -338,17 +366,19 @@ watch(showMap, (visible) => { if (!visible) { mapReady.value = false; selectingS
                   <button type="submit">{{ tr('Confirm coordinates') }}</button>
                 </form>
                 <StatusMessage :error="locationError" />
-                <button class="calm-primary" type="button" :disabled="routing || loading || !canRequestRoute"
+                <p v-if="startPrompt" role="status">{{ tr(startPromptText) }}</p>
+                <button class="calm-primary" type="button" :disabled="routing || loading"
                   @click="requestRoute()">{{ tr('Find driving route') }}</button>
               </MapDialog>
             </template>
             <template v-if="needsRouteInputs || (editingStart && routeFound && currentScenario)">
               <p v-if="selectingStart" role="status">{{ tr('Select the starting point on the map.') }}</p>
+              <p v-else-if="startPrompt" role="status" class="calm-start-prompt">{{ tr(startPromptText) }}</p>
               <p v-else-if="manualPosition && (currentScenario || start === 'manual')">{{ tr('Map starting point selected') }}</p>
               <button v-if="currentScenario && canLocate" class="calm-primary" type="button" :disabled="routing || loading"
                 @click="requestRoute(true)">{{ tr(locating ? 'Confirming location…' : 'Use my location and check route') }}</button>
               <button v-if="!currentScenario || manualPosition" class="calm-primary" type="button"
-                :disabled="routing || loading || !canRequestRoute || selectingStart" @click="requestRoute()">
+                :disabled="routing || loading || selectingStart" @click="requestRoute()">
                 {{ tr('Find driving route') }}
               </button>
               <button v-if="mapStartAvailable && mapReady" ref="choose-start" type="button" :aria-pressed="selectingStart"
@@ -375,7 +405,7 @@ watch(showMap, (visible) => { if (!visible) { mapReady.value = false; selectingS
               <h2>{{ tr('Demonstration starting positions') }}</h2>
               <ul v-if="origins.length" class="compact-list">
                 <li v-for="origin in origins" :key="origin.id">
-                  {{ origin.name }} · {{ origin.provenance }}<br />
+                  {{ tr(origin.name) }} · {{ tr('demonstration start point') }}<br />
                   <small>{{ tr('Longitude') }} {{ origin.position.coordinates[0] }}°, {{ tr('Latitude') }} {{ origin.position.coordinates[1] }}°</small>
                 </li>
               </ul>

@@ -100,12 +100,24 @@ function selectCenter() {
   if (center) emit('selected', [center.lng, center.lat])
 }
 
+// Generous, container-relative padding: the bottom edge carries the live-fires note and the attribution, so a flat
+// 40 px left the user's point sitting on the bottom edge. Keeps both the point and the anomalies well inside the view.
+function observationPadding(instance: MapLibreMap) {
+  const { clientWidth: width, clientHeight: height } = instance.getContainer()
+  const side = Math.round(Math.min(Math.max(48, width * 0.12), width * 0.3))
+  return {
+    top: Math.round(Math.min(Math.max(56, height * 0.14), height * 0.25)),
+    bottom: Math.round(Math.min(Math.max(96, height * 0.26), height * 0.35)),
+    left: side, right: side,
+  }
+}
+
 function showObservations() {
   if (!map.value || !props.location || !props.observations?.length) return
   const { coordinates } = props.location
   const bounds = new LngLatBounds(coordinates, coordinates)
   for (const observation of props.observations) bounds.extend(observation.coordinates)
-  map.value.fitBounds(bounds, { maxZoom: 16, padding: 40, duration: 0 })
+  map.value.fitBounds(bounds, { maxZoom: 15, padding: observationPadding(map.value), duration: 0 })
 }
 
 watch(() => props.observations, (observations) => {

@@ -13,7 +13,7 @@ const liveLayer: LiveFires = {
 
 const fakeMap = vi.hoisted(() => ({
   addSource: vi.fn(), addLayer: vi.fn(), on: vi.fn(), getSource: vi.fn(), fitBounds: vi.fn(),
-  jumpTo: vi.fn(), getZoom: vi.fn(),
+  jumpTo: vi.fn(), getZoom: vi.fn(), getContainer: vi.fn(() => ({ clientWidth: 800, clientHeight: 600 })),
   getBounds: vi.fn((): Record<string, () => number> => ({ getWest: () => 24, getSouth: () => 48, getEast: () => 26, getNorth: () => 50 })),
 }))
 const liveFires = vi.hoisted(() => vi.fn())
@@ -56,6 +56,8 @@ it('updates and clears a dedicated point layer using the backend coordinates', a
     })
     await wrapper.get('button').trigger('click')
     expect(fakeMap.fitBounds.mock.calls[0]?.[0].toArray()).toEqual([[24.018, 49.02], [24.05, 49.026]])
+    // The bottom edge carries the live-fires note and attribution, so the fit keeps a larger bottom margin.
+    expect(fakeMap.fitBounds.mock.calls[0]?.[1].padding).toEqual({ top: 84, bottom: 156, left: 96, right: 96 })
     await wrapper.setProps({ observations: undefined })
     expect(setData).toHaveBeenLastCalledWith({ type: 'FeatureCollection', features: [] })
     expect(wrapper.find('button').exists()).toBe(false)

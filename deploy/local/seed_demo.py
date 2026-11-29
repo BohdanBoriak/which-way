@@ -94,6 +94,10 @@ def seed_historical() -> int:
         "forecast_step_s": 1800,
     })
     print(f"historical: incident={incident_id} forecast={forecast_id} completed")
+    print("")
+    print(f"EMSR435 incident ID: {incident_id}")
+    print(f"  Operator: /operator -> Situations -> 'Open incident by ID' -> {incident_id}")
+    print(f"  Citizen:  /citizen?incident_id={incident_id}")
     return 0
 
 
@@ -109,6 +113,7 @@ def main() -> int:
     run_forecast("scenario_demo_01", FORECAST)
     status, demo = call("GET", "/api/demo")
     print(f"demo: {demo.get('status')} incident={demo.get('incident_id')} forecast={demo.get('forecast_id')}")
+    print(f"Training incident ID: {demo.get('incident_id')}  (Citizen: /citizen?incident_id={demo.get('incident_id')})")
     if demo.get("status") != "available":
         return 1
     return seed_historical()

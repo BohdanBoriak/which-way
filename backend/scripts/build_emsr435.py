@@ -49,17 +49,19 @@ WIND_POINT = (30.24, 51.415)
 ROAD_SOURCE_ID = "osm_overpass_20200423"
 WIND_SOURCE_ID = "era5_open_meteo_20200423"
 # Real places (OSM nodes in the same attic snapshot). Coordinates are snapped to the nearest graph node.
+# Names are plain place names for the interfaces; the OSM source stays in "source"/"provenance" and in the trailing
+# comments (OSM tag of each place).
 # Chornobyl town itself lies south of the Leliv checkpoint barrier, which the importer treats as impassable,
 # so the checkpoint (the exit of the inner zone toward the town) is the destination.
 DESTINATIONS = (
-    ("destination_emsr435_leliv", "Leliv checkpoint toward Chornobyl town (OSM barrier=border_control)", 2828280203),
-    ("destination_emsr435_prypiat", "Prypiat (OSM place=town)", 127835001),
-    ("destination_emsr435_chornobyl2", "Chornobyl-2 (OSM locality)", 5006767602),
+    ("destination_emsr435_leliv", "Leliv checkpoint", 2828280203),  # OSM barrier=border_control, toward Chornobyl town
+    ("destination_emsr435_prypiat", "Prypiat", 127835001),  # OSM place=town
+    ("destination_emsr435_chornobyl2", "Chornobyl-2", 5006767602),  # OSM locality
 )
 STARTS = (
-    ("start_emsr435_kopachi", "Demonstration start near Kopachi (OSM locality)", (30.1280067, 51.3523915)),
-    ("start_emsr435_yaniv", "Demonstration start near Yaniv station (OSM village)", (30.0553543, 51.3921142)),
-    ("start_emsr435_novoshepelychi", "Demonstration start near Novoshepelychi (OSM village)", (30.02186, 51.419102)),
+    ("start_emsr435_kopachi", "Kopachi", (30.1280067, 51.3523915)),  # demonstration start near Kopachi (OSM locality)
+    ("start_emsr435_yaniv", "Yaniv station", (30.0553543, 51.3921142)),  # demonstration start near Yaniv station (OSM village)
+    ("start_emsr435_novoshepelychi", "Novoshepelychi", (30.02186, 51.419102)),  # demonstration start near Novoshepelychi (OSM village)
 )
 # ASSUMPTION: scenario-level directional spread rates (m/s) for a ~2.6 m/s 10 m wind over cured grass and
 # pine litter. Order of magnitude from the CSIRO grassland model (Cheney et al. 1998, head rate about

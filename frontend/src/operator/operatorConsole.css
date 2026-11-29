@@ -113,6 +113,20 @@
   color: #bec8cb;
   font-size: .75rem;
 }
+/* One header row on wide screens (1440 px included): the scenario picker shrinks with an ellipsis (full name in its
+   tooltip and on the map label) and the mode label wraps inside itself. Narrower screens keep the wrapping header. */
+@media (min-width: 1280px) {
+  .operator-header { flex-wrap: nowrap; column-gap: clamp(.3rem, .5vw, 1.15rem); }
+  .operator-header > * { flex-shrink: 0; }
+  .operator-header h1 { font-size: clamp(1rem, 1.3vw, 1.7rem); }
+  .operator-header .operator-scenario { flex: 0 1 22rem; min-width: 6.5rem; }
+  .operator-scenario select { width: 100%; text-overflow: ellipsis; }
+  .operator-header .operator-mode { flex: 0 1 auto; min-width: 5rem; max-width: 10.5rem; white-space: normal; line-height: 1.15; font-size: .8rem; }
+}
+@media (min-width: 1280px) and (max-width: 1380px) {
+  .operator-header :deep(.backend-status) { max-width: 5.5rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .operator-header h1 span:not(.operator-sr) { display: none; }
+}
 @media (max-width: 850px) {
   .operator-header { justify-content: space-between; }
   .operator-actions { order: 2; flex: 1 1 100%; border: 0; padding: 0; }

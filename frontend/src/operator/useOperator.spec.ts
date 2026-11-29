@@ -80,3 +80,43 @@ it.each([{ ...active, incident_id: 'another' }, { ...active, forecast_id: null }
     expect(services.load).toHaveBeenCalledTimes(1)
   },
 )
+
+it('reopens an existing incident by ID, switching to its scenario and loading the active forecast', async () => {
+  const demo = { scenario_id: 'demo', scenario_type: 'synthetic' }
+  const replay = { scenario_id: 'scenario_emsr435', scenario_type: 'historical' }
+  const seeded = { incident_id: 'incident_seeded', scenario_id: 'scenario_emsr435', status: 'active', forecast_id: 'replay' }
+  services.scenarios.mockResolvedValue([demo, replay])
+  services.scenario.mockImplementation(async (id: string) => id === 'demo' ? demo : replay)
+  services.incident.mockResolvedValue(seeded)
+  services.load.mockResolvedValue({ manifest: { forecast_id: 'replay', scenario_type: 'historical' }, layers: [] })
+  let state!: ReturnType<typeof useOperator>
+  wrappers.push(mount(defineComponent({
+    setup() {
+      state = useOperator()
+      return () => null
+    },
+  })))
+  await flushPromises()
+  expect(state.scenarioId.value).toBe('demo')
+
+  await state.openIncidentById('  incident_seeded ')
+  expect(services.incident).toHaveBeenCalledWith('incident_seeded', expect.anything())
+  expect(services.createIncident).not.toHaveBeenCalled()
+  expect(state.scenarioId.value).toBe('scenario_emsr435')
+  expect(state.incident.value?.incident_id).toBe('incident_seeded')
+  expect(state.forecast.value?.manifest.forecast_id).toBe('replay')
+  expect(state.actionError.value).toBe('')
+})
+
+it('rejects a malformed incident ID and reports an unknown incident without changing the scenario', async () => {
+  const state = await activeOperator()
+  services.incident.mockClear()
+  await state.openIncidentById('not an id!')
+  expect(services.incident).not.toHaveBeenCalled()
+  expect(state.actionError.value).toBe('Enter a valid incident ID.')
+
+  services.incident.mockRejectedValueOnce(new ApiError('Incident not found.', 404, 'incident_not_found'))
+  await state.openIncidentById('incident_missing')
+  expect(state.actionError.value).toContain('not found')
+  expect(state.incident.value?.incident_id).toBe('incident_demo')
+})
