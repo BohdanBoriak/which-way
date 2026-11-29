@@ -6,7 +6,7 @@ A complete checkpoint ties both volume trees to the approved checkout, exact ima
 
 The [deployer](CI_CD.md) records the active and previous snapshot names in `/opt/which-way/.ww-release/active.json`. New receipts identify both volume names alongside the revision, version, image references and IDs. A legacy receipt implies the original Compose volume names. A pre-deployment checkpoint under `/var/backups/which-way` includes the previous configuration, receipt and verified `db-state/state`.
 
-The administrator's `rollback` command is limited to the same generation with equal, verified backend fingerprints. It checkpoints the current state and preserves newer writes. Before activation, the deployer can recover the old pair against its untouched generation. After the activation commit, recovery moves forward on the committed generation and retries public readiness.
+The administrator's `rollback` command requires the same generation and proven backend runtime equivalence. It checkpoints the current state and preserves newer writes. Before activation, the deployer can recover the old pair against its untouched generation. After the activation commit, recovery moves forward on the committed generation and retries public readiness.
 
 ~~~bash
 sudo cat /opt/which-way/.ww-release/active.json

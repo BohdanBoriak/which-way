@@ -44,6 +44,7 @@ HTTP_CHECKS = (
     ("/private/incidents.sqlite3", 404), ("/data/private/incidents.sqlite3", 404),
     ("/data/.staging/test/manifest.json", 404),
 )
+RELEASE_LABELS = {"org.opencontainers.image.revision", "org.opencontainers.image.version"}
 
 
 class DeploymentError(RuntimeError):
@@ -103,6 +104,73 @@ def same_implementation(old, new):
 
     previous = fingerprint(old)
     return previous is not None and previous == fingerprint(new)
+
+
+def without_release_labels(config):
+    result = dict(config)
+    for field in ("labels", "Labels"):
+        if field in result and (result[field] is None or isinstance(result[field], dict)):
+            labels = {key: value for key, value in (result[field] or {}).items() if key not in RELEASE_LABELS}
+            if labels:
+                result[field] = labels
+            else:
+                del result[field]
+    return result
+
+
+def image_runtime(image):
+    root = image.get("RootFS")
+    config = image.get("Config")
+    platform = (image.get("Os"), image.get("Architecture"), image.get("Variant"))
+    if not isinstance(root, dict) or root.get("Type") != "layers" or not isinstance(config, dict):
+        return None
+    layers = root.get("Layers")
+    if not isinstance(layers, list) or not layers or not all(
+        isinstance(layer, str) and re.fullmatch(DIGEST, layer) for layer in layers
+    ) or not all(isinstance(value, str) and value for value in platform[:2]):
+        return None
+    return platform, layers, without_release_labels(config)
+
+
+def runtime_service(service):
+    return without_release_labels({key: value for key, value in service.items() if key not in ("image", "build")})
+
+
+def process_configuration(config):
+    values = config.get("Env") or []
+    if not isinstance(values, list) or any(not isinstance(value, str) or "=" not in value for value in values):
+        return None
+    environment = dict(value.split("=", 1) for value in values)
+    if len(environment) != len(values):
+        return None
+    return {
+        "env": environment, "entrypoint": config.get("Entrypoint") or [], "command": config.get("Cmd") or [],
+        "user": config.get("User") or "", "working_dir": config.get("WorkingDir") or "",
+    }
+
+
+def equivalent_backend(old_image, new_image, old_service, new_service, active_container):
+    runtime = image_runtime(old_image)
+    if runtime is None or runtime != image_runtime(new_image) or runtime_service(old_service) != runtime_service(new_service):
+        return False
+    active = active_container.get("Config")
+    expected = process_configuration(old_image["Config"])
+    overrides = old_service.get("environment") or {}
+    if not isinstance(active, dict) or expected is None or not isinstance(overrides, dict) or any(
+        not isinstance(value, str) for value in overrides.values()
+    ):
+        return False
+    expected["env"].update(overrides)
+    entrypoint, command = (old_service.get(field) for field in ("entrypoint", "command"))
+    if entrypoint is not None:
+        expected["entrypoint"] = entrypoint
+        expected["command"] = []
+    if command is not None:
+        expected["command"] = command
+    for field in ("user", "working_dir"):
+        if field in old_service:
+            expected[field] = old_service[field]
+    return expected == process_configuration(active)
 
 
 def storage_names(project, generation):
@@ -414,12 +482,15 @@ class Deployment:
 
     def verify_images(self, release):
         receipt = self.receipt(release)
+        images = {}
         for role in ROLES:
             ref = receipt["images"][role]
             info = image_info(ref)
             require(info["Id"] == receipt["image_ids"][role], f"The retained {role} ID changed.")
             if not receipt["was_local"]:
                 self.verify_oci(info, role, ref, receipt["revision"], receipt["version"])
+            images[role] = info
+        return images
 
     def verify_oci(self, info, role, ref, revision, version):
         labels = info["Config"].get("Labels") or {}
@@ -634,23 +705,32 @@ class Deployment:
         self.pending.unlink()
         sync_directory(self.pending.parent)
 
-    def switch(self, state, candidate):
+    def switch(self, state, candidate, *, reuse_only=False):
         require(not self.pending.exists(), "A deployment is unfinished. Recover it first.")
         require(read_json(self.active) == state, "Active release changed before preparing the candidate.")
         current = self.releases / state["current"]
         require(current != candidate, "Candidate must be a different release snapshot.")
         old, new = self.receipt(current), self.receipt(candidate)
-        clone = not same_implementation(old, new)
-        self.set_generation(candidate, uuid4().hex if clone else self.generation(current)[0])
         services = self.configuration(candidate)
         previous_services = self.configuration(current)
         require(all(resource_limits(services[role]) == resource_limits(previous_services[role]) for role in ROLES),
                 "The candidate changes effective application resource limits.")
-        self.configuration(candidate, isolated=True)
-        self.verify_images(candidate)
-        self.verify_images(current)
+        isolated = self.configuration(candidate, isolated=True)
+        require(runtime_service(services["backend"]) == runtime_service(isolated["backend"]),
+                "The backend configuration differs between acceptance and activation.")
+        images = self.verify_images(candidate)
+        previous_images = self.verify_images(current)
         self.verify_volumes(current)
-        self.verify_containers(current, self.containers(current, all_states=True, allow_missing=True))
+        containers = self.containers(current, all_states=True, allow_missing=True)
+        self.verify_containers(current, containers)
+        clone = not (same_implementation(old, new) and equivalent_backend(
+            previous_images["backend"], images["backend"], previous_services["backend"], services["backend"],
+            containers.get("backend", {}),
+        ))
+        require(not reuse_only or not clone, "Rollback requires proven backend runtime equivalence on the active generation.")
+        self.set_generation(candidate, uuid4().hex if clone else self.generation(current)[0])
+        self.configuration(candidate)
+        self.configuration(candidate, isolated=True)
         with socket.socket() as reservation:
             # Closed probe connections from a previous candidate can still be in TIME_WAIT.
             if os.name == "posix":
@@ -752,7 +832,7 @@ class Deployment:
         require(self.generation(current) == self.generation(previous)
                 and same_implementation(self.receipt(current), self.receipt(previous)),
                 "Cross-generation rollback requires an explicit data reconciliation plan. Keep the active generation.")
-        self.switch(state, previous)
+        self.switch(state, previous, reuse_only=True)
 
 
 def production_site():

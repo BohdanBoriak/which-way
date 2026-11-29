@@ -85,10 +85,15 @@ def verified_application(private: Path, public: Path, *, allow_running: bool = F
     return forecasts
 
 
-def entries(root: Path):
-    info = root.lstat()
+def entry_info(path: Path):
+    info = path.lstat()
     if not (stat.S_ISDIR(info.st_mode) or (stat.S_ISREG(info.st_mode) and info.st_nlink == 1)):
         raise ValueError("Checkpoint storage contains a link or unsupported file type.")
+    return info
+
+
+def entries(root: Path):
+    info = entry_info(root)
     yield root, info
     if stat.S_ISDIR(info.st_mode):
         for child in sorted(root.iterdir()):
@@ -100,14 +105,18 @@ def digest(path: Path) -> str:
         return hashlib.file_digest(stream, "sha256").hexdigest()
 
 
+def entry_fingerprint(path: Path, info, *, content: bool = True) -> dict:
+    return {
+        "mode": stat.S_IMODE(info.st_mode), "uid": info.st_uid, "gid": info.st_gid,
+        "sha256": digest(path) if content and stat.S_ISREG(info.st_mode) else None,
+    }
+
+
 def inventory(private: Path, public: Path) -> dict:
     result = {}
     for namespace, root in (("private", private), ("public", public)):
         for path, info in entries(root):
-            result[(Path(namespace) / path.relative_to(root)).as_posix()] = {
-                "mode": stat.S_IMODE(info.st_mode), "uid": info.st_uid, "gid": info.st_gid,
-                "sha256": digest(path) if stat.S_ISREG(info.st_mode) else None,
-            }
+            result[(Path(namespace) / path.relative_to(root)).as_posix()] = entry_fingerprint(path, info)
     return result
 
 
@@ -234,20 +243,113 @@ def restore() -> int:
     return len(verified_application(PRIVATE, PUBLIC))
 
 
+INCIDENT_RECORDS = "SELECT incident_id, scenario_id, created_at, status, forecast_id FROM incidents"
+FORECAST_RECORDS = """
+    SELECT forecast_id, incident_id, scenario_id, created_at, request_json, snapshot_json, status,
+           stage, started_at, finished_at, error_code, error_message, manifest_url, receipt_json,
+           integrity_failed_at, road_clock_sha256
+    FROM forecasts
+"""
+FORECAST_PAYLOADS = (
+    "SELECT forecast_id, metadata_json FROM forecast_science",
+    "SELECT forecast_id, result_json FROM forecast_road_clock",
+)
+
+
+def checkpointed_rows(before, after, query, key):
+    before.row_factory = after.row_factory = sqlite3.Row
+    # Keep memory bounded when sealed Road Clock and scenario snapshots are large.
+    for old in before.execute(query):
+        yield old, after.execute(f"{query} WHERE {key} = ?", (old[key],)).fetchone()
+
+
+def verified_running_transition(old, new) -> bool:
+    if new["status"] == "running":
+        return old == new
+    if new["finished_at"] is None:
+        return False
+    if new["status"] == "failed" and new["error_code"] == "job_interrupted":
+        changes = {"status", "finished_at", "error_code", "error_message"}
+    elif new["status"] == "completed" and old["stage"] == "publication" and old["receipt_json"] is not None:
+        changes = {"status", "finished_at", "manifest_url"}
+    else:
+        return False
+    return all(old[key] == new[key] for key in old.keys() if key not in changes)
+
+
+def verify_persisted_records(before, after) -> set[str]:
+    activations = {}
+    published = set()
+    for old, new in checkpointed_rows(before, after, FORECAST_RECORDS, "forecast_id"):
+        if new is None or any(old[key] != new[key] for key in (
+            "incident_id", "scenario_id", "created_at", "request_json", "snapshot_json",
+        )):
+            raise ValueError("The candidate lost or changed checkpointed forecast identities or inputs.")
+        status = new["status"]
+        if old["status"] in ("completed", "failed"):
+            if new != old:
+                raise ValueError("The candidate changed a terminal forecast record.")
+        elif old["status"] == "running":
+            if not verified_running_transition(old, new):
+                raise ValueError("The candidate changed a running forecast outside documented recovery.")
+        elif (status == "pending" and new != old) or status not in ("pending", "running", "completed", "failed"):
+            raise ValueError("The candidate returned an unsupported status for a queued forecast.")
+        if old["status"] in ("pending", "running") and status == "completed":
+            if (new["integrity_failed_at"] is not None
+                    or new["manifest_url"] != f"/data/forecasts/{new['forecast_id']}/manifest.json"):
+                raise ValueError("A checkpointed job completed without a usable publication.")
+            activations[new["incident_id"]] = new["forecast_id"]
+        if status == "completed" and new["integrity_failed_at"] is None:
+            published.add(new["forecast_id"])
+
+    for old, new in checkpointed_rows(before, after, INCIDENT_RECORDS, "incident_id"):
+        if new is None or (old["created_at"], old["scenario_id"]) != (new["created_at"], new["scenario_id"]):
+            raise ValueError("The candidate lost or changed checkpointed incident identities.")
+        identifier = old["incident_id"]
+        linked = (new["status"], new["forecast_id"])
+        expected = ("active", activations[identifier]) if identifier in activations else (old["status"], old["forecast_id"])
+        if linked != expected:
+            raise ValueError("The candidate changed an incident forecast relationship outside job completion.")
+
+    for query in FORECAST_PAYLOADS:
+        if any(old != new for old, new in checkpointed_rows(before, after, query, "forecast_id")):
+            raise ValueError("The candidate lost or changed persisted forecast science or Road Clock records.")
+    return published
+
+
+def verify_private_resources(baseline: Path, saved: dict) -> None:
+    for source, info in entries(baseline):
+        relative = source.relative_to(baseline)
+        expected = saved.get((Path("private") / relative).as_posix())
+        target = PRIVATE / relative
+        database = relative == Path(DATABASE)
+        if expected is None or not os.path.lexists(target):
+            raise ValueError("The candidate lost checkpointed private resources.")
+        actual_info = entry_info(target)
+        if database and (not stat.S_ISREG(info.st_mode) or not stat.S_ISREG(actual_info.st_mode)):
+            raise ValueError("The candidate database is not a regular file.")
+        actual = entry_fingerprint(target, actual_info, content=not database)
+        if database:
+            expected = {**expected, "sha256": None}
+        if actual != expected:
+            raise ValueError("The candidate changed checkpointed live scenarios or other private resources.")
+
+
 def verify_candidate() -> int:
-    forecasts = verified_application(PRIVATE, PUBLIC, allow_running=True)
-    baseline = BACKUP / "state" / "private"
-    if not baseline.is_dir():
+    snapshot = BACKUP / "state"
+    baseline = snapshot / "private"
+    if snapshot.is_symlink() or not baseline.is_dir():
         raise ValueError("Candidate validation requires a complete checkpoint.")
+    receipt = json.loads((snapshot / "checksums.json").read_bytes())
+    if not isinstance(receipt, dict) or receipt.get("format") != 2 or not isinstance(receipt.get("inventory"), dict):
+        raise ValueError("Candidate validation requires a complete checkpoint inventory.")
+    verify_private_resources(baseline, receipt["inventory"])
     with closing(readonly_database(baseline / DATABASE)) as before, closing(readonly_database(PRIVATE / DATABASE)) as after:
-        incidents = "SELECT incident_id, scenario_id FROM incidents"
-        completed = """SELECT forecast_id, incident_id, scenario_id FROM forecasts
-                       WHERE status = 'completed' AND integrity_failed_at IS NULL"""
-        if not all(set(before.execute(query)).issubset(after.execute(query)) for query in (incidents, completed)):
-            raise ValueError("The candidate lost incidents or completed forecasts from the checkpoint.")
-    live = (baseline / "live_scenarios").glob("*.json")
-    if any(not (PRIVATE / "live_scenarios" / file.name).is_file() for file in live):
-        raise ValueError("The candidate lost persisted live scenarios from the checkpoint.")
+        after.execute("BEGIN")
+        required_forecasts = verify_persisted_records(before, after)
+    forecasts = verified_application(PRIVATE, PUBLIC, allow_running=True)
+    if not required_forecasts.issubset(forecasts):
+        raise ValueError("The candidate lost verified checkpointed forecast publications.")
     return len(forecasts)
 
 
