@@ -15,7 +15,7 @@ from tempfile import TemporaryDirectory
 from threading import Thread
 from time import monotonic, sleep
 from urllib.request import Request, urlopen
-from urllib.error import URLError
+from urllib.error import HTTPError, URLError
 from uuid import uuid4
 
 from backend.scripts.smoke_mvp import FORECAST
@@ -277,9 +277,7 @@ def run_case(directory, ugv):
         migration_ids = {**after_ids, "backend": migration_id}
         failed = deployment.releases / "failed-migration"
         stage(deployment, failed, REVIEWED_MAIN, migration_refs, migration_ids)
-        failed_receipt = deployment.receipt(failed)
-        fingerprint = failed_receipt["data_implementation"]
-        write_json(failed / "receipt.json", {**failed_receipt, "data_implementation": ["d" * 40, *fingerprint[1:]]})
+        assert deployment.receipt(failed)["data_implementation"] == deployment.receipt(candidate)["data_implementation"]
         inject_unhealthy_proxy(failed)
         stable = read_json(deployment.active)
         try:
@@ -296,12 +294,10 @@ def run_case(directory, ugv):
         failed_generation = deployment.generation(failed)
         deployment.verify_volumes(failed)
         assert migration_table(deployment, failed, stopped=True) == b"present"
-        print("PASS: failing migrated candidate retained separately; original data and services recovered.")
+        print("PASS: changed runtime with matching source used a clone; failed migration left original data intact.")
 
         repaired = deployment.releases / "repaired"
         stage(deployment, repaired, REVIEWED_MAIN, migration_refs, migration_ids)
-        write_json(repaired / "receipt.json", {**deployment.receipt(repaired),
-                                              "data_implementation": ["d" * 40, *fingerprint[1:]]})
         for point in ("ingress_stopped", "copy_verified"):
             deployment.interrupted_phase = point
             try:
@@ -319,9 +315,10 @@ def run_case(directory, ugv):
 
         inject_unhealthy_proxy(candidate)
         deployment.compose(candidate, "restart", "frontend")
+        deployment.compose(candidate, "up", "--no-build", "--pull", "never", "--detach", "--wait", "--wait-timeout", "30")
         try:
             request(site, "/api/scenarios")
-        except URLError as error:
+        except HTTPError as error:
             assert error.code == 503, error
         else:
             raise AssertionError("The active proxy was expected to be unhealthy.")
@@ -350,8 +347,6 @@ def run_case(directory, ugv):
         subprocess.run(["docker", "tag", before_refs["frontend"], alt_frontend], check=True)
         stage(deployment, frontend_only, REVIEWED_MAIN, {**migration_refs, "frontend": alt_frontend},
               {**migration_ids, "frontend": before_ids["frontend"]})
-        write_json(frontend_only / "receipt.json", {**deployment.receipt(frontend_only),
-                                                    "data_implementation": ["d" * 40, *fingerprint[1:]]})
         deployment.switch(read_json(deployment.active), frontend_only)
         assert deployment.generation(frontend_only) == deployment.generation(repaired)
         newer = request(site, "/api/incidents", {"scenario_id": live})["incident_id"]
@@ -364,8 +359,6 @@ def run_case(directory, ugv):
         extra_ref, extra_id = add_migration_image(project, migration_ref, directory, table)
         stage(deployment, extra, REVIEWED_MAIN, {**migration_refs, "backend": extra_ref},
               {**migration_ids, "backend": extra_id})
-        write_json(extra / "receipt.json", {**deployment.receipt(extra),
-                                           "data_implementation": ["e" * 40, *fingerprint[1:]]})
         deployment.switch(read_json(deployment.active), extra)
         assert deployment.generation(extra) != deployment.generation(repaired)
         assert migration_table(deployment, extra) == b"present"

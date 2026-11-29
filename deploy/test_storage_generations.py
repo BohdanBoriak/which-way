@@ -3,10 +3,12 @@
 import copy
 import json
 import os
+import shutil
 import socket
 import sqlite3
 import subprocess
 import unittest
+from contextlib import closing
 from dataclasses import replace
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -15,13 +17,22 @@ from unittest.mock import patch
 from deploy import release_state
 from deploy.deploy_release import (
     FILES, GENERATION_LABEL, MIN_FREE_RESERVE, PROJECT_LABEL, Deployment, DeploymentError, Site,
-    check_headroom, read_json, same_implementation, storage_names, volume_metadata, write_json,
+    check_headroom, equivalent_backend, read_json, same_implementation, storage_names, volume_metadata, write_json,
 )
 
 
 PROJECT = "which-way-test"
 TOKEN = "a" * 32
 FINGERPRINT = ["b" * 40] * 4
+BACKEND_IMAGE = {
+    "Id": "sha256:" + "b" * 64, "Os": "linux", "Architecture": "amd64",
+    "RootFS": {"Type": "layers", "Layers": ["sha256:" + "a" * 64]},
+    "Config": {
+        "Env": ["BASE=default"], "Entrypoint": ["python"], "Cmd": ["server.py"],
+        "WorkingDir": "/app", "User": "10001:10001",
+        "Labels": {"org.opencontainers.image.version": "v0.1.0", "org.opencontainers.image.revision": "a" * 40},
+    },
+}
 
 
 class ConfigurationTests(unittest.TestCase):
@@ -32,6 +43,33 @@ class ConfigurationTests(unittest.TestCase):
                                     ({"data_implementation": ["bogus"]}, {"data_implementation": ["bogus"]})):
             with self.subTest(previous=previous, candidate=candidate):
                 self.assertFalse(same_implementation(previous, candidate))
+
+    def test_runtime_equivalence_ignores_only_release_identity(self):
+        old = copy.deepcopy(BACKEND_IMAGE)
+        new = copy.deepcopy(old)
+        new["Id"] = "sha256:" + "c" * 64
+        new["Config"]["Labels"] = {
+            "org.opencontainers.image.revision": "b" * 40, "org.opencontainers.image.version": "v0.2.0",
+        }
+        old_service = {"image": "backend:old", "environment": {"FEATURE": "on", "BASE": "overridden"}}
+        new_service = {**old_service, "image": "backend:new"}
+        active = {"Config": {**old["Config"], "Env": ["FEATURE=on", "BASE=overridden"]}}
+        self.assertTrue(equivalent_backend(old, new, old_service, new_service, active))
+        variants = (
+            ({**new, "RootFS": {}}, new_service, active),
+            ({**new, "RootFS": {"Type": "layers", "Layers": ["sha256:" + "d" * 64]}}, new_service, active),
+            ({**new, "Config": {**new["Config"], "Env": ["BASE=different"]}}, new_service, active),
+            ({**new, "Config": {**new["Config"], "Entrypoint": ["python3"]}}, new_service, active),
+            ({**new, "Config": {**new["Config"], "Cmd": ["other.py"]}}, new_service, active),
+            ({**new, "Config": {**new["Config"], "Labels": {"other": "changed"}}}, new_service, active),
+            (new, {**new_service, "environment": {"FEATURE": "off"}}, active),
+            (new, {**new_service, "command": ["new-command"]}, active),
+            (new, new_service, {"Config": {**active["Config"], "Env": ["BASE=overridden", "FEATURE=drift"]}}),
+            (new, new_service, {}),
+        )
+        for image, service, container in variants:
+            with self.subTest(image=image, service=service, container=container):
+                self.assertFalse(equivalent_backend(old, image, old_service, service, container))
 
     def test_volume_identity_is_derived_and_local(self):
         volumes = storage_names(PROJECT, TOKEN)
@@ -129,12 +167,13 @@ class IsolatedTransaction(Deployment):
         self.trace = []
         self.interrupt = None
         self.failed_operation = None
+        self.environments = {}
 
     def configuration(self, release, **kwargs):
-        return {"backend": {}, "frontend": {}}
+        return {"backend": {"environment": self.environments.get(release.name, {})}, "frontend": {}}
 
     def verify_images(self, release):
-        pass
+        return {"backend": BACKEND_IMAGE}
 
     def verify_volumes(self, release):
         pass
@@ -143,7 +182,7 @@ class IsolatedTransaction(Deployment):
         self.trace.append(("allocate", release.name))
 
     def containers(self, release, **kwargs):
-        return {}
+        return {"backend": {"Config": BACKEND_IMAGE["Config"]}}
 
     def verify_containers(self, release, containers, **kwargs):
         pass
@@ -218,6 +257,30 @@ class TransactionTests(unittest.TestCase):
         self.assertNotIn(("allocate", self.candidate.name), d.trace)
         self.assertLess(d.trace.index(("start", self.candidate.name, True)),
                         d.trace.index(("start", self.candidate.name, False)))
+
+    def test_failed_candidate_with_changed_environment_and_equal_source_uses_its_own_generation(self):
+        d = self.deployment
+        write_json(self.candidate / "receipt.json", {"data_implementation": FINGERPRINT})
+        d.set_generation(self.initial, TOKEN)
+        d.environments[self.candidate.name] = {"FEATURE": "new"}
+        d.failed_operation = "verify-candidate"
+        with self.assertRaisesRegex(DeploymentError, "Previous generation restored"):
+            d.switch(self.state, self.candidate)
+        self.assertNotEqual(d.generation(self.candidate), d.generation(self.initial))
+        self.assertEqual(d.generation(self.initial)[0], TOKEN)
+        self.assertLess(d.trace.index(("restore", self.candidate.name)), d.trace.index(("start", self.candidate.name, True)))
+        self.assertEqual(read_json(d.active), self.state)
+        self.assertFalse(d.pending.exists())
+
+    def test_rollback_rejects_changed_runtime_even_on_a_shared_generation(self):
+        d = self.deployment
+        write_json(self.candidate / "receipt.json", {"data_implementation": FINGERPRINT})
+        d.environments[self.candidate.name] = {"FEATURE": "new"}
+        write_json(d.active, {**self.state, "previous": self.candidate.name})
+        with self.assertRaisesRegex(DeploymentError, "requires proven backend runtime equivalence"):
+            d.rollback()
+        self.assertFalse(d.pending.exists())
+        self.assertEqual(d.trace, [])
 
     def test_interruptions_recover_idempotently_before_and_after_commit(self):
         d = self.deployment
@@ -295,6 +358,115 @@ class TransactionTests(unittest.TestCase):
                 d.deploy("a" * 40, "v0.1.0", "sha256:" + "a" * 64, "sha256:" + "b" * 64)
             recover.assert_not_called()
         self.assertEqual(read_json(d.active), self.state)
+
+
+class CandidatePreservationTests(unittest.TestCase):
+    def setUp(self):
+        temporary = TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        root = Path(temporary.name)
+        self.backup = root / "backup"
+        snapshot = self.backup / "state"
+        baseline = snapshot / "private"
+        baseline_public = snapshot / "public"
+        baseline.mkdir(parents=True)
+        baseline_public.mkdir()
+        self.private, self.public = root / "private", root / "public"
+        for name, content in (
+            ("live_scenarios/scenario_live_01.json", '{"name":"Original live scenario"}'),
+            ("prepared/emsr435/resources/data.bin", "original resource"),
+        ):
+            path = baseline / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(content, encoding="utf-8")
+        with closing(sqlite3.connect(baseline / release_state.DATABASE)) as database, database:
+            database.executescript("""
+                CREATE TABLE incidents (incident_id TEXT PRIMARY KEY, scenario_id TEXT, created_at TEXT, status TEXT, forecast_id TEXT);
+                CREATE TABLE forecasts (
+                    forecast_id TEXT PRIMARY KEY, incident_id TEXT, scenario_id TEXT, created_at TEXT, request_json TEXT,
+                    snapshot_json TEXT, status TEXT, stage TEXT, started_at TEXT, finished_at TEXT, error_code TEXT,
+                    error_message TEXT, manifest_url TEXT, receipt_json TEXT, integrity_failed_at TEXT, road_clock_sha256 TEXT
+                );
+                CREATE TABLE forecast_science (forecast_id TEXT PRIMARY KEY, metadata_json TEXT);
+                CREATE TABLE forecast_road_clock (forecast_id TEXT PRIMARY KEY, result_json TEXT);
+                INSERT INTO incidents VALUES ('existing', 'demo', '01', 'active', 'published'),
+                    ('recovering', 'demo', '02', 'created', NULL), ('interrupted', 'demo', '03', 'created', NULL);
+                INSERT INTO forecasts (forecast_id, incident_id, scenario_id, created_at, request_json, snapshot_json, status,
+                                       stage, receipt_json, road_clock_sha256)
+                VALUES ('published', 'existing', 'demo', '04', '{}', '{}', 'completed', 'publication', 'published receipt', 'sealed'),
+                       ('older', 'existing', 'demo', '01', '{}', '{}', 'completed', 'publication', 'older receipt', NULL),
+                       ('queued', 'existing', 'demo', '05', '{}', '{}', 'pending', NULL, NULL, NULL),
+                       ('sealed', 'recovering', 'demo', '06', '{}', '{}', 'running', 'publication', 'recovery receipt', 'sealed'),
+                       ('in_progress', 'interrupted', 'demo', '07', '{}', '{}', 'running', 'forecast', NULL, NULL);
+                INSERT INTO forecast_science VALUES ('published', '{}');
+                INSERT INTO forecast_road_clock VALUES ('published', '{}'), ('sealed', '{}');
+            """)
+        write_json(snapshot / "checksums.json", {
+            "format": 2, "inventory": release_state.inventory(baseline, baseline_public),
+        })
+        shutil.copytree(baseline, self.private)
+        self.public.mkdir()
+        paths = patch.multiple(release_state, PRIVATE=self.private, PUBLIC=self.public, BACKUP=self.backup)
+        paths.start()
+        self.addCleanup(paths.stop)
+        verification = patch.object(release_state, "verified_application", return_value=["older", "published"])
+        self.verified = verification.start()
+        self.addCleanup(verification.stop)
+
+    def execute(self, statement):
+        with closing(sqlite3.connect(self.private / release_state.DATABASE)) as database, database:
+            database.executescript(statement)
+
+    def test_accepts_unchanged_records_and_documented_recovery(self):
+        self.assertEqual(release_state.verify_candidate(), 2)
+        self.execute("""
+            UPDATE forecasts SET status='completed', finished_at='08', manifest_url='/data/forecasts/sealed/manifest.json'
+            WHERE forecast_id='sealed';
+            UPDATE forecasts SET status='failed', finished_at='08', error_code='job_interrupted'
+            WHERE forecast_id='in_progress';
+            UPDATE forecasts SET status='completed', finished_at='09', manifest_url='/data/forecasts/queued/manifest.json'
+            WHERE forecast_id='queued';
+            UPDATE incidents SET status='active', forecast_id='sealed' WHERE incident_id='recovering';
+            UPDATE incidents SET forecast_id='queued' WHERE incident_id='existing';
+        """)
+        self.verified.return_value += ["sealed", "queued"]
+        self.assertEqual(release_state.verify_candidate(), 4)
+
+    def test_missing_or_mutated_rows_and_links_are_rejected(self):
+        database = self.private / release_state.DATABASE
+        original = database.read_bytes()
+        for statement, error in (
+            ("DELETE FROM incidents WHERE incident_id='recovering'", "incident identities"),
+            ("UPDATE incidents SET forecast_id='older' WHERE incident_id='existing'", "incident forecast relationship"),
+            ("UPDATE incidents SET status='created',forecast_id=NULL WHERE incident_id='existing'", "incident forecast relationship"),
+            ("DELETE FROM forecasts WHERE forecast_id='queued'", "forecast identities"),
+            ("DELETE FROM forecasts WHERE forecast_id='in_progress'", "forecast identities"),
+            ("UPDATE forecasts SET snapshot_json='[]' WHERE forecast_id='queued'", "forecast identities"),
+            ("UPDATE forecasts SET receipt_json='replaced' WHERE forecast_id='published'", "terminal forecast"),
+            ("UPDATE forecasts SET status='pending' WHERE forecast_id='sealed'", "documented recovery"),
+            ("DELETE FROM forecast_science WHERE forecast_id='published'", "forecast science or Road Clock"),
+            ("UPDATE forecast_road_clock SET result_json='[]' WHERE forecast_id='sealed'", "forecast science or Road Clock"),
+        ):
+            with self.subTest(statement=statement):
+                database.write_bytes(original)
+                self.execute(statement)
+                with self.assertRaisesRegex(ValueError, error):
+                    release_state.verify_candidate()
+
+    def test_checkpointed_completed_jobs_must_still_have_verified_publications(self):
+        self.verified.return_value = ["older"]
+        with self.assertRaisesRegex(ValueError, "verified checkpointed forecast publications"):
+            release_state.verify_candidate()
+
+    def test_rejects_live_definition_substitution_and_missing_prepared_resource(self):
+        definition = self.private / "live_scenarios" / "scenario_live_01.json"
+        definition.write_text('{"name":"Same filename, different scenario"}', encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, "changed checkpointed live scenarios"):
+            release_state.verify_candidate()
+        definition.write_text('{"name":"Original live scenario"}', encoding="utf-8")
+        (self.private / "prepared" / "emsr435" / "resources" / "data.bin").unlink()
+        with self.assertRaisesRegex(ValueError, "lost checkpointed private resources"):
+            release_state.verify_candidate()
 
 
 @unittest.skipUnless(os.name == "posix", "Linux ownership, modes and directory fsync")
