@@ -3,18 +3,21 @@ import { computed, onBeforeUnmount, ref, shallowRef, watch } from 'vue'
 import { ApiError, describeError } from '../api/client'
 import { api } from '../api/operations'
 import { validPosition } from '../api/routeResult'
-import type { ComparedRoutes, RouteRequest, ScenarioDetail } from '../api/types'
+import type { ComparedRoutes, ScenarioDetail } from '../api/types'
 import { comparisonProblem, riskLabels, riskSummary, routeRisk } from '../api/routeRisk'
 import { forecastDestinations, type ForecastData } from '../map/artifacts'
 import { frameForDeparture } from '../map/forecastFrame'
 import StatusMessage from '../shared/StatusMessage.vue'
 import { tr } from '../shared/locale'
 import { operatorDestinations, verifyOperatorDestination } from './routeDestination'
+import { modeLabels, modeNotSupported, modeNotSupportedMessage, resultMode, routeRequest, travelModes, walkingDuration,
+  walkingWarnings, type OperatorRouteRequest, type TravelMode } from './routeMode'
 import { mockMode } from '../shared/mode'
 import { atOffset, formatUtc, fromUtcInput, utcInput } from '../shared/time'
 
 const props = defineProps<{ forecast: ForecastData; scenario: ScenarioDetail }>()
-const emit = defineEmits<{ route: [result: ComparedRoutes | undefined, departure?: string]; showMap: [] }>()
+const emit = defineEmits<{ route: [result: ComparedRoutes | undefined, departure?: string, mode?: TravelMode]; showMap: [] }>()
+const travelMode = defineModel<TravelMode>('travelMode', { default: 'driving' })
 const manifest = props.forecast.manifest
 const preview = manifest.schema_version === '1.1'
 const publishedDestinations = forecastDestinations(props.forecast)
@@ -35,6 +38,9 @@ const departure = ref(utcInput(atOffset(manifest.forecast_reference_time, mockMo
 const busy = ref(false)
 const error = ref('')
 const result = shallowRef<ComparedRoutes>()
+const mode = ref<TravelMode>(travelMode.value)
+const unsupported = computed(() => result.value && modeNotSupported(result.value.route))
+const walkingNotes = computed(() => result.value && mode.value === 'walking' ? walkingWarnings(result.value.route) : [])
 let pending: AbortController | undefined
 const risk = computed(() => result.value && routeRisk(result.value.route))
 const hasBlockers = computed(() => result.value?.explanation?.comparisons.some(({ first_blocking_constraint }) => first_blocking_constraint))
@@ -57,22 +63,28 @@ async function submit() {
   try {
     const coordinates = [longitude.value, latitude.value]
     if (!validPosition(coordinates)) throw new ApiError('Enter valid origin coordinates.')
-    const request: RouteRequest = {
+    const requested = travelMode.value
+    const body: OperatorRouteRequest = {
       incident_id: manifest.incident_id, forecast_id: manifest.forecast_id,
       origin: { type: 'Point', coordinates },
-      departure_time: fromUtcInput(departure.value), travel_mode: 'driving',
+      departure_time: fromUtcInput(departure.value), travel_mode: requested,
     }
-    if (destination.value) request.destination_id = destination.value
+    if (destination.value) body.destination_id = destination.value
+    const request = routeRequest(body)
     const answer = preview ? await api.compareRoutes(request, controller.signal)
       : { route: await api.route(request, controller.signal) }
     if (!controller.signal.aborted) {
+      let echoed: TravelMode
+      try { echoed = resultMode(answer.route, requested) } catch { throw new ApiError('The route response could not be verified.') }
+      if (echoed !== requested) throw new ApiError('The route response is for a different travel mode.')
       verifyOperatorDestination(answer.route, destinations)
       if (answer.route.status === 'route_found' && (frameForDeparture(manifest, request.departure_time) === undefined
         || frameForDeparture(manifest, answer.route.estimated_arrival_time) === undefined)) {
         throw new ApiError('The route falls outside the published forecast window.')
       }
+      mode.value = requested
       result.value = answer
-      emit('route', answer, request.departure_time)
+      emit('route', answer, request.departure_time, requested)
     }
   } catch (cause) {
     if (!controller.signal.aborted) error.value = describeError(cause)
@@ -84,14 +96,14 @@ async function submit() {
   }
 }
 
-watch([startId, longitude, latitude, destination, departure], clear, { flush: 'sync' })
+watch([startId, longitude, latitude, destination, departure, travelMode], clear, { flush: 'sync' })
 onBeforeUnmount(clear)
 </script>
 
 <template>
   <section class="panel">
     <h2>{{ tr('Route comparison') }}</h2>
-    <p>{{ tr('Driving · forecast') }} <code>{{ manifest.forecast_id }}</code> · {{ manifest.scenario_type }}</p>
+    <p>{{ tr(travelMode === 'walking' ? 'Walking · forecast' : 'Driving · forecast') }} <code>{{ manifest.forecast_id }}</code> · {{ manifest.scenario_type }}</p>
     <p v-if="!preview">{{ tr('This forecast supports the standard Adaptive result. Comparisons require the Manifest 1.1 preview.') }}</p>
     <p v-if="synthetic && !destinations.length" role="status">{{ tr('This forecast has no eligible destination for comparison.') }}</p>
     <form v-else class="form-stack" @submit.prevent="submit">
@@ -114,26 +126,35 @@ onBeforeUnmount(clear)
           </option>
         </select>
       </label>
+      <fieldset class="mode-switch">
+        <legend>{{ tr('Travel mode') }}</legend>
+        <label v-for="item in travelModes" :key="item" :class="{ 'mode-switch--on': travelMode === item }">
+          <input v-model="travelMode" type="radio" name="operator-travel-mode" :value="item" :disabled="busy" />{{ tr(modeLabels[item]) }}
+        </label>
+      </fieldset>
       <label class="field">{{ tr('Departure (model UTC)') }} <input v-model="departure" type="datetime-local" step="1" required /></label>
       <div><button type="submit" :disabled="busy">{{ tr(preview ? 'Compare routes' : 'Evaluate Adaptive route') }}</button></div>
     </form>
     <StatusMessage :loading="busy" :error="error" />
     <section v-if="result && risk" class="route-result" :data-risk="risk.level">
-      <h3>{{ tr('Adaptive Routing result') }} · {{ status(result.route.status) }}</h3>
-      <p><strong>{{ riskLabels[risk.level] }}</strong><template v-if="riskSummary(risk, result.route)"> · {{ riskSummary(risk, result.route) }}</template></p>
+      <h3>{{ tr('Adaptive Routing result') }} · <span class="mode-tag" :data-mode="mode">{{ tr(modeLabels[mode]) }}</span> · {{ status(result.route.status) }}</h3>
+      <p v-if="unsupported" class="mode-unsupported" role="alert">{{ tr(modeNotSupportedMessage) }}</p>
+      <p v-else><strong>{{ riskLabels[risk.level] }}</strong><template v-if="riskSummary(risk, result.route)"> · {{ riskSummary(risk, result.route) }}</template></p>
       <template v-if="result.route.status === 'route_found'">
         <p>{{ result.route.destination.name }} ·
           <span :class="{ 'verification-label': result.route.destination.verification_status !== 'officially_verified' }">{{ status(result.route.destination.verification_status) }}</span></p>
         <p>{{ (result.route.distance_m / 1000).toFixed(1) }} km ·
-          {{ tr('{minutes} min {seconds} s', { minutes: Math.floor(result.route.duration_s / 60), seconds: Math.round(result.route.duration_s % 60) }) }} ·
+          <template v-if="mode === 'walking'">{{ tr(walkingDuration(result.route.duration_s)) }}</template>
+          <template v-else>{{ tr('{minutes} min {seconds} s', { minutes: Math.floor(result.route.duration_s / 60), seconds: Math.round(result.route.duration_s % 60) }) }}</template> ·
           {{ tr('Estimated arrival') }} {{ formatUtc(result.route.estimated_arrival_time) }}</p>
       </template>
       <button v-if="result.route.status === 'route_found' || hasBlockers" type="button" @click="emit('showMap')">
         {{ hasBlockers ? 'Show route and blocked roads' : 'Show route on map' }}
       </button>
-      <details v-if="risk.reasons.length">
+      <details v-if="risk.reasons.length || walkingNotes.length">
         <summary>Details</summary>
         <ul class="compact-list">
+          <li v-for="note in walkingNotes" :key="note" class="walking-note">{{ note }}</li>
           <li v-for="(reason, index) in risk.reasons" :key="index">{{ reason.message }}
             <small v-if="reason.at"> · {{ formatUtc(reason.at) }}</small>
           </li>
@@ -148,7 +169,7 @@ onBeforeUnmount(clear)
           <h3>{{ tr(strategyName[entry.strategy]) }} · {{ status(entry.outcome) }}</h3>
           <p v-if="comparisonProblem(entry)">{{ comparisonProblem(entry) }}</p>
           <dl class="metadata">
-            <template v-if="entry.duration_s !== undefined"><dt>{{ tr('Duration') }}</dt><dd>{{ Math.round(entry.duration_s) }} s</dd></template>
+            <template v-if="entry.duration_s !== undefined"><dt>{{ tr('Duration') }}</dt><dd>{{ mode === 'walking' ? '≈ ' : '' }}{{ Math.round(entry.duration_s) }} s</dd></template>
             <template v-if="entry.minimum_time_margin_s !== undefined">
               <dt>{{ tr('Minimum raw margin') }}</dt><dd>{{ Math.round(entry.minimum_time_margin_s) }} s</dd>
             </template>
@@ -171,3 +192,16 @@ onBeforeUnmount(clear)
     </section>
   </section>
 </template>
+
+<style scoped>
+.mode-switch { display: inline-flex; gap: 0; margin: 0; padding: 0; border: 0; }
+.mode-switch legend { float: left; margin-inline-end: .5rem; padding: 0; line-height: 44px; }
+.mode-switch label { display: inline-flex; align-items: center; min-height: 44px; padding: 0 1rem; border: 1px solid currentColor; cursor: pointer; }
+.mode-switch label + label { border-inline-start: 0; }
+.mode-switch label:first-of-type { border-radius: 6px 0 0 6px; }
+.mode-switch label:last-of-type { border-radius: 0 6px 6px 0; }
+.mode-switch input { position: absolute; opacity: 0; pointer-events: none; }
+.mode-switch--on { font-weight: 600; background: rgb(255 255 255 / .12); }
+.mode-switch label:focus-within { outline: 2px solid currentColor; outline-offset: 2px; }
+.mode-unsupported { font-weight: 600; }
+</style>

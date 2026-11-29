@@ -3,17 +3,22 @@ import { computed } from 'vue'
 import type { ForecastData } from '../map/artifacts'
 import { deadlineLegend, deadlineState } from '../map/deadlines'
 import { formatUtc, utcInput } from '../shared/time'
+import type { TravelMode } from './routeMode'
 
-const props = defineProps<{ forecast?: ForecastData; time?: string; error: string }>()
+const props = defineProps<{ forecast?: ForecastData; time?: string; error: string; travelMode?: TravelMode }>()
 const emit = defineEmits<{ time: [input: string] }>()
 const nodeId = defineModel<string>({ required: true })
 const layer = computed(() => props.forecast?.layers.find((layer) => layer.role === 'evacuation_deadlines'))
+// Deadlines are computed for driving only. Say so when the operator compares walking routes.
+const walking = computed(() => props.travelMode === 'walking')
+const title = computed(() => walking.value ? 'Driving deadlines' : 'Evacuation Deadline Map')
 const selected = computed(() => layer.value?.features.find(({ properties }) => properties.node_id === nodeId.value)?.properties)
 </script>
 
 <template>
-  <section aria-label="Evacuation Deadline Map">
-    <h2>Evacuation Deadline Map</h2>
+  <section :aria-label="title">
+    <h2>{{ title }}</h2>
+    <p v-if="walking" class="deadline-mode" role="note">Deadlines are for driving only. Walking takes longer: leave earlier than shown.</p>
     <p v-if="!layer" role="status">This forecast has no published departure deadlines. The layer is available with Manifest 1.1 preview.</p>
     <template v-else-if="time">
       <p>Model output for planning. Deadlines include the displayed UTC second. Coverage and admissibility depend on the forecast.</p>
@@ -31,7 +36,7 @@ const selected = computed(() => layer.value?.features.find(({ properties }) => p
         </label>
         <dl v-if="selected" class="metadata">
           <dt>Node</dt><dd>{{ selected.node_id }}</dd>
-          <dt>Latest departure</dt><dd>{{ selected.latest_departure_time ? formatUtc(selected.latest_departure_time) : 'Unavailable' }}</dd>
+          <dt>{{ walking ? 'Latest driving departure' : 'Latest departure' }}</dt><dd>{{ selected.latest_departure_time ? formatUtc(selected.latest_departure_time) : 'Unavailable' }}</dd>
           <dt>Status</dt><dd>{{ deadlineLegend[deadlineState(selected, time)].label }}</dd>
           <dt>Provenance</dt><dd>{{ selected.provenance }}</dd>
           <dt>Forecast</dt><dd><code>{{ selected.forecast_id }}</code></dd>
@@ -54,4 +59,5 @@ p, .metadata, .deadline-legend { margin: .5rem 0; font-size: .875rem; }
 .field :is(input, select) { min-height: 44px; color: #eaf0f3; background: #141c20; border-color: #617079; }
 .metadata { grid-template-columns: minmax(0, auto) minmax(0, 1fr); overflow-wrap: anywhere; }
 .deadline-error { color: #ffb7ac; }
+.deadline-mode { font-weight: 600; color: #e7b459; }
 </style>

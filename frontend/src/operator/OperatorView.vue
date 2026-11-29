@@ -19,6 +19,7 @@ import LiveFireStart from './LiveFireStart.vue'
 import OpenIncidentForm from './OpenIncidentForm.vue'
 import OperatorRoadClock from './OperatorRoadClock.vue'
 import RouteComparison from './RouteComparison.vue'
+import type { TravelMode } from './routeMode'
 import ScenarioDetails from './ScenarioDetails.vue'
 import { useOperator } from './useOperator'
 
@@ -45,6 +46,9 @@ const comparisonBlockers = computed(() => comparison.value?.explanation?.compari
   .filter(({ strategy }) => strategy !== 'adaptive')
   .flatMap(({ first_blocking_constraint: blocker }) => blocker ? [blocker.edge_id] : []))
 const comparedDeparture = ref('')
+// Mode chosen in the comparison form (deadline labels follow it) and the mode of the route shown on the map.
+const comparisonMode = ref<TravelMode>('driving')
+const comparedMode = ref<TravelMode>('driving')
 const showComparedRoute = computed(() => workspace.value === 'map' && comparison.value && comparedDeparture.value
   && forecast.value && frameForDeparture(forecast.value.manifest, comparedDeparture.value) === offset.value)
 const hasDeadlines = computed(() => forecast.value?.layers.some(({ role }) => role === 'evacuation_deadlines'))
@@ -114,9 +118,10 @@ function setDeadlineTime(value: string) {
   }
 }
 
-function setComparedRoute(result: ComparedRoutes | undefined, departure = '') {
+function setComparedRoute(result: ComparedRoutes | undefined, departure = '', mode: TravelMode = 'driving') {
   comparison.value = result
   comparedDeparture.value = result ? departure : ''
+  comparedMode.value = mode
 }
 
 function openComparedRoute() {
@@ -153,7 +158,7 @@ function openComparedRoute() {
             <option value="scenario">{{ tr('Scenario and data') }}</option>
             <option v-if="incident" value="forecast">{{ tr('Start forecast') }}</option>
             <option v-if="forecast" value="layers">{{ tr('Forecast layers') }}</option>
-            <option v-if="hasDeadlines" value="analysis">{{ tr('Deadline map') }}</option>
+            <option v-if="hasDeadlines" value="analysis">{{ tr(comparisonMode === 'walking' ? 'Driving deadlines' : 'Deadline map') }}</option>
             <option v-if="forecast && scenario" value="comparison">{{ tr('Route comparison') }}</option>
             <option v-if="scenario" value="alerts">Galileo EWSS</option>
           </select>
@@ -171,17 +176,17 @@ function openComparedRoute() {
       <div v-show="mapWorkspace" class="operator-overview" :class="{ 'operator-overview--deadlines': workspace === 'analysis' }">
         <aside v-if="workspace === 'analysis'" class="operator-sidebar">
           <DeadlinePanel v-model="deadlineNode"
-            :forecast="forecast" :time="deadlineTime" :error="deadlineError" @time="setDeadlineTime" />
+            :forecast="forecast" :time="deadlineTime" :error="deadlineError" :travel-mode="comparisonMode" @time="setDeadlineTime" />
         </aside>
         <ForecastMap class="operator-map" :label="tr('Operator map')" :bounds="scenario?.bounds" :data="forecast"
           :offset="offset" :road-offset="roadOffset" :active="mapWorkspace" :route="showComparedRoute ? comparedRoute?.geometry : undefined"
-          :route-risk="comparedRisk?.level" :destination="showComparedRoute ? comparedRoute?.destination : undefined"
+          :route-risk="comparedRisk?.level" :travel-mode="showComparedRoute ? comparedMode : undefined" :destination="showComparedRoute ? comparedRoute?.destination : undefined"
           :destination-at-risk="destinationAtRisk(comparedRisk)" :blockers="showComparedRoute ? comparisonBlockers : undefined"
           :deadline-time="deadlineTime" :deadline-node="deadlineNode" :visibility="workspace === 'map'"
           @select-deadline="deadlineNode = $event" @frame="changeFrame" dark />
         <div v-if="scenario" class="operator-map-label">
           {{ scenario.name }}
-          <small v-if="showComparedRoute">{{ tr('Adaptive departure') }} · {{ formatUtc(comparedDeparture) }}</small>
+          <small v-if="showComparedRoute">{{ tr('Adaptive departure') }} · {{ tr(comparedMode === 'walking' ? 'Walk' : 'Car') }} · {{ formatUtc(comparedDeparture) }}</small>
         </div>
         <ScenarioNotice :notice-key="mapWorkspace && scenario && (forecast || scenario.scenario_type === 'synthetic') ? scenario.scenario_id : undefined"
           :message="tr(scenario?.scenario_type === 'synthetic' ? 'Wildfire training scenario' : 'Wildfire forecast')" />
@@ -238,7 +243,7 @@ function openComparedRoute() {
         <ForecastDetails v-if="forecast" v-show="workspace === 'layers'" v-model="offset" :data="forecast"
           lock-frame operator :frame-label="tr('Selected forecast frame')" />
         <RouteComparison v-if="forecast && scenario" v-show="workspace === 'comparison'" :key="forecast.manifest.forecast_id"
-          :forecast="forecast" :scenario="scenario" @route="setComparedRoute" @show-map="openComparedRoute" />
+          :forecast="forecast" :scenario="scenario" v-model:travel-mode="comparisonMode" @route="setComparedRoute" @show-map="openComparedRoute" />
         <AlertForm v-if="scenario" v-show="workspace === 'alerts'"
           :key="forecast?.manifest.forecast_id ?? (incident?.incident_id || scenario.scenario_id)"
           :scenario-id="scenario.scenario_id" :incident-id="incident?.incident_id" :forecast="forecast" :offset="offset"
