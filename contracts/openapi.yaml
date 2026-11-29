@@ -292,6 +292,41 @@ paths:
               schema: { $ref: '#/components/schemas/LiveFires' }
         '422': { $ref: '#/components/responses/InvalidRequest' }
         default: { $ref: '#/components/responses/Error' }
+  /api/live-guidance:
+    post:
+      tags: [Location]
+      operationId: requestLiveGuidance
+      summary: Get a published forecast for the live detection nearest to a point, for public routing
+      description: |
+        Public command. Finds the nominal or high confidence NASA FIRMS detection of current sources from the last
+        24 hours nearest to the position, within the location search radius capped at 30 km. Reuses an active live
+        incident whose area covers both the position and the detection and whose completed forecast is valid for
+        at least 30 more minutes. Otherwise builds a live current scenario covering both (at most 40 km per side,
+        one UTM zone), creates an incident and starts a 3 h forecast with 30 min frames from the newest detection,
+        then waits up to about 60 s. Builds are serialized and limited per hour; repeated requests reuse results.
+        ready: incident_id and forecast_id name a completed forecast; request a route with POST /api/routes.
+        pending: the forecast is still running; poll GET /api/forecasts/{forecast_id}.
+        no_live_hotspot: no eligible detection lies within the radius. unavailable: reason names the failure.
+        The position is used in memory only. A route is never a guarantee of safety.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/LiveGuidanceRequest' }
+      responses:
+        '200':
+          description: Guidance result, including explicit no_live_hotspot and unavailable outcomes.
+          headers:
+            Cache-Control: { $ref: '#/components/headers/NoStore' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/LiveGuidance' }
+        '422':
+          description: invalid_request, or live_area_too_large when the position and detection do not fit one area.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        default: { $ref: '#/components/responses/Error' }
   /api/demo:
     get:
       tags: [Demonstration]
@@ -915,6 +950,48 @@ components:
               type: array
               maxItems: 3000
               items: { $ref: '#/components/schemas/LiveFireFeature' }
+    LiveGuidanceRequest:
+      type: object
+      additionalProperties: false
+      required: [position]
+      properties:
+        position:
+          $ref: '#/components/schemas/Point'
+          description: Position chosen by the citizen as [longitude, latitude]. Used in memory only; never stored or logged.
+    LiveGuidance:
+      type: object
+      required: [status, reason, scenario_id, incident_id, forecast_id, hotspot, distance_m, reused, limitations]
+      properties:
+        status: { type: string, enum: [ready, pending, no_live_hotspot, unavailable] }
+        reason:
+          type: [string, 'null']
+          enum: [live_observations_disabled, provider_unavailable, build_limit, busy, road_data_unavailable,
+                 weather_data_unavailable, no_live_road_network, no_live_destinations, live_scenario_limit,
+                 invalid_live_inputs, forecast_failed, forecast_worker_unavailable, null]
+        scenario_id: { oneOf: [{ $ref: '#/components/schemas/EntityId' }, { type: 'null' }] }
+        incident_id: { oneOf: [{ $ref: '#/components/schemas/EntityId' }, { type: 'null' }] }
+        forecast_id: { oneOf: [{ $ref: '#/components/schemas/EntityId' }, { type: 'null' }] }
+        hotspot:
+          oneOf:
+            - $ref: '#/components/schemas/GuidanceHotspot'
+            - type: 'null'
+        distance_m:
+          type: [number, 'null']
+          minimum: 0
+          description: Distance from the position to the detection, rounded to metres.
+        reused: { type: boolean, description: True when an existing live forecast was reused. }
+        limitations:
+          type: array
+          items: { type: string, minLength: 1 }
+    GuidanceHotspot:
+      type: object
+      required: [position, source_id, observed_at, confidence, frp_mw]
+      properties:
+        position: { $ref: '#/components/schemas/Point' }
+        source_id: { $ref: '#/components/schemas/EntityId' }
+        observed_at: { $ref: '#/components/schemas/UtcTime' }
+        confidence: { type: string, enum: [nominal, high] }
+        frp_mw: { type: [number, 'null'], minimum: 0 }
     NearbyObservation:
       type: object
       required: [observation_id, observation_type, provenance, source_id, position, observed_at, distance_m, confidence, frp_mw]

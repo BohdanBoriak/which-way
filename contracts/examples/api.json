@@ -191,6 +191,70 @@
         }
       }
     },
+    "live_guidance_ready": {
+      "operation_id": "requestLiveGuidance",
+      "request": {
+        "position": {
+          "type": "Point",
+          "coordinates": [
+            24.03,
+            49.03
+          ]
+        }
+      },
+      "status": 200,
+      "response": {
+        "status": "ready",
+        "reason": null,
+        "scenario_id": "scenario_live_20261127T120000Z_a1b2c3",
+        "incident_id": "incident_demo_01",
+        "forecast_id": "forecast_demo_01",
+        "hotspot": {
+          "position": {
+            "type": "Point",
+            "coordinates": [
+              24.021,
+              49.02
+            ]
+          },
+          "source_id": "firms_viirs_noaa20_nrt",
+          "observed_at": "2026-11-27T11:05:00Z",
+          "confidence": "nominal",
+          "frp_mw": 12.5
+        },
+        "distance_m": 1310,
+        "reused": false,
+        "limitations": [
+          "Experimental decision-support prototype. Follow official emergency instructions."
+        ]
+      }
+    },
+    "live_guidance_no_hotspot": {
+      "operation_id": "requestLiveGuidance",
+      "request": {
+        "position": {
+          "type": "Point",
+          "coordinates": [
+            24.5,
+            49.5
+          ]
+        }
+      },
+      "status": 200,
+      "response": {
+        "status": "no_live_hotspot",
+        "reason": null,
+        "scenario_id": null,
+        "incident_id": null,
+        "forecast_id": null,
+        "hotspot": null,
+        "distance_m": null,
+        "reused": false,
+        "limitations": [
+          "Experimental decision-support prototype. Follow official emergency instructions."
+        ]
+      }
+    },
     "incident_created": {
       "operation_id": "createIncident",
       "request": {
