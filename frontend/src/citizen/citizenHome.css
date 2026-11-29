@@ -10,6 +10,8 @@
   color-scheme: dark;
 }
 .citizen-home__header {
+  position: relative;
+  z-index: 3;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -20,8 +22,8 @@
 }
 .citizen-home__header strong { font-size: clamp(1.05rem, 3vw, 1.55rem); letter-spacing: .04em; white-space: nowrap; }
 .citizen-home__header strong span { color: var(--mint); }
-.citizen-home__header nav, .citizen-home__links { display: flex; align-items: center; gap: clamp(.5rem, 2vw, 1.1rem); }
-.citizen-home__header nav :is(a, button), .citizen-home__links :is(a, button) {
+.citizen-home__links { display: flex; align-items: center; gap: clamp(.5rem, 2vw, 1.1rem); }
+.citizen-home__links :is(a, button) {
   display: inline-grid;
   align-items: center;
   min-height: 44px;
@@ -34,7 +36,6 @@
   text-decoration: underline;
   text-underline-offset: .2em;
 }
-.citizen-home__header nav { font-size: .875rem; }
 .citizen-home__main { position: relative; display: grid; grid-template-rows: minmax(0, 1fr) auto; min-height: 0; }
 .citizen-home__map { min-height: 0; position: relative; isolation: isolate; background: #081923; }
 .citizen-home__map > p { margin: 0; padding: .85rem; }

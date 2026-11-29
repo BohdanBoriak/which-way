@@ -78,6 +78,7 @@ function validComparison(value: unknown, index: number) {
   const entry = record(value)
   if (!entry || entry.strategy !== strategies[index] || typeof entry.outcome !== 'string' || !outcomes.includes(entry.outcome)
     || entry.geometry !== undefined
+    || (entry.distance_m !== undefined && !nonnegative(entry.distance_m))
     || (entry.duration_s !== undefined && (!nonnegative(entry.duration_s) || !Number.isInteger(entry.duration_s)))
     || (entry.minimum_time_margin_s !== undefined && (typeof entry.minimum_time_margin_s !== 'number'
       || !Number.isFinite(entry.minimum_time_margin_s)))) return false

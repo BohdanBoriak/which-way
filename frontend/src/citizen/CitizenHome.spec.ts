@@ -229,6 +229,6 @@ describe('Citizen location screen', () => {
   ])('reports unsupported geolocation or insecure contexts', async (secure, message) => {
     const { wrapper } = await renderHome(undefined, undefined, secure)
     expect(wrapper.text()).toContain(message)
-    expect(wrapper.get('a[href="/operator"]').text()).toBe('Operator sign-in')
+    expect(wrapper.get('a[href="/operator"]').text()).toBe('Operator login')
   })
 })

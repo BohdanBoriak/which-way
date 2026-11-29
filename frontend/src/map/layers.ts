@@ -93,13 +93,11 @@ export function mapFeatures(data: ForecastData | undefined, offset: number, rout
       properties: { role: 'route_alternative', dotted: mode === 'driving' } })
   }
   if (route) {
-    // Walking is always dotted; driving stays solid unless the assessment is caution or unsafe (dashed).
-    const dotted = mode === 'walking'
     collection.features.push({ type: 'Feature', geometry: route,
-      properties: { role: 'route', mode, color: routeColor(risk), dotted, dashed: !dotted && risk !== undefined && risk !== 'safe' } })
+      properties: { role: 'route', mode, color: routeColor(risk) } })
     const origin = route.coordinates[0]
     if (origin && bearing !== undefined) {
-      collection.features.push({ type: 'Feature', geometry: { type: 'Point', coordinates: origin }, properties: { role: 'route_origin', bearing } })
+      collection.features.push({ type: 'Feature', geometry: { type: 'Point', coordinates: origin }, properties: { role: 'route_origin' } })
     }
   }
   return collection
@@ -107,7 +105,7 @@ export function mapFeatures(data: ForecastData | undefined, offset: number, rout
 
 export const forecastSource = 'which-way-forecast'
 
-function addNavigationImages(map: MapLibreMap) {
+function addHazardHatches(map: MapLibreMap) {
   const canvas = document.createElement('canvas')
   canvas.width = canvas.height = 16
   const brush = canvas.getContext('2d')
@@ -126,25 +124,20 @@ function addNavigationImages(map: MapLibreMap) {
   brush.stroke()
   map.addImage('future-hatch', brush.getImageData(0, 0, 16, 16))
 
-  canvas.width = canvas.height = 64
-  brush.beginPath()
-  brush.moveTo(32, 5)
-  brush.lineTo(54, 54)
-  brush.lineTo(32, 44)
-  brush.lineTo(10, 54)
-  brush.closePath()
-  const blue = brush.createLinearGradient(11, 12, 53, 53)
-  blue.addColorStop(0, '#70c9ff')
-  blue.addColorStop(.5, '#238dff')
-  blue.addColorStop(1, '#1552e5')
-  brush.fillStyle = blue
-  brush.fill()
-  brush.strokeStyle = '#eef5ff'
-  brush.lineWidth = 4
-  brush.lineJoin = 'round'
-  brush.stroke()
-  map.addImage('navigation-heading', brush.getImageData(0, 0, 64, 64), { pixelRatio: 2 })
   return true
+}
+
+function addRouteDot(map: MapLibreMap) {
+  // A signed distance field lets MapLibre colour the same circle for each risk level and draw a halo.
+  const size = 32
+  const center = (size - 1) / 2
+  const pixels = new Uint8Array(size * size * 4)
+  for (let offset = 0; offset < size * size; offset++) {
+    const distance = Math.hypot(offset % size - center, Math.floor(offset / size) - center)
+    const alpha = Math.max(0, Math.min(1, .75 + (8 - distance) / 8))
+    pixels[offset * 4 + 3] = Math.round(alpha * 255)
+  }
+  map.addImage('route-dot', { width: size, height: size, data: pixels }, { sdf: true, pixelRatio: 2 })
 }
 
 export function addForecastLayers(map: MapLibreMap, navigation = false, operator = false) {
@@ -155,7 +148,7 @@ export function addForecastLayers(map: MapLibreMap, navigation = false, operator
     id: 'hazard', type: 'fill', source, filter: ['==', ['get', 'role'], 'hazard_forecast'],
     paint: { 'fill-color': navigation ? '#7e1e19' : '#ef6944', 'fill-opacity': 0.36, 'fill-outline-color': navigation ? '#ff5148' : '#a12816' },
   })
-  const navigationImages = navigation && addNavigationImages(map)
+  const navigationImages = navigation && addHazardHatches(map)
   if (navigationImages) {
     map.addLayer({
       id: 'future-hazard-hatch', type: 'fill', source, filter: ['==', ['get', 'role'], 'future_hazard'],
@@ -192,36 +185,41 @@ export function addForecastLayers(map: MapLibreMap, navigation = false, operator
     layout: { 'line-cap': 'round' },
     paint: { 'line-color': navigation ? '#d8e6f2' : '#1468cb', 'line-width': 3, 'line-dasharray': [1.5, 2] },
   })
-  for (const dotted of [false, true]) {
-    map.addLayer({
-      id: dotted ? 'route-alternative-walk' : 'route-alternative', type: 'line', source,
-      filter: ['all', ['==', ['get', 'role'], 'route_alternative'], ['==', ['get', 'dotted'], dotted]],
-      layout: { 'line-join': 'round', 'line-cap': 'round' },
-      paint: { 'line-color': alternativeRouteColor, 'line-width': dotted ? 4 : 3, 'line-opacity': .75,
-        ...(dotted ? { 'line-dasharray': [0.1, 2] } : {}) },
-    })
-  }
-  const drawn = (dashed: boolean): ExpressionSpecification =>
-    ['all', ['==', ['get', 'role'], 'route'], ['==', ['get', 'dotted'], false], ['==', ['get', 'dashed'], dashed]]
+  const driving: ExpressionSpecification = ['all', ['==', ['get', 'role'], 'route'], ['==', ['get', 'mode'], 'driving']]
+  const alternative = (dotted: boolean): ExpressionSpecification =>
+    ['all', ['==', ['get', 'role'], 'route_alternative'], ['==', ['get', 'dotted'], dotted]]
   map.addLayer({
-    id: 'route-outline', type: 'line', source, filter: ['all', ['==', ['get', 'role'], 'route'], ['==', ['get', 'dotted'], false]],
-    paint: { 'line-color': navigation ? '#092b27' : '#fff', 'line-width': navigation ? 10 : 9 },
+    id: 'route-alternative', type: 'line', source, filter: alternative(false),
+    layout: { 'line-join': 'round', 'line-cap': 'round' },
+    paint: { 'line-color': alternativeRouteColor, 'line-width': ['interpolate', ['linear'], ['zoom'], 10, 1.5, 14, 3, 17, 5], 'line-opacity': .75 },
+  })
+
+  addRouteDot(map)
+  const dotSpacing: ExpressionSpecification = ['interpolate', ['linear'], ['zoom'], 10, 14, 14, 17, 17, 20]
+  const dotSize: ExpressionSpecification = ['interpolate', ['linear'], ['zoom'], 10, .65, 14, .9, 17, 1.15]
+  map.addLayer({
+    id: 'route-alternative-walk', type: 'symbol', source, filter: alternative(true),
+    layout: { 'symbol-placement': 'line', 'symbol-spacing': dotSpacing, 'icon-image': 'route-dot',
+      'icon-size': dotSize, 'icon-allow-overlap': true, 'icon-ignore-placement': true },
+    paint: { 'icon-color': alternativeRouteColor, 'icon-opacity': .72 },
+  })
+
+  map.addLayer({
+    id: 'route-outline', type: 'line', source, filter: driving,
+    layout: { 'line-join': 'round', 'line-cap': 'round' },
+    paint: { 'line-color': navigation ? '#092b27' : '#fff', 'line-width': ['interpolate', ['linear'], ['zoom'], 10, 4.5, 14, 8, 17, 11] },
   })
   map.addLayer({
-    id: 'route', type: 'line', source, filter: drawn(false),
+    id: 'route', type: 'line', source, filter: driving,
     layout: { 'line-join': 'round', 'line-cap': 'round' },
-    paint: { 'line-color': featureColor, 'line-width': navigation ? 7 : 5 },
+    paint: { 'line-color': featureColor, 'line-width': ['interpolate', ['linear'], ['zoom'], 10, 2.5, 14, 5, 17, 8] },
   })
   map.addLayer({
-    id: 'route-risk', type: 'line', source, filter: drawn(true),
-    layout: { 'line-join': 'round', 'line-cap': 'round' },
-    paint: { 'line-color': featureColor, 'line-width': navigation ? 7 : 5, 'line-dasharray': [2, 1.5] },
-  })
-  // Walking routes: round dots, clearly distinct from the solid or dashed driving line.
-  map.addLayer({
-    id: 'route-walk', type: 'line', source, filter: ['all', ['==', ['get', 'role'], 'route'], ['==', ['get', 'dotted'], true]],
-    layout: { 'line-join': 'round', 'line-cap': 'round' },
-    paint: { 'line-color': featureColor, 'line-width': navigation ? 9 : 7, 'line-dasharray': [0.1, 1.8] },
+    id: 'route-walk', type: 'symbol', source,
+    filter: ['all', ['==', ['get', 'role'], 'route'], ['==', ['get', 'mode'], 'walking']],
+    layout: { 'symbol-placement': 'line', 'symbol-spacing': dotSpacing, 'icon-image': 'route-dot',
+      'icon-size': dotSize, 'icon-allow-overlap': true, 'icon-ignore-placement': true },
+    paint: { 'icon-color': featureColor, 'icon-halo-color': '#092b27', 'icon-halo-width': 1 },
   })
   map.addLayer({
     id: 'comparison-blockers', type: 'line', source, filter: ['==', ['get', 'role'], 'comparison_blocker'],
@@ -243,18 +241,10 @@ export function addForecastLayers(map: MapLibreMap, navigation = false, operator
       'circle-stroke-color': '#161d21', 'circle-stroke-width': 2,
     },
   })
-  if (operator) {
+  if (operator || navigation) {
     map.addLayer({
       id: 'navigation-origin', type: 'circle', source, filter: ['==', ['get', 'role'], 'route_origin'],
       paint: { 'circle-color': '#28cafd', 'circle-radius': 8, 'circle-stroke-color': '#091e2c', 'circle-stroke-width': 2 },
-    })
-  } else if (navigationImages) {
-    map.addLayer({
-      id: 'navigation-origin', type: 'symbol', source, filter: ['==', ['get', 'role'], 'route_origin'],
-      layout: {
-        'icon-image': 'navigation-heading', 'icon-rotate': ['number', ['get', 'bearing']],
-        'icon-rotation-alignment': 'map', 'icon-allow-overlap': true, 'icon-ignore-placement': true,
-      },
     })
   }
 }

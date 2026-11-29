@@ -15,7 +15,9 @@ import { locationGeometry } from './locationGeometry'
 import MapView from './MapView.vue'
 
 const props = defineProps<{ location?: LocationSelection; selecting: boolean; observations?: readonly ThermalObservation[] }>()
-const emit = defineEmits<{ ready: []; selected: [coordinates: Position] }>()
+const emit = defineEmits<{
+  ready: []; selected: [coordinates: Position]; satellite: [status: string, attribution?: string]
+}>()
 const map = shallowRef<MapLibreMap>()
 const source = 'citizen-position'
 const thermalSource = 'satellite-thermal-anomalies'
@@ -32,9 +34,14 @@ const liveUpdated = computed(() => {
 const liveStatus = computed(() => {
   const result = liveFires.value
   if (!result) return liveFiresText('loading')
-  if (result.status === 'available') return undefined
-  return liveFiresText(result.reason === 'live_observations_disabled' ? 'disabled' : 'unavailable')
+  if (result.status === 'unavailable') return liveFiresText(result.reason === 'live_observations_disabled' ? 'disabled' : 'unavailable')
+  return [
+    liveUpdated.value && liveFiresText('updated', { time: liveUpdated.value }),
+    result.reason === 'observations_stale' && liveFiresText('stale'),
+    result.truncated && liveFiresText('truncated', { shown: result.hotspots.length, count: result.count }),
+  ].filter(Boolean).join(' · ')
 })
+watch([liveStatus, liveAvailable], ([status, result]) => emit('satellite', status, result?.attribution), { immediate: true })
 
 function viewport(instance: MapLibreMap): Bbox {
   const bounds = instance.getBounds()
@@ -100,8 +107,7 @@ function selectCenter() {
   if (center) emit('selected', [center.lng, center.lat])
 }
 
-// Generous, container-relative padding: the bottom edge carries the live-fires note and the attribution, so a flat
-// 40 px left the user's point sitting on the bottom edge. Keeps both the point and the anomalies well inside the view.
+// Keep the selected point and anomalies within the visible map, with room for map controls.
 function observationPadding(instance: MapLibreMap) {
   const { clientWidth: width, clientHeight: height } = instance.getContainer()
   const side = Math.round(Math.min(Math.max(48, width * 0.12), width * 0.3))
@@ -150,25 +156,6 @@ watch([map, () => props.location], ([instance, location]) => {
       <span class="location-map__thermal-marker" aria-hidden="true"></span>
       {{ tr('Show satellite thermal anomalies on the map') }}
     </button>
-    <div v-if="map" class="location-map__live" role="status">
-      <template v-if="liveAvailable">
-        <p>
-          <span class="location-map__legend" aria-hidden="true"
-            :title="`${liveFiresText('legend')}: ${liveFiresText('high')}, ${liveFiresText('nominal')}, ${liveFiresText('low')}`">
-            <span v-for="level in (['high', 'nominal', 'low'] as const)" :key="level" :class="`location-map__dot location-map__dot--${level}`"></span>
-          </span>
-          {{ liveFiresText('caption') }}<template v-if="liveUpdated"> · {{ liveFiresText('updated', { time: liveUpdated }) }}</template>
-          <template v-if="liveAvailable.reason === 'observations_stale'"> · {{ liveFiresText('stale') }}</template>
-        </p>
-        <p v-if="liveAvailable.truncated">{{ liveFiresText('truncated', { shown: liveAvailable.hotspots.length, count: liveAvailable.count }) }}</p>
-        <details>
-          <summary>Data &amp; limits</summary>
-          <p>{{ liveFiresText('noGuarantee') }}</p>
-          <small>{{ liveAvailable.attribution }}</small>
-        </details>
-      </template>
-      <p v-else>{{ liveStatus }}</p>
-    </div>
   </div>
 </template>
 
@@ -195,25 +182,4 @@ watch([map, () => props.location], ([instance, location]) => {
   border-radius: 50%;
   background: #ffbd59;
 }
-.location-map__live {
-  position: absolute;
-  left: .5rem;
-  bottom: 1.9rem;
-  max-width: min(22rem, calc(100% - 1rem));
-  padding: .35rem .55rem;
-  color: #d5e1ea;
-  font-size: .75rem;
-  line-height: 1.35;
-  background: #0a1c2acc;
-  border: 1px solid #38576b;
-  border-radius: .5rem;
-}
-.location-map__live p { margin: 0; }
-.location-map__live summary { cursor: pointer; color: #a9c0cf; }
-.location-map__live small { display: block; margin-top: .2rem; color: #a9c0cf; }
-.location-map__legend { display: inline-flex; gap: .15rem; margin-inline-end: .25rem; vertical-align: middle; }
-.location-map__dot { display: inline-block; width: .55rem; height: .55rem; border-radius: 50%; }
-.location-map__dot--high { background: #e0402a; }
-.location-map__dot--nominal { background: #f08c2e; }
-.location-map__dot--low { background: #e8c547; }
 </style>

@@ -6,6 +6,8 @@ import { useQueryStart } from './queryStart'
 import type { Destination, LineString, Position } from '../api/types'
 import ModeStatus from '../shared/ModeStatus.vue'
 import MapDialog from '../shared/MapDialog.vue'
+import ProjectMenu from '../shared/ProjectMenu.vue'
+import { attachmentText, formatAverageSpeed, formatDistance, speedAssumptions } from '../shared/routeMetrics'
 import ScenarioNotice from '../shared/ScenarioNotice.vue'
 import ScenarioProvenance from '../shared/ScenarioProvenance.vue'
 import CitizenRouteCard from './CitizenRouteCard.vue'
@@ -16,7 +18,7 @@ import { destinationAtRisk, riskLabels, riskSummary, routeRisk } from '../api/ro
 import { guidance } from './action/presentation'
 import { id } from '../api/validation'
 import { useCitizen } from './useCitizen'
-import { arrivalText, attachmentText, formatDuration, travelModes, travelOption } from './travelOptions'
+import { arrivalText, formatDuration, travelModes, travelOption } from './travelOptions'
 
 const ForecastMap = defineAsyncComponent({
   loader: () => import('../map/ForecastMap.vue'),
@@ -128,10 +130,6 @@ const copy = computed(() => {
   return guidance[state.value]
 })
 
-function openHelp() {
-  dispatch({ type: 'assistance_changed', needed: true })
-}
-
 async function setSteps(visible: boolean) {
   showingSteps.value = visible
   await nextTick()
@@ -222,7 +220,7 @@ watch(showMap, (visible) => { if (!visible) { mapReady.value = false; selectingS
         <small v-else-if="scenario?.scenario_type === 'historical'">{{ tr('Historical replay') }}</small>
       </div>
       <div class="calm-header-actions">
-        <button type="button" class="calm-help" @click="openHelp"><span aria-hidden="true">?</span> {{ tr('Help') }}</button>
+        <ProjectMenu :training="trainingLabel" />
       </div>
     </header>
     <main class="calm-main" :class="{ 'calm-main--navigation': showMap, 'calm-main--route': routeFound && !editingStart,
@@ -230,7 +228,8 @@ watch(showMap, (visible) => { if (!visible) { mapReady.value = false; selectingS
       <section class="calm-card calm-action-card" :data-action-state="state" :data-risk="risk?.level" aria-labelledby="citizen-title">
         <CitizenRouteCard v-if="routeFound && risk && !editingStart" ref="route-card"
           :title="tr(copy.title)"
-          :duration="tr(formatDuration(routeFound.duration_s))" :mode="travelMode" :options="travelChoices"
+          :distance="formatDistance(routeFound.distance_m)" :duration="tr(formatDuration(routeFound.duration_s))"
+          :mode="travelMode" :options="travelChoices"
           :arrival="tr(arrivalText(routeFound.estimated_arrival_time, currentScenario))"
           :attachment="tr(attachmentText(routeFound.origin_attachment_m))" @mode="selectTravelMode"
           :confirming="state === 'evacuating'" :risk-level="risk.level" :risk-reason="primaryReason" :guidance="routeGuidance"
@@ -275,6 +274,8 @@ watch(showMap, (visible) => { if (!visible) { mapReady.value = false; selectingS
                 <p>{{ tr('Destination') }} · {{ tr(routeFound.destination.name) }} · {{ tr(routeFound.destination.verification_status.replaceAll('_', ' ')) }}</p>
                 <p>{{ tr('Departure used for this calculation') }} · {{ formatUtc(routeDeparture) }}</p>
                 <p>{{ tr('Estimated arrival') }} · {{ formatUtc(routeFound.estimated_arrival_time) }}</p>
+                <p v-if="routeFound.duration_s > 0">Average route speed · {{ formatAverageSpeed(routeFound.distance_m, routeFound.duration_s) }}</p>
+                <p>{{ speedAssumptions }}</p>
                 <p>{{ tr('Map orientation uses the initial route segment. The marker shows the route’s starting point.') }}</p>
                 <p v-if="forecast">{{ tr('Forecast version') }} <code>{{ forecast.manifest.forecast_id }}</code> · {{ forecast.manifest.scenario_type }}
                   · {{ tr('created') }} {{ formatUtc(forecast.manifest.created_at) }} · {{ tr('confirmed') }} {{ formatUtc(verifiedAt) }}</p>

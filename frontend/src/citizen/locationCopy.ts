@@ -52,11 +52,7 @@ export const homeCopy = {
   cancel: 'Cancel',
   mapLoading: 'Loading map…',
   mapUnavailable: 'The map could not be loaded.',
-  help: 'Emergency help',
-  call: 'Call 112 in Ukraine',
-  operator: 'Operator sign-in',
   openIncident: 'Open incident',
-  disclaimer: 'Experimental decision-support prototype. Follow official instructions from emergency services.',
 } as const
 
 

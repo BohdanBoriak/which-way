@@ -56,7 +56,7 @@ it('updates and clears a dedicated point layer using the backend coordinates', a
     })
     await wrapper.get('button').trigger('click')
     expect(fakeMap.fitBounds.mock.calls[0]?.[0].toArray()).toEqual([[24.018, 49.02], [24.05, 49.026]])
-    // The bottom edge carries the live-fires note and attribution, so the fit keeps a larger bottom margin.
+    // Keep observations away from the map controls near the bottom edge.
     expect(fakeMap.fitBounds.mock.calls[0]?.[1].padding).toEqual({ top: 84, bottom: 156, left: 96, right: 96 })
     await wrapper.setProps({ observations: undefined })
     expect(setData).toHaveBeenLastCalledWith({ type: 'FeatureCollection', features: [] })
@@ -66,7 +66,7 @@ it('updates and clears a dedicated point layer using the backend coordinates', a
   }
 })
 
-it('loads live hotspots for the visible map area and shows an honest caption', async () => {
+it('loads visible hotspots and emits source information for the menu', async () => {
   vi.useFakeTimers()
   const setData = vi.fn()
   fakeMap.getSource.mockImplementation((id: string) => id === 'live-fire-hotspots' ? { setData } : undefined)
@@ -83,10 +83,10 @@ it('loads live hotspots for the visible map area and shows an honest caption', a
       features: [{ type: 'Feature', geometry: { type: 'Point', coordinates: [24.5, 49.1] },
         properties: { confidence: 'high', frp_mw: 12, observed_at: '2026-11-27T11:00:00Z' } }],
     })
-    const text = wrapper.get('.location-map__live').text()
-    expect(text).toContain('NASA FIRMS VIIRS')
-    expect(text).toContain('No points does not mean no fire.')
-    expect(text).toContain('NASA FIRMS acknowledgement')
+    expect(wrapper.find('.location-map__live').exists()).toBe(false)
+    expect(wrapper.emitted('satellite')?.at(-1)).toEqual([
+      expect.stringContaining('Satellite data updated at'), 'NASA FIRMS acknowledgement',
+    ])
 
     const moveend = fakeMap.on.mock.calls.find(([event]) => event === 'moveend')?.[1] as () => void
     fakeMap.getBounds.mockReturnValue({ getWest: () => 30, getSouth: () => 48, getEast: () => 32, getNorth: () => 50 })
@@ -98,7 +98,7 @@ it('loads live hotspots for the visible map area and shows an honest caption', a
     await vi.advanceTimersByTimeAsync(1)
     expect(liveFires).toHaveBeenCalledTimes(2)
     await vi.advanceTimersByTimeAsync(0)
-    expect(wrapper.get('.location-map__live').text()).toBe('Satellite fire data is unavailable right now.')
+    expect(wrapper.emitted('satellite')?.at(-1)).toEqual(['Satellite fire data is unavailable right now.', undefined])
   } finally {
     wrapper.unmount()
     vi.useRealTimers()

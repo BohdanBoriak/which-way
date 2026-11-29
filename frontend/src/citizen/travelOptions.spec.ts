@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import fixtures from '../../../contracts/examples/api.json?raw'
 import type { RouteOptions, RouteResult, RouteRiskLevel } from '../api/types'
-import { arrivalText, attachmentText, defaultTravelMode, formatDuration, modeSupported, travelOption } from './travelOptions'
+import { attachmentText } from '../shared/routeMetrics'
+import { arrivalText, defaultTravelMode, formatDuration, modeSupported, travelOption } from './travelOptions'
 
 const { cases } = JSON.parse(fixtures)
 const car = { ...cases.route_found.response, travel_mode: 'driving' } as RouteResult

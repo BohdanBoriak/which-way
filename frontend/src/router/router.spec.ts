@@ -82,9 +82,9 @@ describe('app routes', () => {
   it('renders the Citizen Interface at /citizen', async () => {
     const { wrapper } = await renderAt('/citizen')
     expect(wrapper.get('h1').text()).toBe('Your location')
-    expect(wrapper.text()).toContain('Experimental decision-support prototype')
-    expect(wrapper.text()).toContain('Emergency help')
-    expect(wrapper.get('a[href="/operator"]').text()).toBe('Operator sign-in')
+    expect(wrapper.get('.project-menu').text()).toContain('Experimental model')
+    expect(wrapper.get('.project-menu').text()).toContain('Emergency')
+    expect(wrapper.get('a[href="/operator"]').text()).toBe('Operator login')
     expect(wrapper.find('a[href="/demo"]').exists()).toBe(false)
   })
 
@@ -128,9 +128,9 @@ describe('app routes', () => {
 
   it('keeps emergency help available when the incident link is missing', async () => {
     const { wrapper } = await renderAt('/citizen')
-    expect(wrapper.get('button[aria-haspopup="dialog"]').text()).toBe('Help')
-    expect(wrapper.get('dialog').text()).toContain('Emergency help')
-    expect(wrapper.get('dialog a[href="tel:112"]').text()).toContain('Call 112 in Ukraine')
+    await wrapper.get('.project-menu__trigger').trigger('click')
+    expect(wrapper.get('.project-menu__panel').text()).toContain('Emergency')
+    expect(wrapper.get('.project-menu a[href="tel:112"]').text()).toBe('Call 112 in Ukraine')
   })
 
   it('redirects the legacy alert URL', async () => {
