@@ -227,9 +227,22 @@ watch([map, () => props.data, () => props.destination, () => props.visibility &&
     const tag = document.createElement('span')
     tag.className = atRisk ? 'map-destination-tag map-destination-tag--risk' : 'map-destination-tag'
     tag.textContent = atRisk ? destination.name + ' (at risk)' : destination.name
-    const narrow = instance.getContainer().clientWidth < 900
-    markers.push(new Marker({ element: tag, anchor: narrow ? 'bottom' : 'bottom-right', offset: narrow ? [0, -8] : [-4, -4] })
-      .setLngLat(destination.position.coordinates).addTo(instance))
+    const width = instance.getContainer().clientWidth
+    tag.style.maxWidth = `min(17rem, ${width * .6}px)`
+    const position = destination.position.coordinates
+    const marker = new Marker({ element: tag, anchor: 'bottom', offset: [0, -8] })
+      .setLngLat(position).addTo(instance)
+    markers.push(marker)
+    const inset = tag.offsetWidth / 2 + 6
+    const placeLabel = () => {
+      const { x } = instance.project(marker.getLngLat())
+      const center = Math.max(inset, Math.min(width - inset, x))
+      const offset = x >= 0 && x <= width ? Math.round(center - x) : 0
+      if (marker.getOffset().x !== offset) marker.setOffset([offset, -8])
+    }
+    placeLabel()
+    instance.on('move', placeLabel)
+    onCleanup(() => instance.off('move', placeLabel))
   }
   if (!props.dark || props.navigation || roadsHidden) return
   const roads = data?.layers.find((layer) => layer.role === 'road_clock')?.features

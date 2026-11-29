@@ -163,11 +163,12 @@
   .operator-header h1 { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
   .operator-header :is(button, select), .operator-header .operator-exit { padding-inline: .3rem; }
   .operator-header .operator-scenario { flex: 1 1 auto; max-width: none; }
+    .operator-scenario select { font-size: .75rem; }
   .operator-header .operator-mode { display: none; }
   .operator-header :deep(.backend-status[data-status='online']) { display: none; }
   .operator-header .operator-primary, .operator-header .operator-exit { margin-inline-start: 0; }
   .operator-actions { padding-inline: .2rem; }
-  .operator-tool-picker select { width: 5.5rem; }
+    .operator-tool-picker select { width: 5rem; }
 }
 .operator-console :deep(.route-result[data-risk='unsafe']) { border-inline-start: .25rem solid #ec7772; }
 .operator-console :deep(.route-result[data-risk='caution']) { border-inline-start: .25rem solid #e7b459; }
