@@ -419,6 +419,16 @@
   ["officially verified", "офіційно підтверджено"],
   ["demonstration", "демонстраційний"],
   ["Historical wildfire replay", "Відтворення минулої пожежі"],
+  // Citizen home status line and location details.
+  ["Tap the map to place your starting point.", "Торкніться карти, щоб поставити точку старту."],
+  ["Location permission was denied. Choose a point on the map.", "Доступ до місцеположення заборонено. Виберіть точку на карті."],
+  ["Location is unavailable. Choose a point on the map.", "Місцеположення недоступне. Виберіть точку на карті."],
+  ["Choose a point to check nearby wildfire information.", "Виберіть точку, щоб перевірити інформацію про пожежі поблизу."],
+  ["Retry assessment", "Перевірити ще раз"],
+  ["Search radius", "Радіус пошуку"],
+  ["Satellite observations", "Супутникові спостереження"],
+  ["First modeled impact", "Перший змодельований вплив"],
+  ["Navigation", "Навігація"],
   // Live guidance limitations (backend app/live_guidance.py LIMITATIONS and the citizen fallback list).
   ["Experimental decision-support prototype. Follow official emergency instructions.", "Експериментальний прототип підтримки рішень. Дотримуйтеся офіційних інструкцій екстрених служб."],
   ["Current event from live satellite data: a NASA FIRMS hotspot is a heat signal, not a confirmed wildfire or perimeter.", "Поточна подія за актуальними супутниковими даними: точка NASA FIRMS — це тепловий сигнал, а не підтверджена пожежа чи її межа."],
