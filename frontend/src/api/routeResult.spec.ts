@@ -156,13 +156,18 @@ describe('walking contract v0.5: route summary and safe points', () => {
       .toBe('route_found')
   })
 
+  it('accepts a summary whose fire distances the backend omitted (no fire geometry)', () => {
+    const parsed = parseRouteResult({ ...accepted, route_summary: { road_types: summary.road_types } }, request)
+    expect(parsed.status === 'route_found' && parsed.route_summary?.min_distance_to_fire_m).toBeUndefined()
+  })
+
   it.each([
     ['unknown road type', { ...summary, road_types: [{ type: 'motorway', distance_m: 1400 }] }],
     ['duplicate road type', { ...summary, road_types: [{ type: 'path', distance_m: 700 }, { type: 'path', distance_m: 700 }] }],
     ['zero-length entry', { ...summary, road_types: [...summary.road_types, { type: 'steps', distance_m: 0 }] }],
     ['negative length', { ...summary, road_types: [{ type: 'path', distance_m: -1 }] }],
     ['lengths not summing to distance_m', { ...summary, road_types: [{ type: 'path', distance_m: 1300 }] }],
-    ['missing fire distance', { road_types: summary.road_types, destination_distance_to_fire_m: 3100 }],
+    ['null road types', { ...summary, road_types: null }],
     ['negative fire distance', { ...summary, min_distance_to_fire_m: -5 }],
     ['string fire distance', { ...summary, destination_distance_to_fire_m: '3100' }],
     ['non-array road types', { ...summary, road_types: {} }],

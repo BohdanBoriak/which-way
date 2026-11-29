@@ -78,8 +78,8 @@ export type RoadType = 'paved_road' | 'unpaved_road' | 'path' | 'steps'
 // Distances to the "fire": all hazard frames up to the horizon plus active detections. null when the forecast has no hazard geometry.
 export type RouteSummary = {
   road_types: { type: RoadType; distance_m: number }[]
-  min_distance_to_fire_m: number | null
-  destination_distance_to_fire_m: number | null
+  min_distance_to_fire_m?: number | null
+  destination_distance_to_fire_m?: number | null
 }
 
 export type RouteResult = { forecast_id: string; travel_mode?: TravelMode; warnings: string[]; origin_attachment_m?: number; risk?: RouteRisk } &

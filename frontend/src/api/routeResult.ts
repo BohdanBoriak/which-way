@@ -53,7 +53,8 @@ export function validPosition(value: unknown): value is [number, number] {
 
 const destinationKinds = ['named_place', 'safe_point']
 const roadTypes = ['paved_road', 'unpaved_road', 'path', 'steps']
-const fireDistance = (value: unknown) => value === null || nonnegative(value)
+// The backend omits null fields (response_model_exclude_none), so a missing fire distance means "no fire geometry".
+const fireDistance = (value: unknown) => value === undefined || value === null || nonnegative(value)
 
 // Optional, but strict when present: known road types, each listed once with a positive length, summing to the route length.
 function validSummary(value: unknown, distance: number) {

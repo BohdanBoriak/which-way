@@ -134,7 +134,7 @@ describe('route summary text', () => {
     const safe = { ...found, destination: { ...found.destination, kind: 'safe_point' as const, name: 'Safe point · 1.4 km from the fire' } }
     expect(destinationLabel({ ...safe, route_summary: { ...summary, road_types: [], destination_distance_to_fire_m: 1400 } }))
       .toBe('Safe point · 1.4 km from the fire')
-    expect(destinationLabel(safe)).toBe('Safe point · 1.4 km from the fire')
+    expect(destinationLabel({ ...safe, route_summary: undefined })).toBe('Safe point · 1.4 km from the fire')
     expect(destinationLabel({ ...found, route_summary: { ...summary, road_types: [] } })).toBe(found.destination.name)
   })
 })
