@@ -72,6 +72,8 @@
           "speed_m_s": 10,
           "travel_time_s": 45.5,
           "speed_basis": "synthetic",
+          "modes": ["driving", "walking"],
+          "walking_time_s": 379.167,
           "tags": {
             "access": "yes"
           }
@@ -88,6 +90,8 @@
           "speed_m_s": 10,
           "travel_time_s": 45.5,
           "speed_basis": "synthetic",
+          "modes": ["driving", "walking"],
+          "walking_time_s": 379.167,
           "tags": {
             "access": "yes"
           }
@@ -104,6 +108,8 @@
           "speed_m_s": 10,
           "travel_time_s": 86,
           "speed_basis": "synthetic",
+          "modes": ["driving", "walking"],
+          "walking_time_s": 716.667,
           "tags": {
             "access": "yes"
           }

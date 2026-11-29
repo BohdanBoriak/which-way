@@ -2,7 +2,9 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Annotated, Literal
 
-from pydantic import AfterValidator, AwareDatetime, BaseModel, Field, StringConstraints, WithJsonSchema, model_validator
+from pydantic import (
+    AfterValidator, AwareDatetime, BaseModel, Field, StringConstraints, WithJsonSchema, field_serializer, model_validator,
+)
 
 
 EntityId = Annotated[str, StringConstraints(strict=True, pattern=r"^[A-Za-z0-9_-]+$")]
@@ -11,6 +13,7 @@ Longitude = Annotated[float, Field(ge=-180, le=180)]
 Latitude = Annotated[float, Field(ge=-90, le=90)]
 Position = tuple[Longitude, Latitude]
 ScenarioType = Literal["synthetic", "historical", "current"]
+TravelMode = Literal["driving", "walking"]
 
 
 def _utc(value: datetime) -> datetime:
@@ -154,6 +157,20 @@ class RoadEdge(BaseModel):
     speed_basis: Literal["osm_maxspeed", "road_class_assumption", "synthetic"]
     osm_way_id: int | None = None
     tags: dict[str, str] = Field(default_factory=dict)
+    # Travel modes this directed edge carries. The default keeps older bundles and fixtures car-only. For a
+    # walking-only edge speed_m_s and travel_time_s repeat the walking values (they are not car durations).
+    modes: Annotated[frozenset[TravelMode], Field(min_length=1)] = frozenset({"driving"})
+    walking_time_s: Annotated[float, Field(gt=0, allow_inf_nan=False)] | None = None
+
+    @field_serializer("modes")
+    def _sorted_modes(self, modes: frozenset[TravelMode]) -> list[str]:
+        return sorted(modes)
+
+    @model_validator(mode="after")
+    def check_modes(self) -> "RoadEdge":
+        if "walking" in self.modes and self.walking_time_s is None:
+            raise ValueError("walking_time_s is required when the edge carries the walking mode")
+        return self
 
 
 class RoadNetwork(BaseModel):

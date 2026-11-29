@@ -58,8 +58,11 @@ class FakeProvider:
         return self.value
 
 
-def overpass_grid() -> bytes:
-    """A synthetic road grid (tertiary roads every STEP degrees) and three named synthetic places."""
+def overpass_grid(footways: bool = False) -> bytes:
+    """A synthetic road grid (tertiary roads every STEP degrees) and three named synthetic places.
+
+    footways adds a footway along each grid diagonal of the inner area and a forest path between two diagonals.
+    """
     elements, ids = [], {}
     span = range(-9, 10)
     for i in span:
@@ -73,6 +76,10 @@ def overpass_grid() -> bytes:
     for i in span:
         elements.append({"type": "way", "id": way, "nodes": [ids[i, j] for j in span], "tags": {"highway": "tertiary"}})
         way += 1
+    if footways:
+        for k in range(-6, 6):
+            elements.append({"type": "way", "id": 5000 + k, "nodes": [ids[k, k], ids[k + 1, k + 1]], "tags": {"highway": "footway"}})
+            elements.append({"type": "way", "id": 6000 + k, "nodes": [ids[k, -k], ids[k + 1, -k - 1]], "tags": {"highway": "path"}})
     for number, (i, j, kind) in enumerate(((6, 6, "town"), (-6, -5, "village"), (6, -6, "village"))):
         elements.append({
             "type": "node", "id": 900 + number, "lat": LAT + j * STEP + 0.0004, "lon": LON + i * STEP * 1.5 + 0.0004,
@@ -127,6 +134,31 @@ def test_builds_a_valid_current_scenario(tmp_path) -> None:
     assert scenario.name.startswith("Current event · live data")
     assert "Assumptions:" in scenario.description
     assert [call[1] for call in fetch.calls] == [True, False]
+
+
+def test_live_graph_includes_walking_ways_within_budget(monkeypatch) -> None:
+    scenario = LiveScenarioBuilder(FakeFetch(roads=overpass_grid(footways=True))).build((snapshot(),), (LON + 0.01, LAT))
+    edges = scenario.inputs.road_network.edges
+    highways = {edge.tags["highway"] for edge in edges if edge.modes == {"walking"}}
+    assert highways == {"footway", "path"}
+    assert all(edge.walking_time_s is not None for edge in edges if "walking" in edge.modes)
+    driving_nodes = {node for edge in edges if "driving" in edge.modes for node in (edge.from_node_id, edge.to_node_id)}
+    nodes = unique_nodes(scenario.inputs.road_network)
+    for location in (*scenario.demonstration_start_positions, *scenario.evacuation_points):
+        assert nodes.get(location.position.coordinates) in driving_nodes
+    road_source = next(item for item in scenario.inputs.sources if item.source_id.startswith("osm_"))
+    assert not any("walking budget" in item for item in road_source.limitations)
+
+    # Over the walking budget: paths and tracks go first, the car graph is unchanged.
+    monkeypatch.setattr(live_scenarios, "MAX_PEDESTRIAN_EDGES", 30)
+    trimmed = LiveScenarioBuilder(FakeFetch(roads=overpass_grid(footways=True))).build((snapshot(),), (LON + 0.01, LAT))
+    edges = trimmed.inputs.road_network.edges
+    assert {edge.tags["highway"] for edge in edges if edge.modes == {"walking"}} == {"footway"}
+    road_source = next(item for item in trimmed.inputs.sources if item.source_id.startswith("osm_"))
+    assert any("walking budget: path, track, bridleway" in item for item in road_source.limitations)
+    monkeypatch.setattr(live_scenarios, "MAX_PEDESTRIAN_EDGES", 0)
+    bare = LiveScenarioBuilder(FakeFetch(roads=overpass_grid(footways=True))).build((snapshot(),), (LON + 0.01, LAT))
+    assert all("driving" in edge.modes for edge in bare.inputs.road_network.edges)
 
 
 def test_detection_selection_errors() -> None:
