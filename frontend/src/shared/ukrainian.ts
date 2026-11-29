@@ -359,6 +359,7 @@
   ["Route warnings", "Застереження до маршруту"],
   ["Route options", "Параметри маршруту"],
   ["Historical replay: destinations are real places that are not officially verified as safe or open.", "Відтворення минулої події: пункти призначення є реальними місцями, які офіційно не підтверджені як безпечні чи відкриті."],
+  ["Current event from live data: destinations are real places that are not officially verified as safe or open.", "Поточна подія за актуальними даними: пункти призначення є реальними місцями, які офіційно не підтверджені як безпечні чи відкриті."],
   ["The forecast and routes are for a synthetic demonstration.", "Прогноз і маршрути належать до синтетичної демонстрації."],
   ["The known directed access and hazard restrictions rule out a route to the eligible destinations.", "Відомі обмеження руху та загрози виключають маршрут до доступних для вибору пунктів."],
   ["Departure is outside the published forecast horizon.", "Час виїзду поза межами опублікованого прогнозу."],
@@ -418,4 +419,20 @@
   ["officially verified", "офіційно підтверджено"],
   ["demonstration", "демонстраційний"],
   ["Historical wildfire replay", "Відтворення минулої пожежі"],
+  // Citizen home status line and location details.
+  ["Tap the map to place your starting point.", "Торкніться карти, щоб поставити точку старту."],
+  ["Location permission was denied. Choose a point on the map.", "Доступ до місцеположення заборонено. Виберіть точку на карті."],
+  ["Location is unavailable. Choose a point on the map.", "Місцеположення недоступне. Виберіть точку на карті."],
+  ["Choose a point to check nearby wildfire information.", "Виберіть точку, щоб перевірити інформацію про пожежі поблизу."],
+  ["Retry assessment", "Перевірити ще раз"],
+  ["Search radius", "Радіус пошуку"],
+  ["Satellite observations", "Супутникові спостереження"],
+  ["First modeled impact", "Перший змодельований вплив"],
+  ["Navigation", "Навігація"],
+  // Live guidance limitations (backend app/live_guidance.py LIMITATIONS and the citizen fallback list).
+  ["Experimental decision-support prototype. Follow official emergency instructions.", "Експериментальний прототип підтримки рішень. Дотримуйтеся офіційних інструкцій екстрених служб."],
+  ["Current event from live satellite data: a NASA FIRMS hotspot is a heat signal, not a confirmed wildfire or perimeter.", "Поточна подія за актуальними супутниковими даними: точка NASA FIRMS — це тепловий сигнал, а не підтверджена пожежа чи її межа."],
+  ["A NASA FIRMS hotspot is a heat signal, not a confirmed wildfire or perimeter.", "Точка NASA FIRMS — це тепловий сигнал, а не підтверджена пожежа чи її межа."],
+  ["The forecast uses uncalibrated literature spread rates and one model wind value for the whole area.", "Прогноз використовує некалібровані літературні швидкості поширення й одне модельне значення вітру для всієї зони."],
+  ["Destinations are real places that are not verified as safe or open. A route is not a guarantee of safety.", "Пункти призначення — реальні місця, безпечність і доступність яких не перевірено. Маршрут не гарантує безпеки."],
 ])
