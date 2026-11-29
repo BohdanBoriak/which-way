@@ -121,7 +121,7 @@ onBeforeUnmount(clear)
           <option value="custom">{{ tr('Custom coordinates') }}</option>
         </select>
       </label>
-      <small v-if="startId === 'custom'">{{ tr('Custom origins must match a road graph node exactly.') }}</small>
+      <small v-if="startId === 'custom'">{{ tr('Custom origins off the road graph are attached to the nearest usable road node within the configured distance (1.5 km by default).') }}</small>
       <div v-if="startId === 'custom'" class="field-pair">
         <label class="field">{{ tr('Origin longitude') }} <input v-model.number="longitude" type="number" min="-180" max="180" step="any" required /></label>
         <label class="field">{{ tr('Origin latitude') }} <input v-model.number="latitude" type="number" min="-90" max="90" step="any" required /></label>
