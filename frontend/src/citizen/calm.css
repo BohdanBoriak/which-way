@@ -133,4 +133,15 @@
 .calm-provenance[open] summary { margin-bottom: .4rem; }
 .calm-provenance :deep(a) { color: inherit; }
 
+.calm-card .calm-action-content--refusal h1 { font-size: clamp(1.35rem, 3.2vw, 1.95rem); }
+.calm-refusal {
+  display: grid;
+  gap: .25rem;
+  padding: .5rem .65rem;
+  background: #0a1d2b;
+  border-inline-start: .25rem solid #e7b459;
+}
+.calm-refusal strong { color: #f6cf84; }
+.calm-action-card[data-risk='unsafe'] .calm-refusal { border-color: #ec7772; }
+.calm-action-card[data-risk='unsafe'] .calm-refusal strong { color: #ffb0a9; }
 .calm-action-card[data-risk='unsafe'] { border-color: #ec7772; }

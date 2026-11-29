@@ -66,6 +66,8 @@ const routeFound = computed(() => {
 })
 const assessedRoute = computed(() => ['route_available', 'evacuating', 'no_route', 'insufficient_data'].includes(state.value)
   ? route.value : undefined)
+const unavailableRoute = computed(() => assessedRoute.value && assessedRoute.value.status !== 'route_found'
+  ? assessedRoute.value : undefined)
 const risk = computed(() => assessedRoute.value && routeRisk(assessedRoute.value))
 const primaryReason = computed(() => risk.value && assessedRoute.value ? riskSummary(risk.value, assessedRoute.value) : '')
 // Dashed straight line from the chosen point to the attached road node. It is not part of the evaluated route.
@@ -226,11 +228,11 @@ watch(showMap, (visible) => { if (!visible) { mapReady.value = false; selectingS
           <p>{{ tr(copy.description) }}</p>
           <RouterLink class="calm-primary" to="/">{{ tr('Back to your location') }}</RouterLink>
         </div>
-        <div v-else class="calm-action-content">
+        <div v-else class="calm-action-content" :class="{ 'calm-action-content--refusal': unavailableRoute }">
           <h1 v-if="!routeFound || editingStart" id="citizen-title" ref="title" tabindex="-1">{{ tr(editingStart ? 'Change starting point' : copy.title) }}</h1>
-          <p v-if="!routeFound && scenario?.scenario_type === 'historical'" class="calm-training">{{ tr('Recorded data from a past wildfire · model forecast and routes') }}</p>
+          <p v-if="!routeFound && !unavailableRoute && scenario?.scenario_type === 'historical'" class="calm-training">{{ tr('Recorded data from a past wildfire · model forecast and routes') }}</p>
           <p v-if="copy.description && !routeFound && !risk">{{ tr(copy.description) }}</p>
-          <details v-if="scenario && !routeFound && state !== 'assistance_required'" class="calm-provenance">
+          <details v-if="scenario && !routeFound && !unavailableRoute && state !== 'assistance_required'" class="calm-provenance">
             <summary>{{ tr('Where this data comes from') }}</summary>
             <ScenarioProvenance :scenario-type="scenario.scenario_type" :sources="provenanceSources"
               :limitations="forecast?.manifest.limitations" :model="forecast ? forecast.manifest.model : undefined" />
@@ -268,22 +270,14 @@ watch(showMap, (visible) => { if (!visible) { mapReady.value = false; selectingS
               </MapDialog>
             </template>
 
-            <template v-if="risk && assessedRoute?.status !== 'route_found'">
+            <div v-if="unavailableRoute && risk" class="calm-refusal">
               <p><strong>{{ riskLabels[risk.level] }}</strong> · {{ primaryReason }}</p>
               <p>Follow official instructions from emergency services.</p>
-              <details v-if="risk.reasons.length > 1 || risk.reasons[0]?.at">
-                <summary>Details</summary>
-                <ul class="compact-list">
-                  <li v-for="(reason, index) in risk.reasons" :key="index">{{ reason.message }}
-                    <small v-if="reason.at"> · {{ formatUtc(reason.at) }}</small>
-                  </li>
-                </ul>
-              </details>
-            </template>
+            </div>
             <!-- Also rendered next to a found route, so "Change starting point" on the route card can open this dialog. -->
             <template v-if="!currentScenario && (trainingScenario ? Boolean(forecast) : needsRouteInputs || Boolean(routeFound))">
-              <button v-if="!routeFound" class="calm-text-button" type="button" @click="toggleStartOptions">
-                {{ tr('Route options') }}
+              <button v-if="!routeFound" :class="unavailableRoute ? 'calm-primary' : 'calm-text-button'" type="button" @click="toggleStartOptions">
+                {{ unavailableRoute ? 'Change route options' : 'Route options' }}
               </button>
               <MapDialog ref="start-dialog" :title="tr('Route options')">
                 <div class="calm-fields">
@@ -321,18 +315,21 @@ watch(showMap, (visible) => { if (!visible) { mapReady.value = false; selectingS
             <template v-if="needsRouteInputs || (editingStart && routeFound && currentScenario)">
               <p v-if="selectingStart" role="status">{{ tr('Select the starting point on the map.') }}</p>
               <p v-else-if="startPrompt" role="status" class="calm-start-prompt">{{ tr(startPromptText) }}</p>
-              <p v-else-if="manualPosition && (currentScenario || start === 'manual')">{{ tr('Map starting point selected') }}</p>
-              <button v-if="currentScenario && canLocate" class="calm-primary" type="button" :disabled="routing || loading"
-                @click="requestRoute(true)">{{ tr(locating ? 'Confirming location…' : 'Use my location and check route') }}</button>
-              <button v-if="!currentScenario || manualPosition" class="calm-primary" type="button"
+              <p v-else-if="!unavailableRoute && manualPosition && (currentScenario || start === 'manual')">{{ tr('Map starting point selected') }}</p>
+              <button v-if="!unavailableRoute && (!currentScenario || manualPosition)" class="calm-primary" type="button"
                 :disabled="routing || loading || selectingStart" @click="requestRoute()">
                 {{ tr('Find driving route') }}
               </button>
               <button v-if="mapStartAvailable && mapReady" ref="choose-start" type="button" :aria-pressed="selectingStart"
+                :class="{ 'calm-primary': currentScenario && !selectingStart && (unavailableRoute || (!canLocate && !manualPosition)) }"
                 @click="selectingStart = !selectingStart">
-                {{ tr(selectingStart ? 'Cancel' : 'Choose start on map') }}
+                {{ selectingStart ? 'Cancel' : unavailableRoute ? 'Choose another start on map' : 'Choose start on map' }}
               </button>
-              <p><small>{{ tr('Driving only. Follow official instructions from emergency services.') }}</small></p>
+              <button v-if="currentScenario && canLocate && !selectingStart" type="button" :disabled="routing || loading"
+                :class="{ 'calm-primary': unavailableRoute ? !mapReady : !manualPosition }"
+                @click="requestRoute(true)">
+                {{ locating ? 'Confirming location…' : 'Use my location' }}
+              </button>
             </template>
             <StatusMessage :loading="routing" :error="routeError" />
 
@@ -340,9 +337,18 @@ watch(showMap, (visible) => { if (!visible) { mapReady.value = false; selectingS
               type="button" :disabled="loading" @click="refresh">{{ tr(loadError ? 'Retry incident' : 'Refresh incident') }}</button>
           </template>
           <button v-if="incident && !routeFound" class="calm-text-button" type="button" @click="incidentDetails?.open()">
-            {{ tr('Incident details') }}
+            {{ unavailableRoute ? 'Details' : 'Incident details' }}
           </button>
-          <MapDialog v-if="incident && !routeFound" ref="incident-details" :title="tr('Incident details')">
+          <MapDialog v-if="incident && !routeFound" ref="incident-details"
+            :title="unavailableRoute ? 'Route and incident details' : 'Incident details'">
+            <details v-if="unavailableRoute && risk?.reasons.length">
+              <summary>Route assessment</summary>
+              <ul class="compact-list">
+                <li v-for="(reason, index) in risk.reasons" :key="index">{{ reason.message }}
+                  <small v-if="reason.at"> · {{ formatUtc(reason.at) }}</small>
+                </li>
+              </ul>
+            </details>
             <p>{{ tr('Incident') }} <code>{{ incident.incident_id }}</code> · {{ incident.status }}</p>
             <p v-if="scenario">{{ scenario.name }}</p>
             <ScenarioProvenance v-if="scenario" :scenario-type="scenario.scenario_type" :sources="provenanceSources"
@@ -359,7 +365,7 @@ watch(showMap, (visible) => { if (!visible) { mapReady.value = false; selectingS
               <p v-else>{{ tr('No example starting points available.') }}</p>
             </template>
           </MapDialog>
-          <div v-if="!mockMode && !routeFound" class="calm-meta"><ModeStatus @retry="refresh" /></div>
+          <div v-if="!mockMode && !routeFound && !unavailableRoute" class="calm-meta"><ModeStatus @retry="refresh" /></div>
         </div>
         <button v-if="editingStart && routeFound" class="calm-text-button" type="button" @click="toggleStartOptions">{{ tr('Cancel') }}</button>
       </section>

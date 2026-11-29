@@ -31,7 +31,7 @@ const roleNames = {
     <dl class="metadata">
       <dt>Reference time</dt><dd>{{ formatUtc(manifest.forecast_reference_time) }}</dd>
       <dt>Created</dt><dd>{{ formatUtc(manifest.created_at) }}</dd>
-      <template v-if="manifest.model">
+      <template v-if="operator && manifest.model">
         <dt>Model</dt><dd>{{ manifest.model.name }} {{ manifest.model.version }}</dd>
       </template>
     </dl>
@@ -41,22 +41,24 @@ const roleNames = {
       <input v-model.number="offset" type="range" min="0" :max="manifest.forecast_horizon_s" :step="manifest.forecast_step_s" />
     </label>
     <p v-if="!hazard?.features.some(({ properties }) => properties.offset_s === offset)" role="status">
-      The selected forecast frame has no published hazard geometry. Hazard coverage is unavailable for this time.
+      Hazard coverage is unavailable at this time.
     </p>
-    <details open>
-      <summary>{{ tr('Layers and data freshness') }}</summary>
+    <details :open="operator">
+      <summary>{{ operator ? 'Layers and data freshness' : 'Map data' }}</summary>
       <ul class="compact-list">
         <li v-for="layer in displayedLayers" :key="layer.id">{{ layer.title }} · {{ layer.provenance.join(', ') }}</li>
         <li v-for="role in missingRoles" :key="role">{{ roleNames[role] }} unavailable</li>
       </ul>
-      <ul class="compact-list">
+      <ul v-if="operator" class="compact-list">
         <li v-for="source in manifest.sources" :key="source.source_id">
           <strong>{{ source.name }}</strong> · {{ source.provenance }} · {{ source.dataset_reference }}<br />
           Observed {{ formatUtc(source.observed_at) }}<br />
           Received {{ formatUtc(source.received_at) }}
         </li>
       </ul>
-      <p v-for="limitation in manifest.limitations" :key="limitation">{{ limitation }}</p>
+      <template v-if="operator">
+        <p v-for="limitation in manifest.limitations" :key="limitation">{{ limitation }}</p>
+      </template>
     </details>
     <details>
       <summary>{{ tr('Map legend') }}</summary>

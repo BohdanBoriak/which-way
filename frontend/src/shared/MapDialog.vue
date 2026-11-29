@@ -14,25 +14,35 @@ defineExpose({ open: () => dialog.value?.showModal(), close: () => dialog.value?
       <h2 :id="heading">{{ title }}</h2>
       <form method="dialog"><button type="submit">{{ tr('Close') }}</button></form>
     </header>
-    <slot />
+    <div class="map-dialog__body"><slot /></div>
   </dialog>
 </template>
 
 <style scoped>
 .map-dialog {
+  --color-text: #f3f8fc;
+  --color-text-muted: #bdcfde;
+  --color-surface: #0b202d;
+  --color-surface-muted: #102735;
+  --color-border: #527082;
+  --color-accent: #91d7c1;
+  --color-danger: #ffb0a9;
   color-scheme: dark;
   width: min(32rem, calc(100% - 1.5rem));
   max-height: calc(100dvh - 2rem);
-  overflow: auto;
-  padding: 1rem;
-  color: #f3f8fc;
-  background: #102735;
-  border: 1px solid #527082;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  padding: 0;
+  color: var(--color-text);
+  background: var(--color-surface-muted);
+  border: 1px solid var(--color-border);
   border-radius: 1rem;
 }
+.map-dialog[open] { display: grid; grid-template-rows: auto minmax(0, 1fr); }
 .map-dialog::backdrop { background: #03101a9c; }
-.map-dialog header { display: flex; align-items: center; justify-content: space-between; gap: .7rem; margin-bottom: .75rem; }
-.map-dialog h2 { margin: 0; }
-.map-dialog button { min-height: 44px; padding: .35rem .7rem; font: inherit; color: inherit; background: #10202e; border: 1px solid #527082; border-radius: .55rem; cursor: pointer; }
+.map-dialog header { display: flex; align-items: center; justify-content: space-between; gap: .7rem; padding: .65rem .9rem; border-bottom: 1px solid var(--color-border); }
+.map-dialog header h2 { margin: 0; font-size: clamp(1.05rem, 3vw, 1.3rem); }
+.map-dialog__body { min-width: 0; min-height: 0; overflow: auto; overscroll-behavior: contain; padding: .75rem .9rem 1rem; }
+.map-dialog button { min-height: 44px; padding: .35rem .7rem; font: inherit; color: inherit; background: var(--color-surface); border: 1px solid var(--color-border); border-radius: .55rem; cursor: pointer; }
 .map-dialog :deep(a) { color: #60f7d1; }
 </style>

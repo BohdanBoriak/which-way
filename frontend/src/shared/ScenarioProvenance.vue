@@ -47,6 +47,7 @@ const link = (value: string) => /^https:\/\//.test(value) ? value : undefined
             <a v-if="link(source.dataset_reference)" :href="link(source.dataset_reference)" target="_blank" rel="noopener">{{ source.dataset_reference }}</a>
             <template v-else>{{ source.dataset_reference }}</template>
             <template v-if="source.observed_at"> · {{ tr('observed') }} {{ formatUtc(source.observed_at) }}</template>
+            <template v-if="source.received_at"> · {{ tr('received') }} {{ formatUtc(source.received_at) }}</template>
           </small>
         </li>
       </ul>

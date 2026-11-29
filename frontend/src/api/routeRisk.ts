@@ -22,8 +22,10 @@ const shortReasons: Record<string, string> = {
   destination_unknown_coverage: 'Fire exposure at the destination is unknown.',
   near_active_detection: 'The route passes near a satellite fire detection.',
   access_leg_unevaluated: 'The leg to the nearest road was not evaluated.',
-  no_safe_route: 'No route meets the modeled constraints.',
+  no_safe_route: 'Modeled fire reaches every available destination too soon.',
+  no_route: 'Road access and fire restrictions rule out a route.',
   outside_forecast: 'The route falls outside the forecast window.',
+  origin_outside_road_network: 'The starting point is too far from mapped roads.',
   unclassified: 'A route was found. Check the forecast limits.',
 }
 
@@ -79,7 +81,10 @@ export function riskSummary(risk: RouteRisk, route: RouteResult) {
   if (risk.level === 'safe') return ''
   const reason = risk.reasons.reduce<RouteRiskReason | undefined>((primary, item) =>
     !primary || severityRank[item.severity] > severityRank[primary.severity] ? item : primary, undefined)
-  if (route.status !== 'route_found') return reason?.message ?? route.reason
+  if (route.status !== 'route_found') {
+    const short = reason && route.risk ? shortReasons[reason.code] : undefined
+    return short ?? reason?.message ?? route.reason
+  }
   return reason ? shortReasons[reason.code] ?? reason.message : 'Check the route details before continuing.'
 }
 
