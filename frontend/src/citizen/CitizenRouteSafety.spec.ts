@@ -81,7 +81,7 @@ it('keeps an unsafe route visible in Steps but never starts it', async () => {
   expect(risk.text()).toContain('The destination may be reached by the modeled fire.')
   const start = wrapper.get('button.route-cta')
   expect(start.attributes('disabled')).toBeDefined()
-  expect(wrapper.get('#route-blocked').text()).toContain('Not recommended: The destination may be reached by the modeled fire.')
+  expect(wrapper.get('#route-blocked').text()).toContain('Not recommended: the destination may be reached by the modeled fire.')
   await start.trigger('click')
   expect(dispatch).not.toHaveBeenCalledWith({ type: 'evacuation_started' })
   expect(wrapper.findAll('button').filter((button) => button.text() === 'Confirm arrival')).toHaveLength(0)

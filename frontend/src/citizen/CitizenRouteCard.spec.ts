@@ -79,7 +79,7 @@ describe('citizen route card · risk in guidance', () => {
     expect(start.text()).toBe('Start route')
     expect(start.attributes('disabled')).toBeDefined()
     expect(wrapper.get('#route-blocked').text())
-      .toBe('Not recommended: The destination may be reached by the modeled fire. Follow official instructions.')
+      .toBe('Not recommended: the destination may be reached by the modeled fire. Follow official instructions.')
     await start.trigger('click')
     expect(wrapper.emitted('begin')).toBeUndefined()
   })

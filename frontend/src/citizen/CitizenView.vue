@@ -118,7 +118,10 @@ const routeGuidance = computed(() => showingSteps.value && routeFound.value ? [
     tr('Walk to {destination} along the dotted route on the map.', { destination: tr(safePoint.value ? 'the safe point' : routeDestination.value!.name) }),
     tr('Keep to paths and roads away from smoke; walking times are estimates.'),
   ] : [tr('Follow the highlighted driving route on the map.')]),
-  tr('Confirm arrival at {destination}.', { destination: tr(safePoint.value ? 'the safe point' : routeDestination.value!.name) }),
+  // An unsafe route is shown for review only and cannot be started, so it has no arrival step.
+  ...(risk.value?.level === 'unsafe' ? [] : [
+    tr('Confirm arrival at {destination}.', { destination: tr(safePoint.value ? 'the safe point' : routeDestination.value!.name) }),
+  ]),
 ] : undefined)
 const arrived = computed(() => state.value === 'arrived')
 const copy = computed(() => {

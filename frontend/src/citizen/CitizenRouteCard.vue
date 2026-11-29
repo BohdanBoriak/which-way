@@ -23,7 +23,8 @@ defineProps<{
   verification?: string
 }>()
 const blockedText = (reason: string) =>
-  reason ? `Not recommended: ${reason.replace(/\.$/, '')}. Follow official instructions.` : 'Not recommended. Follow official instructions.'
+  reason ? `Not recommended: ${reason.charAt(0).toLowerCase()}${reason.slice(1).replace(/\.$/, '')}. Follow official instructions.`
+    : 'Not recommended. Follow official instructions.'
 defineEmits<{ steps: []; closeSteps: []; begin: []; arrival: []; start: []; details: []; mode: [mode: TravelMode] }>()
 const heading = useTemplateRef('heading')
 defineExpose({ focusHeading: () => heading.value?.focus({ preventScroll: true }) })
