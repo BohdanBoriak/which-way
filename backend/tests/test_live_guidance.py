@@ -128,3 +128,118 @@ def test_threat_radius_setting_is_validated(monkeypatch) -> None:
         threat_radius_m()
     monkeypatch.setenv("WHICH_WAY_LIVE_GUIDANCE_THREAT_RADIUS_M", "2500")
     assert threat_radius_m() == 2500
+
+
+class _Status:
+    def __init__(self, status):
+        self.status = status
+
+
+class _Accepted:
+    def __init__(self, forecast_id):
+        self.forecast_id = forecast_id
+
+
+class _Incident:
+    def __init__(self, incident_id):
+        self.incident_id = incident_id
+
+
+class _SlowWorld:
+    """In-memory registry, store and orchestrator. The first forecast keeps running; later ones complete."""
+
+    def __init__(self, scenario, build_error=None):
+        self.scenario = scenario
+        self.build_error = build_error
+        self.scenes = {}
+        self.builds = 0
+        self.started = []
+
+    def build(self, snapshots, position, **kwargs):
+        self.builds += 1
+        if self.build_error is not None:
+            raise self.build_error
+        return self.scenario
+
+    def register(self, scenario):
+        pass  # not in the catalog, so a later request cannot reuse it and builds its own
+
+    def create(self, scenario_id):
+        return _Incident(f"incident_{len(self.started)}")
+
+    def list_active(self):
+        return []
+
+    def enqueue(self, incident_id, scenario, command):
+        self.started.append(f"forecast_{len(self.started)}")
+        return _Accepted(self.started[-1])
+
+    def status(self, forecast_id):
+        return _Status("running" if forecast_id == "forecast_0" else "completed")
+
+
+def _service(world, budget_s):
+    from app.live_guidance import LiveGuidanceService
+    return LiveGuidanceService(
+        provider=FakeProvider(), builder=world, registry=world, scenes=world.scenes, store=world,
+        orchestrator=world, window=lambda forecast_id: None, radius_m=50000, max_builds_per_hour=20,
+        threat_radius=3000, budget_s=budget_s,
+    )
+
+
+def test_polling_a_running_forecast_does_not_block_other_builds() -> None:
+    """The build lock must not be held while a started forecast is polled until the request deadline."""
+    import asyncio
+    import time
+    provider = FakeProvider()
+    scenario = LiveScenarioBuilder(FakeFetch()).build(provider.snapshots(), (LON, LAT), include_position=True)
+    world = _SlowWorld(scenario)
+    service = _service(world, budget_s=3.0)
+
+    async def both():
+        first = asyncio.create_task(service.guide((LON, LAT)))
+        await asyncio.sleep(0.2)  # the first request has started its forecast and is polling it
+        started = time.monotonic()
+        second = await service.guide((LON + 0.001, LAT))
+        waited = time.monotonic() - started
+        return await first, second, waited
+
+    first, second, waited = asyncio.run(both())
+    assert first.status == "pending" and second.status == "ready", (first, second)
+    assert waited < 1.5, waited
+    assert world.builds == 2
+
+
+def test_an_unexpected_build_failure_is_an_explicit_unavailable_result() -> None:
+    import asyncio
+    world = _SlowWorld(None, build_error=KeyError("lon"))
+    result = asyncio.run(_service(world, budget_s=1.0).guide((LON, LAT)))
+    assert result.status == "unavailable" and result.incident_id is None and result.hotspot is not None
+    assert world.builds == 1
+
+
+def test_widened_bounds_do_not_reveal_the_exact_position() -> None:
+    """A widened area is public (scenario list, manifest); its edges must not be the position plus a fixed margin."""
+    from app.live_scenarios import INCLUDE_MARGIN_M
+    anchor = hotspots()[0]
+    user = (LON + 0.1234567, LAT + 0.0876543)
+    bounds, _, _ = scenario_bounds(anchor, user)
+    west, south, east, north = bounds
+    assert west < user[0] < east and south < user[1] < north
+    exact_north = user[1] + INCLUDE_MARGIN_M / 110_574.0
+    assert abs(north - exact_north) > 1e-4
+    assert round(north / 0.02) * 0.02 == pytest.approx(north, abs=1e-6)
+
+
+def test_completed_forecasts_leave_the_inflight_set() -> None:
+    """A completed forecast is found through its active incident; keeping it would re-verify it on every request."""
+    import asyncio
+    provider = FakeProvider()
+    scenario = LiveScenarioBuilder(FakeFetch()).build(provider.snapshots(), (LON, LAT), include_position=True)
+    world = _SlowWorld(scenario)
+    world.status = lambda forecast_id: _Status("completed")
+    service = _service(world, budget_s=1.0)
+    service.scenes[scenario.inputs.scenario_id] = scenario
+    service.inflight.add((scenario.inputs.scenario_id, "incident_x", "forecast_x"))
+    assert service._reusable((LON, LAT), (LON, LAT)) is None
+    assert service.inflight == set()

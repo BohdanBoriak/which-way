@@ -155,10 +155,11 @@ class LiveGuidanceService:
         for scenario_id, incident_id, forecast_id in list(self.inflight):
             scenario = self.scenes.get(scenario_id)
             status = self.orchestrator.status(forecast_id)
-            if scenario is None or status is None or status.status not in ("pending", "running", "completed"):
+            # A completed forecast is reachable through its active incident above; a failed one is not reusable.
+            if scenario is None or status is None or status.status not in ("pending", "running"):
                 self.inflight.discard((scenario_id, incident_id, forecast_id))
                 continue
-            if self._covers(scenario, position, hotspot) and status.status != "completed":
+            if self._covers(scenario, position, hotspot):
                 pending = {"status": "pending", "scenario_id": scenario_id, "incident_id": incident_id, "forecast_id": forecast_id}
         return pending
 
@@ -206,45 +207,59 @@ class LiveGuidanceService:
             await asyncio.wait_for(self.lock.acquire(), max(0.1, deadline - time.monotonic()))
         except TimeoutError:
             return self._result("unavailable", "busy", **context)
+        # The lock covers only the reuse check, the build and the forecast start; polling happens after release so a
+        # running forecast does not hold up other areas until this request's deadline.
         try:
             found = await run_in_threadpool(self._reusable, position, spot)
             if found is not None:
-                return await self._finish(found, context, deadline, reused=True)
-            if not self._allow_build():
-                return self._result("unavailable", "build_limit", **context)
-            try:
-                scenario = await run_in_threadpool(
-                    self.builder.build, snapshots, position, radius_m=self.radius_m, include_position=True,
-                )
-                await run_in_threadpool(self.registry.register, scenario)
-            except LiveScenarioError as error:
-                if error.code == "live_area_too_large":
-                    raise
-                reason = error.code if error.code in GuidanceReason.__args__ else "provider_unavailable"
-                return self._result("unavailable", reason, **context)
-            except (ValidationError, ValueError) as error:
-                logger.warning("Live guidance inputs failed validation: %s", error)
-                return self._result("unavailable", "invalid_live_inputs", **context)
-            inputs = scenario.inputs
-            seed = inputs.observations[0]  # newest acquisition first
-            incident = await run_in_threadpool(self.store.create, inputs.scenario_id)
-            command = StartForecast(
-                initial_observation=CatalogObservation(
-                    kind="catalog_observation", source_id=seed.source_id, observation_id=seed.observation_id,
-                ),
-                forecast_reference_time=inputs.forecast_reference_time, forecast_horizon_s=HORIZON_S, forecast_step_s=STEP_S,
-            )
-            try:
-                accepted = await run_in_threadpool(self.orchestrator.enqueue, incident.incident_id, scenario, command)
-            except Exception as error:  # noqa: BLE001 - a worker failure is an explicit unavailable result
-                logger.warning("Live guidance could not start a forecast: %s", type(error).__name__)
-                return self._result("unavailable", "forecast_worker_unavailable", **context)
-            started = {"status": "pending", "scenario_id": inputs.scenario_id, "incident_id": incident.incident_id,
-                       "forecast_id": accepted.forecast_id}
-            self.inflight.add((inputs.scenario_id, incident.incident_id, accepted.forecast_id))
-            return await self._finish(started, context, deadline, reused=False)
+                reused = True
+            else:
+                reused = False
+                found = await self._build_locked(snapshots, position, context)
+                if isinstance(found, LiveGuidance):
+                    return found
         finally:
             self.lock.release()
+        return await self._finish(found, context, deadline, reused=reused)
+
+    async def _build_locked(self, snapshots, position, context: dict) -> dict | LiveGuidance:
+        """Build, register and start a forecast (caller holds the lock). Returns the pending ids or an outcome."""
+        if not self._allow_build():
+            return self._result("unavailable", "build_limit", **context)
+        try:
+            scenario = await run_in_threadpool(
+                self.builder.build, snapshots, position, radius_m=self.radius_m, include_position=True,
+            )
+            await run_in_threadpool(self.registry.register, scenario)
+        except LiveScenarioError as error:
+            if error.code == "live_area_too_large":
+                raise
+            reason = error.code if error.code in GuidanceReason.__args__ else "provider_unavailable"
+            return self._result("unavailable", reason, **context)
+        except (ValidationError, ValueError) as error:
+            # Only the type: validation messages can quote input values derived from the position.
+            logger.warning("Live guidance inputs failed validation: %s", type(error).__name__)
+            return self._result("unavailable", "invalid_live_inputs", **context)
+        except Exception as error:  # noqa: BLE001 - an unexpected build failure is an explicit unavailable result
+            logger.warning("Live guidance could not build a live scenario: %s", type(error).__name__)
+            return self._result("unavailable", "invalid_live_inputs", **context)
+        inputs = scenario.inputs
+        seed = inputs.observations[0]  # newest acquisition first
+        command = StartForecast(
+            initial_observation=CatalogObservation(
+                kind="catalog_observation", source_id=seed.source_id, observation_id=seed.observation_id,
+            ),
+            forecast_reference_time=inputs.forecast_reference_time, forecast_horizon_s=HORIZON_S, forecast_step_s=STEP_S,
+        )
+        try:
+            incident = await run_in_threadpool(self.store.create, inputs.scenario_id)
+            accepted = await run_in_threadpool(self.orchestrator.enqueue, incident.incident_id, scenario, command)
+        except Exception as error:  # noqa: BLE001 - a worker failure is an explicit unavailable result
+            logger.warning("Live guidance could not start a forecast: %s", type(error).__name__)
+            return self._result("unavailable", "forecast_worker_unavailable", **context)
+        self.inflight.add((inputs.scenario_id, incident.incident_id, accepted.forecast_id))
+        return {"status": "pending", "scenario_id": inputs.scenario_id, "incident_id": incident.incident_id,
+                "forecast_id": accepted.forecast_id}
 
     async def _finish(self, found: dict, context: dict, deadline: float, *, reused: bool) -> LiveGuidance:
         """Wait until deadline for a pending forecast; report pending with its ids when it is still running."""

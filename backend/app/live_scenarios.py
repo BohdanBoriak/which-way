@@ -50,6 +50,8 @@ MAX_CLUSTER = 200
 HALF_SIDE_M = 8000.0
 # Live guidance widens the area to include the requester's point with this margin, up to MAX_SIDE_M per side.
 INCLUDE_MARGIN_M = 3000.0
+# The included point's box snaps outward to this grid (about 2 km) so public bounds do not reveal the exact point.
+INCLUDE_GRID_DEG = 0.02
 MAX_SIDE_M = 40000.0
 MAX_GRID_SIDE_CELLS = 240
 MAX_OBSERVATION_AGE = timedelta(hours=24)
@@ -190,9 +192,14 @@ def scenario_bounds(
     if include is not None:
         mlat = INCLUDE_MARGIN_M / 110_574.0
         mlon = INCLUDE_MARGIN_M / (111_320.0 * max(math.cos(math.radians(include[1])), 0.05))
+        # The bounds are public (scenario list, manifest): snap the point's box outward to a coarse grid so an edge is
+        # never the exact position plus the margin.
+        grid = INCLUDE_GRID_DEG
         wide = (
-            min(wide[0], include[0] - mlon), min(wide[1], include[1] - mlat),
-            max(wide[2], include[0] + mlon), max(wide[3], include[1] + mlat),
+            min(wide[0], math.floor((include[0] - mlon) / grid) * grid),
+            min(wide[1], math.floor((include[1] - mlat) / grid) * grid),
+            max(wide[2], math.ceil((include[0] + mlon) / grid) * grid),
+            max(wide[3], math.ceil((include[1] + mlat) / grid) * grid),
         )
         width = _metres((wide[0], (wide[1] + wide[3]) / 2), (wide[2], (wide[1] + wide[3]) / 2))
         height = _metres((wide[0], wide[1]), (wide[0], wide[3]))
