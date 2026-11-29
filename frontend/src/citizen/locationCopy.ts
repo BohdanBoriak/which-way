@@ -14,7 +14,7 @@ export const assessmentCopy: Record<LocationAssessment['status'] | 'waiting' | '
   checking: { title: 'Checking your location', description: 'Checking the available data for the selected location.' },
   active_hazard: { title: 'Modeled wildfire hazard', description: 'Open the incident to review the published forecast and route options.' },
   nearby_observations: {
-    title: 'Nearby satellite thermal anomalies',
+    title: 'Satellite heat detections nearby',
     description: 'Thermal anomalies can have several causes. Follow official local guidance for confirmed wildfire information.',
   },
   insufficient_coverage: {
@@ -52,7 +52,11 @@ export const homeCopy = {
   cancel: 'Cancel',
   mapLoading: 'Loading map…',
   mapUnavailable: 'The map could not be loaded.',
-  openIncident: 'Open incident',
+  openIncident: 'View incident map',
+  enterCoordinates: 'Enter coordinates',
+  chooseInstead: 'Choose a point on the map.',
+  enterInstead: 'Enter coordinates instead.',
+  mapFailedHint: 'The map cannot be shown in this browser. Use your location or enter coordinates.',
 } as const
 
 

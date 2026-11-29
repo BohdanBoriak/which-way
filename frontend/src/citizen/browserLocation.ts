@@ -47,3 +47,25 @@ export function readBrowserLocation(
     }, options)
   })
 }
+
+export type ManualCoordinatesResult =
+  | { ok: true; position: Position }
+  | { ok: false; field: 'latitude' | 'longitude'; message: string }
+
+function coordinate(text: string, limit: number) {
+  const value = text.trim().replace(/\s+/g, '').replace(',', '.')
+  if (!/^[+-]?(\d+(\.\d*)?|\.\d+)$/.test(value)) return undefined
+  const number = Number(value)
+  return Number.isFinite(number) && Math.abs(number) <= limit ? number : undefined
+}
+
+/** Validate typed decimal degrees (a comma decimal separator is accepted) for the no-map fallback. */
+export function parseManualCoordinates(latitude: string, longitude: string): ManualCoordinatesResult {
+  const lat = coordinate(latitude, 90)
+  if (lat === undefined) return { ok: false, field: 'latitude', message: 'Enter a latitude between -90 and 90, for example 50.4501.' }
+  const lon = coordinate(longitude, 180)
+  if (lon === undefined) return { ok: false, field: 'longitude', message: 'Enter a longitude between -180 and 180, for example 30.5234.' }
+  const position: Position = [lon, lat]
+  return validPosition(position) ? { ok: true, position }
+    : { ok: false, field: 'latitude', message: 'These coordinates are not valid.' }
+}

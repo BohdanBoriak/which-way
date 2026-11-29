@@ -11,17 +11,24 @@ import {
 } from './browserLocation'
 import { assessLocation, type LocationAssessment } from './locationAssessment'
 import LiveGuidanceAction from './LiveGuidanceAction.vue'
+import ManualCoordinates from './ManualCoordinates.vue'
 import { THREAT_RADIUS_M, withinThreatRadius } from './liveGuidance'
 import { guidanceText } from './liveGuidanceCopy'
 import { assessmentCopy, assessmentReasons, homeCopy, locationIssues, observationCopy } from './locationCopy'
 
 const notice = (text: string) => defineComponent({ render: () => h('p', { role: 'status' }, tr(text)) })
+// No map at all (map code failed to load, no WebGL, or even the background style failed): offer typed coordinates.
+const mapFailed = ref(false)
 const LocationMap = defineAsyncComponent({
-  loader: () => import('../map/LocationMap.vue'),
+  loader: () => import('../map/LocationMap.vue').catch((error: unknown) => {
+    mapFailed.value = true
+    throw error
+  }),
   loadingComponent: notice(homeCopy.mapLoading),
   delay: 0,
   errorComponent: notice(homeCopy.mapUnavailable),
 })
+const enteringCoordinates = ref(false)
 const location = ref<LocationSelection>()
 const locating = ref(false)
 const refinement = ref(false)
@@ -38,8 +45,10 @@ const mapStatus = computed(() => {
   if (selecting.value) return 'Tap the map to place your starting point.'
   if (locating.value) return refinement.value ? homeCopy.refining : homeCopy.obtaining
   if (assessment.value) return status.value.title
-  if (issue.value === 'permission_denied') return 'Location permission was denied. Choose a point on the map.'
-  if (issue.value) return 'Location is unavailable. Choose a point on the map.'
+  const fallback = mapFailed.value ? homeCopy.enterInstead : homeCopy.chooseInstead
+  if (issue.value === 'permission_denied') return `Location permission was denied. ${fallback}`
+  if (issue.value) return `Location is unavailable. ${fallback}`
+  if (mapFailed.value && !location.value) return homeCopy.mapFailedHint
   return ''
 })
 const activeHazard = computed(() => assessment.value?.status === 'active_hazard' ? assessment.value : undefined)
@@ -113,6 +122,7 @@ function select(coordinates: Position) {
   locating.value = false
   selecting.value = false
   issue.value = undefined
+  enteringCoordinates.value = false
   location.value = { coordinates, source: 'manual', timestamp: Date.now() }
 }
 
@@ -143,8 +153,9 @@ onMounted(async () => {
   try {
     const permission = await navigator.permissions.query({ name: 'geolocation' })
     if (!mounted || request || selecting.value) return
+    // Never trigger the browser prompt on load: only a position the user already allowed is read automatically.
     if (permission.state === 'denied') issue.value = 'permission_denied'
-    else void locate()
+    else if (permission.state === 'granted') void locate()
   } catch {
     // Browsers that do not expose the permission state can still request it from the button.
   }
@@ -164,7 +175,7 @@ onBeforeUnmount(() => {
     <main class="citizen-home__main">
       <div class="citizen-home__map">
         <LocationMap :location="location" :observations="nearby?.observations" :selecting="selecting"
-          @ready="mapReady = true" @selected="select" @satellite="updateSatellite" />
+          @ready="mapReady = true" @unavailable="mapFailed = true" @selected="select" @satellite="updateSatellite" />
       </div>
       <section aria-labelledby="location-title" class="citizen-home__panel">
         <h1 id="location-title">{{ tr(homeCopy.locationTitle) }}</h1>
@@ -173,10 +184,15 @@ onBeforeUnmount(() => {
           <button type="button" class="citizen-home__primary" :disabled="locating" @click="locate">
             {{ tr(location?.source === 'geolocation' ? homeCopy.refreshLocation : homeCopy.locationAction) }}
           </button>
-          <button type="button" :disabled="!mapReady" @click="toggleSelection">
+          <button v-if="mapFailed && !mapReady" type="button" :aria-expanded="enteringCoordinates"
+            @click="enteringCoordinates = !enteringCoordinates">
+            {{ tr(enteringCoordinates ? homeCopy.cancel : homeCopy.enterCoordinates) }}
+          </button>
+          <button v-else type="button" :disabled="!mapReady" @click="toggleSelection">
             {{ tr(selecting ? homeCopy.cancel : homeCopy.chooseMap) }}
           </button>
         </div>
+        <ManualCoordinates v-if="enteringCoordinates && mapFailed && !mapReady" @selected="select" />
         <LiveGuidanceAction v-if="location && (nearbyThreat || activeHazard)" :position="location.coordinates"
           :incident-id="activeHazard?.incidentId" />
         <p v-else-if="noThreatNote" class="citizen-home__no-threat" role="status">{{ noThreatNote }}</p>

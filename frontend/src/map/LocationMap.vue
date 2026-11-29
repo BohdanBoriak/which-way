@@ -16,7 +16,7 @@ import MapView from './MapView.vue'
 
 const props = defineProps<{ location?: LocationSelection; selecting: boolean; observations?: readonly ThermalObservation[] }>()
 const emit = defineEmits<{
-  ready: []; selected: [coordinates: Position]; satellite: [status: string, attribution?: string]
+  ready: []; unavailable: []; selected: [coordinates: Position]; satellite: [status: string, attribution?: string]
 }>()
 const map = shallowRef<MapLibreMap>()
 const source = 'citizen-position'
@@ -150,7 +150,7 @@ watch([map, () => props.location], ([instance, location]) => {
 
 <template>
   <div class="location-map" :class="{ 'location-map--selecting': selecting }">
-    <MapView :label="tr(homeCopy.mapLabel)" dark @ready="ready" />
+    <MapView :label="tr(homeCopy.mapLabel)" dark @ready="ready" @failed="emit('unavailable')" />
     <button v-if="selecting && map" type="button" class="location-map__control" @click="selectCenter">{{ tr(homeCopy.chooseCenter) }}</button>
     <button v-else-if="map && observations?.length" type="button" class="location-map__control" @click="showObservations">
       <span class="location-map__thermal-marker" aria-hidden="true"></span>

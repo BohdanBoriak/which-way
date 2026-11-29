@@ -1,5 +1,5 @@
 const copy = {
-  action: 'Get a route away from this fire',
+  action: 'Check a route from here',
   label: 'Current event · live satellite data, experimental forecast',
   building: 'Building a forecast from the satellite detection… ~20–40 s',
   waiting: 'The forecast is still running. Checking again…',
