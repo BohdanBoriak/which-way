@@ -3,7 +3,7 @@ import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { ApiError } from '../api/client'
 import type { Position } from '../api/types'
-import { language } from '../shared/locale'
+import { language, tr } from '../shared/locale'
 import { requestLiveGuidance, waitForForecast, type LiveGuidance } from './liveGuidance'
 import { guidanceText as t, type LiveGuidanceMessage } from './liveGuidanceCopy'
 
@@ -94,7 +94,7 @@ async function start() {
     <details>
       <summary>{{ t('assumptions') }}</summary>
       <ul>
-        <li v-for="item in guidance?.limitations.length ? guidance.limitations : fallbackLimitations" :key="item">{{ item }}</li>
+        <li v-for="item in guidance?.limitations.length ? guidance.limitations : fallbackLimitations" :key="item">{{ tr(item) }}</li>
       </ul>
     </details>
   </div>

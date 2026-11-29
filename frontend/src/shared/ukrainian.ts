@@ -418,4 +418,10 @@
   ["officially verified", "офіційно підтверджено"],
   ["demonstration", "демонстраційний"],
   ["Historical wildfire replay", "Відтворення минулої пожежі"],
+  // Live guidance limitations (backend app/live_guidance.py LIMITATIONS and the citizen fallback list).
+  ["Experimental decision-support prototype. Follow official emergency instructions.", "Експериментальний прототип підтримки рішень. Дотримуйтеся офіційних інструкцій екстрених служб."],
+  ["Current event from live satellite data: a NASA FIRMS hotspot is a heat signal, not a confirmed wildfire or perimeter.", "Поточна подія за актуальними супутниковими даними: точка NASA FIRMS — це тепловий сигнал, а не підтверджена пожежа чи її межа."],
+  ["A NASA FIRMS hotspot is a heat signal, not a confirmed wildfire or perimeter.", "Точка NASA FIRMS — це тепловий сигнал, а не підтверджена пожежа чи її межа."],
+  ["The forecast uses uncalibrated literature spread rates and one model wind value for the whole area.", "Прогноз використовує некалібровані літературні швидкості поширення й одне модельне значення вітру для всієї зони."],
+  ["Destinations are real places that are not verified as safe or open. A route is not a guarantee of safety.", "Пункти призначення — реальні місця, безпечність і доступність яких не перевірено. Маршрут не гарантує безпеки."],
 ])
