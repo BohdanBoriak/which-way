@@ -38,7 +38,7 @@ logger = logging.getLogger(__name__)
 
 # Public Overpass instances are often saturated; a second instance is tried when the first fails.
 OVERPASS_URLS = tuple(os.environ.get(
-    "WHICH_WAY_OVERPASS_URLS", "https://overpass-api.de/api/interpreter,https://overpass.openstreetmap.fr/api/interpreter",
+    "WHICH_WAY_OVERPASS_URLS", "https://overpass.openstreetmap.fr/api/interpreter,https://overpass-api.de/api/interpreter",
 ).split(","))
 OPEN_METEO_URL = os.environ.get("WHICH_WAY_OPEN_METEO_URL", "https://api.open-meteo.com/v1/forecast")
 USER_AGENT = "which-way-prototype/0.1 live scenario"
@@ -373,7 +373,7 @@ class LiveScenarioBuilder:
             tags = place["tags"]
             destinations.append({
                 "destination_id": f"destination_live_{place['id']}",
-                "name": f"{tags['name']} (OSM place={tags['place']}, snapped {snap_m} m to the road graph)",
+                "name": tags["name"],  # OSM place type and snap distance stay out of the display name
                 "position": {"type": "Point", "coordinates": list(node.position)},
                 "source": road_source_id, "provenance": "observed", "verification_status": "unverified",
             })
