@@ -17,7 +17,8 @@ from app.geodata.models import RoadEdge, RoadNetwork, RoadNode
 from app.geodata.osm import WALKING_SPEED_M_S, allows_walking
 from app.main import create_app
 from app.routes import RouteFound, RouteRequest, RouteUnavailable, evaluate_route, walking_too_far_reason
-from app.safe_points import FireExtent, WalkingRules, fire_extent, safe_points
+from app.route_summary import FireArea, FireIndex
+from app.safe_points import WalkingRules, fire_distances_m, safe_points
 from app.scenarios import Destination, load_demo
 from test_forecast_inputs import incident
 from test_road_clock_integration import submit, terminal  # noqa: F401
@@ -69,11 +70,16 @@ def chain_clock(burning_segments: int):
     )
 
 
-def chain_fire(forecast_id: str) -> FireExtent:
-    transformer = Transformer.from_crs("EPSG:4326", CRS, always_xy=True)
-    geometry = shapely.Point(*transformer.transform(*CHAIN["n0"]))
-    shapely.prepare(geometry)
-    return FireExtent(forecast_id, geometry, transformer)
+_CHAIN_FIRES: dict[str, FireArea] = {}
+
+
+def chain_fire(forecast_id: str) -> FireArea:
+    if forecast_id not in _CHAIN_FIRES:
+        transformer = Transformer.from_crs("EPSG:4326", CRS, always_xy=True)
+        geometry = shapely.Point(*transformer.transform(*CHAIN["n0"]))
+        shapely.prepare(geometry)
+        _CHAIN_FIRES[forecast_id] = FireArea(CRS, geometry)
+    return _CHAIN_FIRES[forecast_id]
 
 
 def chain_route(clock, mode="walking", *, departure="2026-11-29T12:00:00Z", rules=WalkingRules(), **changes):
@@ -317,14 +323,14 @@ def test_emsr435_walking_outcomes_and_speed(tmp_path, check_openapi, capsys):
 
         # The bulk safe-point classification agrees with the per-destination classification.
         clock = ForecastRepository(tmp_path / "private" / "incidents.sqlite3").load_road_clock(forecast_id)
-        fire = fire_extent(public, clock)
+        fire = FireIndex(public).fire(clock)
         assert fire is not None
         found = safe_points(clock, fire, 1000.0)
         assert found
         walkable = sorted({edge.from_node_id for edge in clock.graph.edges if allows_walking(edge)})
         sample = walkable[::7]
         reference = classify_destinations(clock.graph, clock.edges, sample)
-        distances = dict(zip(sample, fire.distances_m([
+        distances = dict(zip(sample, fire_distances_m(fire, [
             next(node.position for node in clock.graph.nodes if node.node_id == item) for item in sample
         ])))
         expected = {node for node in sample if reference[node].status == "safe_within_horizon" and distances[node] >= 1000}
