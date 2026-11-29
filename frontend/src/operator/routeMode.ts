@@ -1,13 +1,12 @@
-import type { RouteRequest, RouteResult } from '../api/types'
+import type { RouteRequest, RouteResult, TravelMode } from '../api/types'
 
-export type TravelMode = 'driving' | 'walking'
+export type { TravelMode }
 
-// TODO(citizen agent): api/types.ts RouteRequest.travel_mode is still 'driving' only. The citizen agent adds the shared
-// 'driving' | 'walking' type; then drop this local widening and the cast in routeRequest().
-export type OperatorRouteRequest = Omit<RouteRequest, 'travel_mode'> & { travel_mode: TravelMode }
+// The shared RouteRequest now carries 'driving' | 'walking'; these aliases remain for the operator call sites.
+export type OperatorRouteRequest = RouteRequest
 
 export function routeRequest(request: OperatorRouteRequest): RouteRequest {
-  return request as unknown as RouteRequest
+  return request
 }
 
 export const travelModes: readonly TravelMode[] = ['driving', 'walking']
