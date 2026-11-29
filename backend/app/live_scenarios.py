@@ -38,7 +38,7 @@ logger = logging.getLogger(__name__)
 
 # Public Overpass instances are often saturated; a second instance is tried when the first fails.
 OVERPASS_URLS = tuple(os.environ.get(
-    "WHICH_WAY_OVERPASS_URLS", "https://overpass-api.de/api/interpreter,https://overpass.kumi.systems/api/interpreter",
+    "WHICH_WAY_OVERPASS_URLS", "https://overpass-api.de/api/interpreter,https://overpass.openstreetmap.fr/api/interpreter",
 ).split(","))
 OPEN_METEO_URL = os.environ.get("WHICH_WAY_OPEN_METEO_URL", "https://api.open-meteo.com/v1/forecast")
 USER_AGENT = "which-way-prototype/0.1 live scenario"
@@ -265,6 +265,10 @@ class LiveScenarioBuilder:
             _overpass_elements,
         )
         elements = _overpass_elements(road_bytes)
+        try:
+            osm_base = str(json.loads(road_bytes).get("osm3s", {}).get("timestamp_osm_base") or "") or None
+        except AttributeError:
+            osm_base = None
 
         wind_url = OPEN_METEO_URL + "?" + urlencode({
             "latitude": round(anchor.latitude, 4), "longitude": round(anchor.longitude, 4),
@@ -401,7 +405,10 @@ class LiveScenarioBuilder:
                    if tier_name not in HIGHWAY_TIERS[tier]]
         road_source = {
             "source_id": road_source_id, "name": "OpenStreetMap via Overpass API (live download)",
-            "dataset_reference": f"OSM database state downloaded at {_utc(road_at)}",
+            "dataset_reference": (
+                f"OSM database state {osm_base} (Overpass timestamp_osm_base), downloaded at {_utc(road_at)}"
+                if osm_base else f"OSM database state downloaded at {_utc(road_at)}"
+            ),
             "provenance": "observed", "observed_at": _utc(road_at), "available_at": _utc(road_at),
             "downloaded_at": _utc(road_at), "sha256": hashlib.sha256(road_bytes).hexdigest(), "source_url": road_url,
             "availability_evidence": f"Downloaded by WHICH WAY at {_utc(road_at)}, before the forecast reference time.",
