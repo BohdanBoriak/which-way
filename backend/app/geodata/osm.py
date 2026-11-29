@@ -22,6 +22,7 @@ DEFAULT_SPEED_KPH = {
 }
 ACCESS_KEYS = ("motorcar", "motor_vehicle", "vehicle", "access")
 ALLOWED_ACCESS = {"yes", "permissive", "designated"}
+WALKING_SPEED_M_S = 1.2
 
 
 def _allowed(tags: dict[str, str], direction: str) -> bool:
@@ -57,9 +58,16 @@ def _directions(tags: dict[str, str]) -> tuple[str, ...]:
 
 def allows_driving(edge: RoadEdge) -> bool:
     """Check access on a prepared directed edge using the importer rules."""
+    if "driving" not in edge.modes:
+        return False
     # Imported OSM IDs retain the way direction. Other snapshots supply tags in edge direction.
     direction = edge.edge_id.rsplit("_", 1)[-1] if edge.osm_way_id is not None else "forward"
     return edge.tags.get("area") != "yes" and direction in _directions(edge.tags) and _allowed(edge.tags, direction)
+
+
+def allows_walking(edge: RoadEdge) -> bool:
+    """A prepared directed edge is walkable only when marked so and given a walking time."""
+    return "walking" in edge.modes and edge.walking_time_s is not None
 
 
 def _maxspeed_kph(value: str) -> float | None:

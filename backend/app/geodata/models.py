@@ -154,6 +154,14 @@ class RoadEdge(BaseModel):
     speed_basis: Literal["osm_maxspeed", "road_class_assumption", "synthetic"]
     osm_way_id: int | None = None
     tags: dict[str, str] = Field(default_factory=dict)
+    modes: frozenset[Literal["driving", "walking"]] = frozenset({"driving"})
+    walking_time_s: Annotated[float, Field(gt=0, allow_inf_nan=False)] | None = None
+
+    @model_validator(mode="after")
+    def check_walking_time(self) -> "RoadEdge":
+        if "walking" in self.modes and self.walking_time_s is None:
+            raise ValueError("A walkable road edge requires a walking time")
+        return self
 
 
 class RoadNetwork(BaseModel):
