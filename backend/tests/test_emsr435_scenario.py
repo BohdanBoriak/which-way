@@ -43,10 +43,21 @@ def test_bundle_is_a_valid_historical_scenario(scenario, tmp_path) -> None:
     for item in inputs.observations:
         assert item.provenance == "observed" and item.received_at is not None
         assert shape(item.geometry.model_dump(mode="json")).is_valid
-    assert 100 <= len(inputs.road_network.edges) <= 5000
+    edges = inputs.road_network.edges
+    driving = [edge for edge in edges if "driving" in edge.modes]
+    assert 100 <= len(driving) <= 5000 and len(edges) <= 8000
+    assert any(edge.modes == {"walking"} and edge.tags.get("highway") == "footway" for edge in edges)
+    assert all(edge.walking_time_s is not None for edge in edges if "walking" in edge.modes)
     nodes = unique_nodes(inputs.road_network)
+    driving_nodes = {node for edge in driving for node in (edge.from_node_id, edge.to_node_id)}
     for location in (*scenario.demonstration_start_positions, *scenario.evacuation_points):
-        assert nodes.get(location.position.coordinates) is not None
+        assert nodes.get(location.position.coordinates) in driving_nodes
+    assert [item.destination_id for item in scenario.evacuation_points] == [
+        "destination_emsr435_leliv", "destination_emsr435_prypiat", "destination_emsr435_chornobyl2",
+    ]
+    assert [item.id for item in scenario.demonstration_start_positions] == [
+        "start_emsr435_kopachi", "start_emsr435_yaniv", "start_emsr435_novoshepelychi",
+    ]
     for destination in scenario.evacuation_points:
         assert destination.verification_status == "unverified" and destination.provenance == "observed"
     detail = scenario.detail()
