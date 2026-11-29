@@ -9,7 +9,8 @@ import { forecastDestinations, type ForecastData } from '../map/artifacts'
 import { frameForDeparture } from '../map/forecastFrame'
 import StatusMessage from '../shared/StatusMessage.vue'
 import { tr } from '../shared/locale'
-import { attachmentText, formatAverageSpeed, formatDistance, speedAssumptions } from '../shared/routeMetrics'
+import { attachmentText, closestFireText, destinationFireText, destinationLabel, formatAverageSpeed, formatDistance, roadTypesText,
+  speedAssumptions } from '../shared/routeMetrics'
 import { operatorDestinations, verifyOperatorDestination } from './routeDestination'
 import { modeLabels, modeNotSupported, modeNotSupportedMessage, resultMode, routeRequest, travelModes, walkingDuration,
   walkingWarnings, type OperatorRouteRequest, type TravelMode } from './routeMode'
@@ -84,7 +85,7 @@ async function submit() {
       let echoed: TravelMode
       try { echoed = resultMode(answer.route, requested) } catch { throw new ApiError('The route response could not be verified.') }
       if (echoed !== requested) throw new ApiError('The route response is for a different travel mode.')
-      verifyOperatorDestination(answer.route, destinations)
+      verifyOperatorDestination(answer.route, destinations, manifest.scenario_type)
       if (answer.route.status === 'route_found' && (frameForDeparture(manifest, request.departure_time) === undefined
         || frameForDeparture(manifest, answer.route.estimated_arrival_time) === undefined)) {
         throw new ApiError('The route falls outside the published forecast window.')
@@ -148,12 +149,15 @@ onBeforeUnmount(clear)
       <p v-if="unsupported" class="mode-unsupported" role="alert">{{ tr(modeNotSupportedMessage) }}</p>
       <p v-else><strong>{{ riskLabels[risk.level] }}</strong><template v-if="riskSummary(risk, result.route)"> · {{ riskSummary(risk, result.route) }}</template></p>
       <template v-if="result.route.status === 'route_found'">
-        <p>{{ result.route.destination.name }} ·
+        <p>{{ destinationLabel(result.route) }} ·
           <span :class="{ 'verification-label': result.route.destination.verification_status !== 'officially_verified' }">{{ status(result.route.destination.verification_status) }}</span></p>
         <p>{{ formatDistance(result.route.distance_m) }} ·
           <template v-if="mode === 'walking'">{{ tr(walkingDuration(result.route.duration_s)) }}</template>
           <template v-else>{{ tr('{minutes} min {seconds} s', { minutes: Math.floor(result.route.duration_s / 60), seconds: Math.round(result.route.duration_s % 60) }) }}</template> ·
           {{ tr('Estimated arrival') }} {{ formatUtc(result.route.estimated_arrival_time) }}</p>
+        <p v-if="roadTypesText(result.route.route_summary)" class="route-roads">{{ roadTypesText(result.route.route_summary) }}</p>
+        <p v-if="closestFireText(result.route.route_summary) || destinationFireText(result.route.route_summary)" class="route-fire-distance">
+          {{ [closestFireText(result.route.route_summary), destinationFireText(result.route.route_summary)].filter(Boolean).join(' · ') }}</p>
       </template>
       <p v-if="result.route.origin_attachment_m !== undefined">{{ attachmentText(result.route.origin_attachment_m) }}</p>
       <button v-if="result.route.status === 'route_found' || hasBlockers" type="button" @click="emit('showMap')">

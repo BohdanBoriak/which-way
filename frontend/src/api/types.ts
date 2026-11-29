@@ -23,7 +23,10 @@ export type DestinationProperties = {
   source: string
   provenance: 'observed' | 'synthetic'
   verification_status: 'demonstration' | 'unverified' | 'officially_verified'
+  // Absent means named_place. A safe_point is a routable node outside the modeled fire, not in the published list.
+  kind?: DestinationKind
 }
+export type DestinationKind = 'named_place' | 'safe_point'
 export type Destination = DestinationProperties & { position: Point }
 export type Scenario = {
   scenario_id: string
@@ -71,6 +74,14 @@ export type RouteRiskLevel = 'safe' | 'caution' | 'unsafe'
 export type RouteRiskReason = { code: string; severity: 'info' | 'caution' | 'unsafe'; message: string; at?: string | null }
 export type RouteRisk = { level: RouteRiskLevel; reasons: RouteRiskReason[] }
 
+export type RoadType = 'paved_road' | 'unpaved_road' | 'path' | 'steps'
+// Distances to the "fire": all hazard frames up to the horizon plus active detections. null when the forecast has no hazard geometry.
+export type RouteSummary = {
+  road_types: { type: RoadType; distance_m: number }[]
+  min_distance_to_fire_m: number | null
+  destination_distance_to_fire_m: number | null
+}
+
 export type RouteResult = { forecast_id: string; travel_mode?: TravelMode; warnings: string[]; origin_attachment_m?: number; risk?: RouteRisk } &
   ({
     status: 'route_found'
@@ -80,6 +91,7 @@ export type RouteResult = { forecast_id: string; travel_mode?: TravelMode; warni
     duration_s: number
     estimated_arrival_time: string
     minimum_time_margin_s?: number
+    route_summary?: RouteSummary
   } | { status: 'no_route' | 'insufficient_data'; reason: string })
 
 export type RouteComparison = {

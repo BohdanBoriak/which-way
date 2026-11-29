@@ -7,7 +7,8 @@ import type { Destination, LineString, Position } from '../api/types'
 import ModeStatus from '../shared/ModeStatus.vue'
 import MapDialog from '../shared/MapDialog.vue'
 import ProjectMenu from '../shared/ProjectMenu.vue'
-import { attachmentText, formatAverageSpeed, formatDistance, speedAssumptions } from '../shared/routeMetrics'
+import { attachmentText, closestFireText, destinationFireText, destinationLabel, formatAverageSpeed, formatDistance, roadTypesText,
+  speedAssumptions } from '../shared/routeMetrics'
 import ScenarioNotice from '../shared/ScenarioNotice.vue'
 import ScenarioProvenance from '../shared/ScenarioProvenance.vue'
 import CitizenRouteCard from './CitizenRouteCard.vue'
@@ -67,6 +68,11 @@ const routeFound = computed(() => {
   if (state.value !== 'route_available' && state.value !== 'evacuating') return undefined
   return route.value?.status === 'route_found' ? route.value : undefined
 })
+// Safe points are labelled by their distance from the fire; the map tag and arrival screen use the same label.
+const routeDestination = computed<Destination | undefined>(() => routeFound.value
+  && { ...routeFound.value.destination, name: destinationLabel(routeFound.value) })
+const safePoint = computed(() => routeFound.value?.destination.kind === 'safe_point')
+const routeRoads = computed(() => roadTypesText(routeFound.value?.route_summary))
 const assessedRoute = computed(() => ['route_available', 'evacuating', 'no_route', 'insufficient_data'].includes(state.value)
   ? route.value : undefined)
 const unavailableRoute = computed(() => assessedRoute.value && assessedRoute.value.status !== 'route_found'
@@ -106,10 +112,10 @@ const routeStartLabel = computed(() => manualPosition.value && (currentScenario.
 const routeGuidance = computed(() => showingSteps.value && routeFound.value ? [
   tr('Start at {position}.', { position: tr(routeStartLabel.value) }),
   ...(walking.value ? [
-    tr('Walk to {destination} along the dotted route on the map.', { destination: tr(routeFound.value.destination.name) }),
+    tr('Walk to {destination} along the dotted route on the map.', { destination: tr(safePoint.value ? 'the safe point' : routeDestination.value!.name) }),
     tr('Keep to paths and roads away from smoke; walking times are estimates.'),
   ] : [tr('Follow the highlighted driving route on the map.')]),
-  tr('Confirm arrival at {destination}.', { destination: tr(routeFound.value.destination.name) }),
+  tr('Confirm arrival at {destination}.', { destination: tr(safePoint.value ? 'the safe point' : routeDestination.value!.name) }),
 ] : undefined)
 const arrived = computed(() => state.value === 'arrived')
 const copy = computed(() => {
@@ -117,7 +123,8 @@ const copy = computed(() => {
   if (linkError.value) return { title: 'Open an incident link', description: '' }
   if (action.value.officialInstruction) return { title: 'Follow the official instruction', description: action.value.officialInstruction }
   if (routeFound.value) {
-    return { ...guidance.route_available, title: tr('Route to {destination}', { destination: tr(routeFound.value.destination.name) }) }
+    const label = tr(routeDestination.value!.name)
+    return { ...guidance.route_available, title: safePoint.value ? label : tr('Route to {destination}', { destination: label }) }
   }
   if (state.value === 'forecast_unavailable') {
     if (loading.value) return { title: 'Checking incident details', description: '' }
@@ -143,7 +150,7 @@ function confirmRouteStart() {
 
 function confirmArrival() {
   if (state.value !== 'evacuating' || !routeFound.value) return
-  arrivedDestination.value = routeFound.value.destination
+  arrivedDestination.value = routeDestination.value
   dispatch({ type: 'arrival_confirmed' })
 }
 
@@ -231,7 +238,7 @@ watch(showMap, (visible) => { if (!visible) { mapReady.value = false; selectingS
           :distance="formatDistance(routeFound.distance_m)" :duration="tr(formatDuration(routeFound.duration_s))"
           :mode="travelMode" :options="travelChoices"
           :arrival="tr(arrivalText(routeFound.estimated_arrival_time, currentScenario))"
-          :attachment="tr(attachmentText(routeFound.origin_attachment_m))" @mode="selectTravelMode"
+          :attachment="tr(attachmentText(routeFound.origin_attachment_m))" :roads="tr(routeRoads)" @mode="selectTravelMode"
           :confirming="state === 'evacuating'" :risk-level="risk.level" :risk-reason="primaryReason" :guidance="routeGuidance"
           @steps="setSteps(true)" @close-steps="setSteps(false)" @begin="confirmRouteStart" @arrival="confirmArrival"
           @start="toggleStartOptions" @details="routeDetails?.open()" />
@@ -271,7 +278,11 @@ watch(showMap, (visible) => { if (!visible) { mapReady.value = false; selectingS
                     <small v-if="reason.at"> · {{ formatUtc(reason.at) }}</small>
                   </li>
                 </ul>
-                <p>{{ tr('Destination') }} · {{ tr(routeFound.destination.name) }} · {{ tr(routeFound.destination.verification_status.replaceAll('_', ' ')) }}</p>
+                <p>{{ tr('Destination') }} · {{ tr(routeDestination!.name) }} · {{ tr(routeFound.destination.verification_status.replaceAll('_', ' ')) }}</p>
+                <p v-if="safePoint">{{ tr('A safe point is a place on the road network outside the modeled fire, not a named place.') }}</p>
+                <p v-if="routeRoads">{{ tr('Roads on the route') }} · {{ tr(routeRoads) }}</p>
+                <p v-if="closestFireText(routeFound.route_summary)" class="route-fire-distance">{{ tr(closestFireText(routeFound.route_summary)) }}</p>
+                <p v-if="destinationFireText(routeFound.route_summary)" class="route-fire-distance">{{ tr(destinationFireText(routeFound.route_summary)) }}</p>
                 <p>{{ tr('Departure used for this calculation') }} · {{ formatUtc(routeDeparture) }}</p>
                 <p>{{ tr('Estimated arrival') }} · {{ formatUtc(routeFound.estimated_arrival_time) }}</p>
                 <p v-if="routeFound.duration_s > 0">Average route speed · {{ formatAverageSpeed(routeFound.distance_m, routeFound.duration_s) }}</p>
@@ -290,7 +301,7 @@ watch(showMap, (visible) => { if (!visible) { mapReady.value = false; selectingS
               <ul v-if="travelChoices" class="calm-modes" :aria-label="tr('Travel modes')">
                 <li v-for="option in travelChoices" :key="option.mode">
                   <button type="button" :aria-pressed="option.mode === travelMode" :disabled="!option.available"
-                    @click="selectTravelMode(option.mode)">{{ tr(option.name) }} · {{ tr(option.label) }}</button>
+                    @click="selectTravelMode(option.mode)">{{ tr(option.name) }} · {{ tr(option.note ?? option.label) }}</button>
                   <small v-if="option.reason">{{ option.reason }}</small>
                 </li>
               </ul>
@@ -394,7 +405,7 @@ watch(showMap, (visible) => { if (!visible) { mapReady.value = false; selectingS
 
       <section v-if="showMap" id="citizen-map" class="calm-map-panel" :aria-label="tr('Evacuation map and forecast')">
         <ForecastMap class="calm-map" :label="tr('Evacuation map')" :data="arrived ? undefined : visibleForecast" :bounds="arrived ? undefined : scenario?.bounds"
-          :offset="offset" :road-offset="routeRoadOffset" :route="routeFound?.geometry" :destination="arrived ? arrivedDestination : routeFound?.destination"
+          :offset="offset" :road-offset="routeRoadOffset" :route="routeFound?.geometry" :destination="arrived ? arrivedDestination : routeDestination"
           :access="routeAccess" :route-risk="risk?.level" :destination-at-risk="destinationAtRisk(risk)"
           :travel-mode="travelMode" :alternative="alternativeRoute"
           :selecting="selectingStart" @ready="mapReady = true" @select-position="useMapStart" navigation />

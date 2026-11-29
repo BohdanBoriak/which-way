@@ -1,4 +1,4 @@
-import { riskSummary, routeRisk } from '../api/routeRisk'
+import { riskSummary, routeRisk, walkingTooFar } from '../api/routeRisk'
 import type { RouteOptions, RouteResult, RouteRiskLevel, TravelMode } from '../api/types'
 import { formatDistance } from '../shared/routeMetrics'
 
@@ -42,6 +42,8 @@ export type TravelOption = {
   level?: RouteRiskLevel
   label: string
   reason: string
+  // Shown after the mode name instead of distance and duration, e.g. "Walk · too far (over 5 km)".
+  note?: string
 }
 
 const shortLabels: Record<RouteRiskLevel, string> = { safe: 'Safe', caution: 'Caution', unsafe: 'Unsafe' }
@@ -51,6 +53,8 @@ export function travelOption(mode: TravelMode, route: RouteResult): TravelOption
   if (!modeSupported(route)) return { mode, name, available: false, label: 'Not available for this area', reason: '' }
   const risk = routeRisk(route)
   const found = route.status === 'route_found'
+  // Walking is capped at 5 km. The option stays selectable so the refusal can be read, and the car stays available.
+  if (walkingTooFar(route)) return { mode, name, available: true, level: risk.level, note: 'too far (over 5 km)', label: 'No route', reason: 'Driving may be needed.' }
   return {
     mode, name, available: true, level: risk.level,
     distance: found ? formatDistance(route.distance_m) : undefined,

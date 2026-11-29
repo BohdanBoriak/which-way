@@ -269,3 +269,26 @@ describe('car and walking alternatives', () => {
     expect(state.route.value).toBe(found)
   })
 })
+
+describe('safe point destinations (walking contract v0.5)', () => {
+  const end = (found as Extract<RouteResult, { status: 'route_found' }>).geometry.coordinates.at(-1)!
+  const safePoint = { destination_id: 'safe_point_77', name: 'Safe point · 1.4 km from the fire', source: destination.source,
+    provenance: 'synthetic', verification_status: 'demonstration', kind: 'safe_point', position: { type: 'Point', coordinates: end } } as const
+
+  it('accepts a safe point that ends the route although it is not published', async () => {
+    citizenApi.published.destinations = []
+    const state = await activeCitizen()
+    citizenApi.route.mockResolvedValue({ ...found, destination: safePoint })
+    await state.calculate()
+    expect(state.routeError.value).toBe('')
+    expect(state.state.value).toBe('route_available')
+  })
+
+  it('withholds a safe point whose position is not the route end', async () => {
+    const state = await activeCitizen()
+    citizenApi.route.mockResolvedValue({ ...found, destination: { ...safePoint, position: { type: 'Point', coordinates: [24, 49] } } })
+    await state.calculate()
+    expect(state.route.value).toBeUndefined()
+    expect(state.routeError.value).toContain('destination could not be verified')
+  })
+})
