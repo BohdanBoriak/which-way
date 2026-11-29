@@ -145,3 +145,9 @@
 .calm-action-card[data-risk='unsafe'] .calm-refusal { border-color: #ec7772; }
 .calm-action-card[data-risk='unsafe'] .calm-refusal strong { color: #ffb0a9; }
 .calm-action-card[data-risk='unsafe'] { border-color: #ec7772; }
+.calm-modes { display: grid; gap: .35rem; margin: .2rem 0 0; padding: 0; list-style: none; }
+.calm-modes li { display: grid; gap: .1rem; }
+.calm-modes button { justify-self: start; min-height: 36px; padding: .2rem .6rem; color: inherit; background: transparent; border: 1px solid #405e73; border-radius: .6rem; font: inherit; cursor: pointer; }
+.calm-modes button[aria-pressed='true'] { border-color: #91d7c1; }
+.calm-modes button:disabled { cursor: default; opacity: .6; }
+.calm-modes small { color: #afc0d2; }

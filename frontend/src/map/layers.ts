@@ -1,6 +1,6 @@
 import type { FeatureCollection } from 'geojson'
 import type { ExpressionSpecification, MapLibreMap } from 'maplibre-gl'
-import type { Bounds, LineString, RouteRiskLevel } from '../api/types'
+import type { Bounds, LineString, RouteRiskLevel, TravelMode } from '../api/types'
 import { riskColors } from '../api/routeRisk'
 import type { ForecastData, ObservationType, RoadProperties, RoadStatus } from './artifacts'
 import { deadlineLegend, deadlineState } from './deadlines'
@@ -17,6 +17,14 @@ export const observationLegend: Record<ObservationType, { label: string; color: 
   active_fire: { label: 'Active fire', color: '#a21529' },
   burned_area: { label: 'Burned area', color: '#735446' },
   synthetic_ignition: { label: 'Synthetic ignition', color: '#7946ae' },
+}
+
+// Route colour when no risk assessment is attached (for example an operator preview).
+export const neutralRouteColor = '#61daf7'
+export const alternativeRouteColor = '#9aa8b4'
+
+export function routeColor(risk?: RouteRiskLevel) {
+  return risk ? riskColors[risk] : neutralRouteColor
 }
 
 export function roadStatus(properties: RoadProperties, offset: number): RoadStatus {
@@ -39,7 +47,8 @@ export function initialRouteBearing(route?: LineString) {
 
 export function mapFeatures(data: ForecastData | undefined, offset: number, route?: LineString, bounds?: Bounds,
   bearing?: number, roadOffset = offset, deadlineTime?: string, deadlineNode?: string, futureHazards = false,
-  access?: LineString, risk: RouteRiskLevel = 'caution', blockers: readonly string[] = []): FeatureCollection {
+  access?: LineString, risk?: RouteRiskLevel, blockers: readonly string[] = [], mode: TravelMode = 'driving',
+  alternative?: LineString): FeatureCollection {
   const collection: FeatureCollection = { type: 'FeatureCollection', features: [] }
   if (bounds) {
     const [west, south, east, north] = bounds
@@ -78,9 +87,16 @@ export function mapFeatures(data: ForecastData | undefined, offset: number, rout
   }
   // Straight access leg from an off-graph start to the attached road node. It is not part of the evaluated route.
   if (route && access) collection.features.push({ type: 'Feature', geometry: access, properties: { role: 'route_access' } })
+  // The other travel mode's route, thin and grey, only for comparison. Its style is the opposite mode's.
+  if (route && alternative) {
+    collection.features.push({ type: 'Feature', geometry: alternative,
+      properties: { role: 'route_alternative', dotted: mode === 'driving' } })
+  }
   if (route) {
+    // Walking is always dotted; driving stays solid unless the assessment is caution or unsafe (dashed).
+    const dotted = mode === 'walking'
     collection.features.push({ type: 'Feature', geometry: route,
-      properties: { role: 'route', color: riskColors[risk], dashed: risk !== 'safe' } })
+      properties: { role: 'route', mode, color: routeColor(risk), dotted, dashed: !dotted && risk !== undefined && risk !== 'safe' } })
     const origin = route.coordinates[0]
     if (origin && bearing !== undefined) {
       collection.features.push({ type: 'Feature', geometry: { type: 'Point', coordinates: origin }, properties: { role: 'route_origin', bearing } })
@@ -176,19 +192,36 @@ export function addForecastLayers(map: MapLibreMap, navigation = false, operator
     layout: { 'line-cap': 'round' },
     paint: { 'line-color': navigation ? '#d8e6f2' : '#1468cb', 'line-width': 3, 'line-dasharray': [1.5, 2] },
   })
+  for (const dotted of [false, true]) {
+    map.addLayer({
+      id: dotted ? 'route-alternative-walk' : 'route-alternative', type: 'line', source,
+      filter: ['all', ['==', ['get', 'role'], 'route_alternative'], ['==', ['get', 'dotted'], dotted]],
+      layout: { 'line-join': 'round', 'line-cap': 'round' },
+      paint: { 'line-color': alternativeRouteColor, 'line-width': dotted ? 4 : 3, 'line-opacity': .75,
+        ...(dotted ? { 'line-dasharray': [0.1, 2] } : {}) },
+    })
+  }
+  const drawn = (dashed: boolean): ExpressionSpecification =>
+    ['all', ['==', ['get', 'role'], 'route'], ['==', ['get', 'dotted'], false], ['==', ['get', 'dashed'], dashed]]
   map.addLayer({
-    id: 'route-outline', type: 'line', source, filter: ['==', ['get', 'role'], 'route'],
+    id: 'route-outline', type: 'line', source, filter: ['all', ['==', ['get', 'role'], 'route'], ['==', ['get', 'dotted'], false]],
     paint: { 'line-color': navigation ? '#092b27' : '#fff', 'line-width': navigation ? 10 : 9 },
   })
   map.addLayer({
-    id: 'route', type: 'line', source, filter: ['all', ['==', ['get', 'role'], 'route'], ['==', ['get', 'dashed'], false]],
+    id: 'route', type: 'line', source, filter: drawn(false),
     layout: { 'line-join': 'round', 'line-cap': 'round' },
     paint: { 'line-color': featureColor, 'line-width': navigation ? 7 : 5 },
   })
   map.addLayer({
-    id: 'route-risk', type: 'line', source, filter: ['all', ['==', ['get', 'role'], 'route'], ['==', ['get', 'dashed'], true]],
+    id: 'route-risk', type: 'line', source, filter: drawn(true),
     layout: { 'line-join': 'round', 'line-cap': 'round' },
     paint: { 'line-color': featureColor, 'line-width': navigation ? 7 : 5, 'line-dasharray': [2, 1.5] },
+  })
+  // Walking routes: round dots, clearly distinct from the solid or dashed driving line.
+  map.addLayer({
+    id: 'route-walk', type: 'line', source, filter: ['all', ['==', ['get', 'role'], 'route'], ['==', ['get', 'dotted'], true]],
+    layout: { 'line-join': 'round', 'line-cap': 'round' },
+    paint: { 'line-color': featureColor, 'line-width': navigation ? 9 : 7, 'line-dasharray': [0.1, 1.8] },
   })
   map.addLayer({
     id: 'comparison-blockers', type: 'line', source, filter: ['==', ['get', 'role'], 'comparison_blocker'],

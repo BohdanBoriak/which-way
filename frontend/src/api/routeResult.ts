@@ -1,5 +1,7 @@
 import { ApiError } from './client'
-import type { ComparedRoutes, Destination, RouteComparison, RouteRequest, RouteResult, ScenarioType } from './types'
+import type {
+  ComparedRoutes, Destination, RouteComparison, RouteOptions, RouteOptionsRequest, RouteRequest, RouteResult, ScenarioType, TravelMode,
+} from './types'
 import { id, nonempty, nonnegative, record, utcTimestamp } from './validation'
 
 export function eligibleDestination(destination: Destination, scenario: ScenarioType | undefined) {
@@ -46,7 +48,9 @@ export function parseRouteResult(value: unknown, request: RouteRequest): RouteRe
   const invalid = () => new ApiError('The route response could not be verified.')
   if (!result || result.forecast_id !== request.forecast_id
     || !Array.isArray(result.warnings) || !result.warnings.every(nonempty)
-    || (result.origin_attachment_m !== undefined && !nonnegative(result.origin_attachment_m))) throw invalid()
+    || (result.origin_attachment_m !== undefined && !nonnegative(result.origin_attachment_m))
+    // The echo is optional for earlier backends, but must match when present.
+    || (result.travel_mode !== undefined && result.travel_mode !== request.travel_mode)) throw invalid()
 
   if (result.status === 'no_route' || result.status === 'insufficient_data') {
     if (!nonempty(result.reason) || result.geometry !== undefined) throw invalid()
@@ -101,4 +105,21 @@ export function parseComparedRoutes(value: unknown, request: RouteRequest): Comp
   }
   // Baseline records are diagnostics. Only the separately validated route can supply geometry.
   return { route, explanation: { destination_id: destination as string | undefined, comparisons: comparisons as RouteComparison[] } }
+}
+
+const travelModes: TravelMode[] = ['driving', 'walking']
+
+// POST /api/routes/options returns one RouteResult per mode. Each side must echo its own travel mode.
+export function parseRouteOptions(value: unknown, request: RouteOptionsRequest): RouteOptions {
+  const options = record(value)
+  if (!options || Object.keys(options).some((key) => !travelModes.includes(key as TravelMode))) {
+    throw new ApiError('The route options could not be verified.')
+  }
+  const parsed = {} as RouteOptions
+  for (const mode of travelModes) {
+    const side = record(options[mode])
+    if (!side || side.travel_mode !== mode) throw new ApiError('The route options could not be verified.')
+    parsed[mode] = parseRouteResult(side, { ...request, travel_mode: mode })
+  }
+  return parsed
 }

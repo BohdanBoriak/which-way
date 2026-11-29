@@ -8,7 +8,8 @@ import type { RouteRequest } from '../src/api/types'
 type Reply<Body = unknown> = { status: number; response: Body; request?: unknown }
 type ForecastReply = Reply<{ forecast_id: string }>
 type FixtureCases = Record<'health' | 'scenario_list' | 'incident_active' | 'ewss_decode_invalid'
-  | 'not_found' | 'route_found' | 'no_route' | 'insufficient_data' | 'live_fires_available', Reply> & {
+  | 'not_found' | 'route_found' | 'no_route' | 'insufficient_data' | 'live_fires_available'
+  | 'walking_mode_not_supported', Reply> & {
     scenario_detail: Reply<{ scenario_id: string }>
     incident_created: Reply<{ incident_id: string }>
     forecast_accepted: ForecastReply
@@ -102,6 +103,21 @@ export function mockApi() {
         for (const item of [cases.route_found, cases.no_route, cases.insufficient_data]) {
           const { destination_id, ...required } = item.request as RouteRequest
           if (isDeepStrictEqual(body, item.request) || isDeepStrictEqual(body, required)) return item
+        }
+        return rejected('Use the fixture start and a test departure of 12:05, 12:15 or 12:35 UTC.')
+      }
+      if (path === '/api/routes/options') {
+        if (!activeForecast) return missing('forecast')
+        // The canned driving outcomes pair with the walking "mode_not_supported" fixture.
+        for (const item of [cases.route_found, cases.no_route, cases.insufficient_data]) {
+          const { travel_mode: _mode, ...shared } = item.request as RouteRequest
+          const { destination_id, ...required } = shared
+          if (isDeepStrictEqual(body, shared) || isDeepStrictEqual(body, required)) {
+            return { status: 200, response: {
+              driving: { ...item.response as object, travel_mode: 'driving' },
+              walking: cases.walking_mode_not_supported.response,
+            } }
+          }
         }
         return rejected('Use the fixture start and a test departure of 12:05, 12:15 or 12:35 UTC.')
       }

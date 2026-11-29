@@ -2,13 +2,13 @@
 import { tr } from '../shared/locale'
 import { computed, nextTick, ref, shallowRef, useTemplateRef, watch } from 'vue'
 import { LngLatBounds, Marker, type GeoJSONSource, type MapLibreMap } from 'maplibre-gl'
-import type { Bounds, Destination, LineString, Position, RouteRiskLevel } from '../api/types'
-import { riskColors } from '../api/routeRisk'
+import type { Bounds, Destination, LineString, Position, RouteRiskLevel, TravelMode } from '../api/types'
 import { atOffset } from '../shared/time'
 import { mockMode } from '../shared/mode'
 import MapView from './MapView.vue'
 import type { ForecastData } from './artifacts'
-import { addForecastLayers, forecastSource, initialRouteBearing, mapFeatures, roadLegend } from './layers'
+import { addForecastLayers, forecastSource, initialRouteBearing, mapFeatures, roadLegend, routeColor } from './layers'
+import { deadlineLegend } from './deadlines'
 
 const props = withDefaults(defineProps<{
   data?: ForecastData; bounds?: Bounds; offset: number; roadOffset?: number; route?: LineString
@@ -16,7 +16,8 @@ const props = withDefaults(defineProps<{
   deadlineTime?: string; deadlineNode?: string
   visibility?: boolean; selecting?: boolean; access?: LineString
   routeRisk?: RouteRiskLevel; destinationAtRisk?: boolean; blockers?: readonly string[]
-}>(), { active: true })
+  travelMode?: TravelMode; alternative?: LineString
+}>(), { active: true, travelMode: 'driving' })
 const emit = defineEmits<{ selectDeadline: [nodeId: string]; ready: []; selectPosition: [position: Position]; frame: [offset: number] }>()
 const map = shallowRef<MapLibreMap>()
 const mapSize = ref('')
@@ -42,6 +43,10 @@ const hasRoads = computed(() => props.data?.layers.some((layer) => layer.role ==
 const hasDestinations = computed(() => props.data?.layers.some((layer) => layer.role === 'evacuation_points' && layer.features.length))
 const hasObservations = computed(() => props.data?.layers.some((layer) => layer.role === 'observations' && layer.features.length))
 const manifest = computed(() => props.data?.manifest)
+const walking = computed(() => props.travelMode === 'walking')
+const routeName = computed(() => walking.value ? 'Walking route' : 'Driving route')
+// The deadlines layer is computed for driving only, so name it explicitly next to a walking route.
+const deadlinesName = computed(() => walking.value ? 'Driving deadlines' : 'Evacuation deadlines')
 const frameTime = computed(() => manifest.value
   ? roadTime.format(new Date(atOffset(manifest.value.forecast_reference_time, props.offset))) : '')
 
@@ -100,7 +105,8 @@ watch([map, () => props.visibility, showHazard, showRoads, showRoute, showDestin
   for (const [ids, visible] of [
     [['hazard', 'navigation-hazard-hatch', 'navigation-hazard-outline', 'future-hazard-hatch', 'future-hazard-outline'], hazard],
     [['road-clock'], roads],
-    [['route-access', 'route-outline', 'route', 'route-risk', 'navigation-origin'], route],
+    [['route-access', 'route-alternative', 'route-alternative-walk', 'route-outline', 'route', 'route-risk', 'route-walk',
+      'comparison-blockers', 'navigation-origin'], route],
     [['destinations'], destinations],
     [['observation-area', 'observation-point'], observations],
   ] as const) {
@@ -119,10 +125,12 @@ watch([map, () => props.selecting], ([instance, selecting]) => {
 })
 
 watch([map, () => props.data, () => props.bounds, () => props.offset, () => props.roadOffset, () => props.route, bearing,
-  () => props.deadlineTime, () => props.deadlineNode, () => props.visibility, () => props.access, () => props.routeRisk, () => props.blockers], () => {
+  () => props.deadlineTime, () => props.deadlineNode, () => props.visibility, () => props.access, () => props.routeRisk, () => props.blockers,
+  () => props.travelMode, () => props.alternative], () => {
   map.value?.getSource<GeoJSONSource>(forecastSource)?.setData(
     mapFeatures(props.data, props.offset, props.route, props.data ? undefined : props.bounds, bearing.value,
-      props.roadOffset, props.deadlineTime, props.deadlineNode, props.visibility, props.access, props.routeRisk, props.blockers),
+      props.roadOffset, props.deadlineTime, props.deadlineNode, props.visibility, props.access, props.routeRisk, props.blockers,
+      props.travelMode, props.alternative),
   )
 })
 
@@ -311,8 +319,9 @@ watch([map, () => props.data, () => props.destination, () => props.visibility &&
           <section>
             <h3>{{ tr('Evacuation') }}</h3>
             <label v-if="hasDestinations" class="visibility-switch">{{ tr('Evacuation points') }}<input v-model="showDestinations" type="checkbox" /></label>
-            <label v-if="route" class="visibility-switch">{{ tr('Driving route') }}<input v-model="showRoute" type="checkbox" /></label>
-            <ul v-if="route && showRoute"><li><i class="operator-route-swatch" aria-hidden="true" />{{ tr('By car') }}</li></ul>
+            <label v-if="route" class="visibility-switch">{{ tr(routeName) }}<input v-model="showRoute" type="checkbox" /></label>
+            <ul v-if="route && showRoute"><li><i class="operator-route-swatch" :class="{ 'route-swatch--walk': walking }" aria-hidden="true" />{{ tr(walking ? 'On foot' : 'By car') }}</li></ul>
+            <p v-if="deadlineTime">{{ tr(deadlinesName) }}</p>
             <p v-if="!hasDestinations && !route">{{ tr('No route or evacuation points are available.') }}</p>
           </section>
         </div>
@@ -325,7 +334,8 @@ watch([map, () => props.data, () => props.destination, () => props.visibility &&
         {{ tr(routeUp ? 'Route start up' : 'North up') }}
       </button>
       <ul v-if="navigation && (route || hasHazard)" class="route-map-key" :aria-label="tr('Map layers')">
-        <li v-if="route"><i :style="{ backgroundColor: riskColors[routeRisk ?? 'caution'] }" aria-hidden="true" /> {{ tr('Driving route') }}</li>
+        <li v-if="route"><i :class="{ 'route-swatch--walk': walking }" :style="{ '--route-color': routeColor(routeRisk) }" aria-hidden="true" /> {{ tr(routeName) }}</li>
+        <li v-if="deadlineTime"><i :style="{ backgroundColor: deadlineLegend.deadline_open.color }" aria-hidden="true" /> {{ tr(deadlinesName) }}</li>
         <li v-if="hasHazard"><i class="hazard-swatch" aria-hidden="true" /> {{ tr('Forecast hazard') }}</li>
       </ul>
     </template>
@@ -425,6 +435,10 @@ watch([map, () => props.data, () => props.destination, () => props.visibility &&
 .route-map-key li { display: flex; align-items: center; gap: .5rem; }
 .route-map-key i { display: inline-block; width: 1.15rem; height: .45rem; border-radius: .15rem; }
 .route-swatch { background: #62f5cb; }
+.route-map-key i[style*='--route-color'] { background: var(--route-color); }
+.route-map-key i.route-swatch--walk, .operator-route-swatch.route-swatch--walk {
+  background: radial-gradient(circle, var(--route-color, #61daf7) 0 .17rem, transparent .18rem) 0 50% / .45rem .45rem repeat-x;
+}
 .hazard-swatch { background: repeating-linear-gradient(135deg, #ff5148 0 2px, #3d2424 2px 5px); }
 :deep(.map-road-time), :deep(.map-destination-tag), :deep(.map-hazard-tag) {
   border: 1px solid #9aabad;

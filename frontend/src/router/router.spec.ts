@@ -120,8 +120,9 @@ describe('app routes', () => {
     expect(wrapper.text()).toContain('No forecast has been published yet.')
     expect(wrapper.text()).toContain(scenario.demonstration_start_positions[0].name)
     expect(wrapper.get('[data-action-state]').attributes('data-action-state')).toBe('forecast_unavailable')
-    expect(wrapper.text()).not.toContain('Find driving route')
+    expect(wrapper.text()).not.toContain('Find route')
     expect(vi.mocked(fetch).mock.calls.map(([path]) => path)).not.toContain('/api/routes')
+    expect(vi.mocked(fetch).mock.calls.map(([path]) => path)).not.toContain('/api/routes/options')
     expect(vi.mocked(fetch).mock.calls.map(([path]) => path)).not.toContain(`/api/incidents/${incident.incident_id}/forecasts`)
   })
 

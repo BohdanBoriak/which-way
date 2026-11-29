@@ -2,7 +2,8 @@
 import { useTemplateRef } from 'vue'
 import { tr } from '../shared/locale'
 import { riskLabels } from '../api/routeRisk'
-import type { RouteRiskLevel } from '../api/types'
+import type { RouteRiskLevel, TravelMode } from '../api/types'
+import { modeHeadings, type TravelOption } from './travelOptions'
 
 defineProps<{
   title: string
@@ -11,8 +12,12 @@ defineProps<{
   riskLevel: RouteRiskLevel
   riskReason: string
   guidance?: string[]
+  mode?: TravelMode
+  options?: TravelOption[]
+  arrival?: string
+  attachment?: string
 }>()
-defineEmits<{ steps: []; closeSteps: []; begin: []; arrival: []; start: []; details: [] }>()
+defineEmits<{ steps: []; closeSteps: []; begin: []; arrival: []; start: []; details: []; mode: [mode: TravelMode] }>()
 const heading = useTemplateRef('heading')
 defineExpose({ focusHeading: () => heading.value?.focus({ preventScroll: true }) })
 </script>
@@ -33,10 +38,21 @@ defineExpose({ focusHeading: () => heading.value?.focus({ preventScroll: true })
     <template v-else>
     <h1 id="citizen-title" ref="heading" tabindex="-1">{{ title }}</h1>
     <div class="route-trip">
-      <span class="route-car" aria-hidden="true"><i /></span>
+      <span v-if="(mode ?? 'driving') === 'driving'" class="route-car" aria-hidden="true"><i /></span>
+      <span v-else class="route-walk" aria-hidden="true" />
       <div>
-        <strong>{{ tr('By car') }} · {{ duration }}</strong>
+        <strong>{{ tr(modeHeadings[mode ?? 'driving']) }} · {{ duration }}</strong>
+        <p v-if="arrival">{{ arrival }}</p>
+        <p v-if="attachment" class="route-attachment">{{ attachment }}</p>
       </div>
+    </div>
+    <div v-if="options?.length" class="route-modes" role="group" :aria-label="tr('Travel mode')">
+      <button v-for="option in options" :key="option.mode" type="button" class="route-mode" :data-risk="option.level"
+        :aria-pressed="option.mode === mode" :disabled="!option.available || (confirming && option.mode !== mode)"
+        @click="$emit('mode', option.mode)">
+        <strong>{{ tr(option.name) }}<template v-if="option.duration"> · {{ option.duration }}</template></strong>
+        <small>{{ tr(option.label) }}<template v-if="option.mode !== mode && option.reason && option.level !== 'safe'"> · {{ option.reason }}</template></small>
+      </button>
     </div>
     <section class="route-risk" :data-risk="riskLevel" aria-label="Route risk">
       <strong>{{ riskLabels[riskLevel] }}</strong>
@@ -76,6 +92,19 @@ defineExpose({ focusHeading: () => heading.value?.focus({ preventScroll: true })
 .route-car::before { content: ''; position: absolute; inset: -.39rem .14rem .52rem; border: 2px solid #f5f9ff; border-radius: .3rem .3rem 0 0; background: #10202f; }
 .route-car i { position: absolute; inset: auto .2rem -.18rem; height: .22rem; border-inline: .22rem solid #f5f9ff; }
 .route-card button { min-height: 44px; cursor: pointer; font: inherit; }
+.route-walk { width: 1.5rem; height: .95rem; flex: 0 0 auto; margin-top: .45rem; background: radial-gradient(circle, #f5f9ff 0 .16rem, transparent .17rem) 0 50% / .5rem .5rem repeat-x; }
+.route-modes { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .5rem; }
+.route-card .route-mode {
+  display: grid; gap: .1rem; align-content: start; min-width: 0; padding: .45rem .6rem; text-align: start;
+  color: #e6edf2; background: transparent; border: 1px solid #405e73; border-radius: .7rem;
+}
+.route-mode strong { font-size: 1rem; }
+.route-mode small { color: #afc0d2; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.route-mode[data-risk='safe'] small { color: #8ad7bb; }
+.route-mode[data-risk='caution'] small { color: #efc578; }
+.route-mode[data-risk='unsafe'] small { color: #ffaaa5; }
+.route-card .route-mode[aria-pressed='true'] { background: #102333; border-color: #91d7c1; box-shadow: inset 0 0 0 1px #91d7c1; }
+.route-card .route-mode:disabled { cursor: default; opacity: .6; }
 .route-card .route-cta {
   display: flex;
   align-items: center;
@@ -99,7 +128,7 @@ defineExpose({ focusHeading: () => heading.value?.focus({ preventScroll: true })
   .route-card { text-align: center; gap: .85rem; }
   .route-trip { display: block; border: 0; padding: 0; }
   .route-trip strong { font-weight: 600; }
-  .route-car, .route-cta span { display: none; }
+  .route-car, .route-walk, .route-cta span { display: none; }
   .route-links { justify-content: center; }
 }
 </style>

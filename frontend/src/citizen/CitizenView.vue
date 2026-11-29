@@ -16,6 +16,7 @@ import { destinationAtRisk, riskLabels, riskSummary, routeRisk } from '../api/ro
 import { guidance } from './action/presentation'
 import { id } from '../api/validation'
 import { useCitizen } from './useCitizen'
+import { arrivalText, attachmentText, formatDuration, travelModes, travelOption } from './travelOptions'
 
 const ForecastMap = defineAsyncComponent({
   loader: () => import('../map/ForecastMap.vue'),
@@ -38,7 +39,7 @@ const linkError = computed(() => {
 const {
   incident, scenario, forecast, offset, routeDeparture, routeOrigin, verifiedAt, origins, start, departure, destination, destinations,
   currentScenario, syntheticScenario, manualPosition, locating, locationError, canLocate, point, route, loading, routing,
-  loadError, routeError, state, action, dispatch, refresh, calculate, confirmManual,
+  loadError, routeError, state, action, dispatch, refresh, calculate, confirmManual, routeOptions, travelMode, selectTravelMode,
 } = useCitizen(incidentId)
 useQueryStart({ query: () => navigation.query, incidentId, currentScenario, forecastReady: () => Boolean(forecast.value && verifiedAt.value), confirmManual, calculate })
 const localTime = (value: string) => new Date(value).toLocaleTimeString('en-GB', { hour: 'numeric', minute: '2-digit' })
@@ -69,6 +70,14 @@ const assessedRoute = computed(() => ['route_available', 'evacuating', 'no_route
 const unavailableRoute = computed(() => assessedRoute.value && assessedRoute.value.status !== 'route_found'
   ? assessedRoute.value : undefined)
 const risk = computed(() => assessedRoute.value && routeRisk(assessedRoute.value))
+const travelChoices = computed(() => assessedRoute.value && routeOptions.value
+  ? travelModes.map((mode) => travelOption(mode, routeOptions.value![mode])) : undefined)
+const walking = computed(() => travelMode.value === 'walking')
+// The non-selected found alternative, drawn as a thin grey line for comparison.
+const alternativeRoute = computed(() => {
+  const other = routeFound.value && routeOptions.value?.[walking.value ? 'driving' : 'walking']
+  return other?.status === 'route_found' ? other.geometry : undefined
+})
 const primaryReason = computed(() => risk.value && assessedRoute.value ? riskSummary(risk.value, assessedRoute.value) : '')
 // Dashed straight line from the chosen point to the attached road node. It is not part of the evaluated route.
 const routeAccess = computed<LineString | undefined>(() => {
@@ -94,7 +103,10 @@ const routeStartLabel = computed(() => manualPosition.value && (currentScenario.
   : currentScenario.value ? 'Confirmed GPS position' : origins.value.find(({ id }) => id === start.value)?.name ?? 'Starting position')
 const routeGuidance = computed(() => showingSteps.value && routeFound.value ? [
   tr('Start at {position}.', { position: tr(routeStartLabel.value) }),
-  tr('Follow the highlighted driving route on the map.'),
+  ...(walking.value ? [
+    tr('Walk to {destination} along the dotted route on the map.', { destination: tr(routeFound.value.destination.name) }),
+    tr('Keep to paths and roads away from smoke; walking times are estimates.'),
+  ] : [tr('Follow the highlighted driving route on the map.')]),
   tr('Confirm arrival at {destination}.', { destination: tr(routeFound.value.destination.name) }),
 ] : undefined)
 const arrived = computed(() => state.value === 'arrived')
@@ -154,7 +166,7 @@ function useMapStart(position: Position) {
   selectingStart.value = false
 }
 
-// Shown when "Find driving route" is pressed before a usable start exists, so the button is never a silent no-op.
+// Shown when "Find route" is pressed before a usable start exists, so the button is never a silent no-op.
 const startPrompt = ref(false)
 watch([() => point.value, () => manualPosition.value], () => { startPrompt.value = false })
 
@@ -218,7 +230,9 @@ watch(showMap, (visible) => { if (!visible) { mapReady.value = false; selectingS
       <section class="calm-card calm-action-card" :data-action-state="state" :data-risk="risk?.level" aria-labelledby="citizen-title">
         <CitizenRouteCard v-if="routeFound && risk && !editingStart" ref="route-card"
           :title="tr(copy.title)"
-          :duration="tr('{minutes} min {seconds} s', { minutes: Math.floor(routeFound.duration_s / 60), seconds: routeFound.duration_s % 60 })"
+          :duration="tr(formatDuration(routeFound.duration_s))" :mode="travelMode" :options="travelChoices"
+          :arrival="tr(arrivalText(routeFound.estimated_arrival_time, currentScenario))"
+          :attachment="tr(attachmentText(routeFound.origin_attachment_m))" @mode="selectTravelMode"
           :confirming="state === 'evacuating'" :risk-level="risk.level" :risk-reason="primaryReason" :guidance="routeGuidance"
           @steps="setSteps(true)" @close-steps="setSteps(false)" @begin="confirmRouteStart" @arrival="confirmArrival"
           @start="toggleStartOptions" @details="routeDetails?.open()" />
@@ -272,6 +286,13 @@ watch(showMap, (visible) => { if (!visible) { mapReady.value = false; selectingS
 
             <div v-if="unavailableRoute && risk" class="calm-refusal">
               <p><strong>{{ riskLabels[risk.level] }}</strong> · {{ primaryReason }}</p>
+              <ul v-if="travelChoices" class="calm-modes" :aria-label="tr('Travel modes')">
+                <li v-for="option in travelChoices" :key="option.mode">
+                  <button type="button" :aria-pressed="option.mode === travelMode" :disabled="!option.available"
+                    @click="selectTravelMode(option.mode)">{{ tr(option.name) }} · {{ tr(option.label) }}</button>
+                  <small v-if="option.reason">{{ option.reason }}</small>
+                </li>
+              </ul>
               <p>Follow official instructions from emergency services.</p>
             </div>
             <!-- Also rendered next to a found route, so "Change starting point" on the route card can open this dialog. -->
@@ -309,7 +330,7 @@ watch(showMap, (visible) => { if (!visible) { mapReady.value = false; selectingS
                 <StatusMessage :error="locationError" />
                 <p v-if="startPrompt" role="status">{{ tr(startPromptText) }}</p>
                 <button class="calm-primary" type="button" :disabled="routing || loading"
-                  @click="requestRoute()">{{ tr('Find driving route') }}</button>
+                  @click="requestRoute()">{{ tr('Find route') }}</button>
               </MapDialog>
             </template>
             <template v-if="needsRouteInputs || (editingStart && routeFound && currentScenario)">
@@ -318,7 +339,7 @@ watch(showMap, (visible) => { if (!visible) { mapReady.value = false; selectingS
               <p v-else-if="!unavailableRoute && manualPosition && (currentScenario || start === 'manual')">{{ tr('Map starting point selected') }}</p>
               <button v-if="!unavailableRoute && (!currentScenario || manualPosition)" class="calm-primary" type="button"
                 :disabled="routing || loading || selectingStart" @click="requestRoute()">
-                {{ tr('Find driving route') }}
+                {{ tr('Find route') }}
               </button>
               <button v-if="mapStartAvailable && mapReady" ref="choose-start" type="button" :aria-pressed="selectingStart"
                 :class="{ 'calm-primary': currentScenario && !selectingStart && (unavailableRoute || (!canLocate && !manualPosition)) }"
@@ -374,6 +395,7 @@ watch(showMap, (visible) => { if (!visible) { mapReady.value = false; selectingS
         <ForecastMap class="calm-map" :label="tr('Evacuation map')" :data="arrived ? undefined : visibleForecast" :bounds="arrived ? undefined : scenario?.bounds"
           :offset="offset" :road-offset="routeRoadOffset" :route="routeFound?.geometry" :destination="arrived ? arrivedDestination : routeFound?.destination"
           :access="routeAccess" :route-risk="risk?.level" :destination-at-risk="destinationAtRisk(risk)"
+          :travel-mode="travelMode" :alternative="alternativeRoute"
           :selecting="selectingStart" @ready="mapReady = true" @select-position="useMapStart" navigation />
         <p v-if="scenario && !routeFound && !arrived" class="calm-map-name">{{ scenario.name }}</p>
       </section>

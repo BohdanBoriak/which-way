@@ -5,6 +5,6 @@ defineEmits<{ retry: [] }>()
 </script>
 
 <template>
-  <p v-if="mockMode">Mock mode ? Synthetic test data</p>
+  <p v-if="mockMode">Mock mode · Synthetic test data</p>
   <BackendStatus v-else @retry="$emit('retry')" />
 </template>

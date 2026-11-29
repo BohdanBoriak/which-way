@@ -1,0 +1,70 @@
+import { riskSummary, routeRisk } from '../api/routeRisk'
+import type { RouteOptions, RouteResult, RouteRiskLevel, TravelMode } from '../api/types'
+
+export const travelModes: readonly TravelMode[] = ['driving', 'walking']
+export const modeNames: Record<TravelMode, string> = { driving: 'Car', walking: 'Walk' }
+export const modeHeadings: Record<TravelMode, string> = { driving: 'By car', walking: 'On foot' }
+
+// The backend reports a scenario without walkable data as insufficient_data with risk code mode_not_supported.
+export function modeSupported(route: RouteResult) {
+  return !(route.status !== 'route_found' && route.risk?.reasons.some(({ code }) => code === 'mode_not_supported'))
+}
+
+const riskRank: Record<RouteRiskLevel, number> = { safe: 0, caution: 1, unsafe: 2 }
+
+// Lower is better: any non-unsafe option beats an unsafe one, then a found route beats none, then the lower risk.
+function score(route: RouteResult) {
+  const level = routeRisk(route).level
+  return (level === 'unsafe' ? 100 : 0) + (route.status === 'route_found' ? 0 : 10) + riskRank[level]
+}
+
+// Car is the default unless walking is strictly better. An unsupported mode is never selected.
+export function defaultTravelMode(options: RouteOptions): TravelMode {
+  if (!modeSupported(options.walking)) return 'driving'
+  if (!modeSupported(options.driving)) return 'walking'
+  return score(options.walking) < score(options.driving) ? 'walking' : 'driving'
+}
+
+export function formatDuration(seconds: number) {
+  const minutes = Math.floor(seconds / 60)
+  if (minutes < 20) return `${minutes} min ${seconds % 60} s`
+  const rounded = Math.round(seconds / 60)
+  return rounded < 60 ? `${rounded} min` : `${Math.floor(rounded / 60)} h ${rounded % 60} min`
+}
+
+export type TravelOption = {
+  mode: TravelMode
+  name: string
+  available: boolean
+  duration?: string
+  level?: RouteRiskLevel
+  label: string
+  reason: string
+}
+
+const shortLabels: Record<RouteRiskLevel, string> = { safe: 'Safe', caution: 'Caution', unsafe: 'Unsafe' }
+
+export function travelOption(mode: TravelMode, route: RouteResult): TravelOption {
+  const name = modeNames[mode]
+  if (!modeSupported(route)) return { mode, name, available: false, label: 'Not available for this area', reason: '' }
+  const risk = routeRisk(route)
+  const found = route.status === 'route_found'
+  return {
+    mode, name, available: true, level: risk.level,
+    duration: found ? formatDuration(route.duration_s) : undefined,
+    label: found ? shortLabels[risk.level] : route.status === 'no_route' ? 'No route' : 'Not enough data',
+    reason: riskSummary(risk, route),
+  }
+}
+
+// Replays (historical and synthetic) run on the scenario clock, so their arrival is shown in UTC; live routes use local time.
+export function arrivalText(timestamp: string, live: boolean) {
+  const time = new Intl.DateTimeFormat('en-GB', {
+    hour: '2-digit', minute: '2-digit', hourCycle: 'h23', ...(live ? {} : { timeZone: 'UTC' }),
+  }).format(new Date(timestamp))
+  return `Arrive ${time}${live ? '' : ' UTC'}`
+}
+
+export function attachmentText(metres: number | undefined) {
+  return metres === undefined ? '' : `Starts at the nearest road, ${Math.round(metres)} m away`
+}

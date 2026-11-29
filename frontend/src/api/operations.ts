@@ -1,9 +1,9 @@
 import { apiGet, apiPost } from './client'
 import { parseLiveFires, type Bbox } from './liveFires'
-import { parseComparedRoutes, parseRouteResult } from './routeResult'
+import { parseComparedRoutes, parseRouteOptions, parseRouteResult } from './routeResult'
 import type {
   DecodeAlertRequest, DecodeAlertResult, EncodeAlertRequest, EncodeAlertResult, Forecast, Incident,
-  Point, RouteRequest, Scenario, ScenarioDetail, StartForecast,
+  Point, RouteOptionsRequest, RouteRequest, Scenario, ScenarioDetail, StartForecast,
 } from './types'
 
 export const api = {
@@ -26,6 +26,8 @@ export const api = {
     apiGet<Forecast>(`/api/forecasts/${encodeURIComponent(id)}`, signal),
   route: async (body: RouteRequest, signal?: AbortSignal) =>
     parseRouteResult(await apiPost<unknown>('/api/routes', body, signal), body),
+  routeOptions: async (body: RouteOptionsRequest, signal?: AbortSignal) =>
+    parseRouteOptions(await apiPost<unknown>('/api/routes/options', body, signal), body),
   compareRoutes: async (body: RouteRequest, signal?: AbortSignal) =>
     parseComparedRoutes(await apiPost<unknown>('/api/routes?include_explanation=true', body, signal), body),
   encodeAlert: (body: EncodeAlertRequest, signal?: AbortSignal) =>

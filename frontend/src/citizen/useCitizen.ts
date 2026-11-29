@@ -2,7 +2,7 @@ import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch, type Ref 
 import { ApiError, describeError, isConnectionError } from '../api/client'
 import { api } from '../api/operations'
 import { eligibleDestination, validPosition, verifyRouteDestination } from '../api/routeResult'
-import type { Incident, Point, ScenarioDetail } from '../api/types'
+import type { Incident, Point, RouteOptions, ScenarioDetail, TravelMode } from '../api/types'
 import { confirmPublishedForecast, forecastDestinations, loadForecastData, type ForecastData } from '../map/artifacts'
 import { frameForDeparture } from '../map/forecastFrame'
 import { mockMode } from '../shared/mode'
@@ -10,6 +10,7 @@ import { atOffset, fromUtcInput, utcInput } from '../shared/time'
 import { actionState, initialAction, transition, type ActionEvent } from './action/engine'
 import { BrowserLocationError, locationAvailability, readBrowserLocation } from './browserLocation'
 import { locationIssues } from './locationCopy'
+import { defaultTravelMode, modeSupported, travelModes } from './travelOptions'
 
 export function useCitizen(incidentId: Ref<string>) {
   const incident = ref<Incident>()
@@ -24,6 +25,9 @@ export function useCitizen(incidentId: Ref<string>) {
   const manualPosition = ref<Point>()
   // The origin sent with the current route request, so the map can show an attached start's access leg.
   const routeOrigin = ref<Point>()
+  // Car and walking alternatives for the current request; `route` is always the selected one.
+  const routeOptions = shallowRef<RouteOptions>()
+  const travelMode = ref<TravelMode>('driving')
   const locating = ref(false)
   const locationError = ref('')
   const loading = ref(false)
@@ -59,6 +63,7 @@ export function useCitizen(incidentId: Ref<string>) {
     routeRequest?.abort()
     routeDeparture.value = ''
     routeOrigin.value = undefined
+    routeOptions.value = undefined
     routeError.value = ''
     routing.value = false
     locating.value = false
@@ -145,15 +150,17 @@ export function useCitizen(incidentId: Ref<string>) {
       if (controller.signal.aborted) return
       const departureTime = live ? new Date().toISOString() : fromUtcInput(departure.value)
       routeOrigin.value = origin
-      const result = await api.route({
+      const options = await api.routeOptions({
         incident_id: current.incident_id, forecast_id: current.forecast_id,
-        origin, departure_time: departureTime, travel_mode: 'driving',
+        origin, departure_time: departureTime,
         ...(destination.value && { destination_id: destination.value }),
       }, controller.signal)
       checkForecastWindow()
       if (controller.signal.aborted) return
-      if (result.forecast_id !== current.forecast_id) throw new ApiError('Route response belongs to a different forecast.')
-      if (result.status === 'route_found') {
+      for (const mode of travelModes) {
+        const result = options[mode]
+        if (result.forecast_id !== current.forecast_id) throw new ApiError('Route response belongs to a different forecast.')
+        if (result.status !== 'route_found') continue
         verifyRouteDestination(result, current.scenario_type, forecastDestinations(forecast.value))
         const frame = frameForDeparture(current, departureTime)
         if (frame === undefined || frameForDeparture(current, result.estimated_arrival_time) === undefined) {
@@ -162,13 +169,15 @@ export function useCitizen(incidentId: Ref<string>) {
         offset.value = frame
         routeDeparture.value = departureTime
       }
-      dispatch({ type: 'route_resolved', route: result })
+      routeOptions.value = options
+      travelMode.value = defaultTravelMode(options)
+      dispatch({ type: 'route_resolved', route: options[travelMode.value] })
     } catch (error) {
       if (!controller.signal.aborted) {
         if (isConnectionError(error)) markDisconnected()
         routeError.value = error instanceof BrowserLocationError ? locationIssues[error.issue]
           : error instanceof ApiError && error.status === 404 && !error.code
-            ? 'Driving routing is not available from this backend yet.' : describeError(error)
+            ? 'Routing is not available from this backend yet.' : describeError(error)
       }
     } finally {
       if (routeRequest === controller) {
@@ -287,6 +296,14 @@ export function useCitizen(incidentId: Ref<string>) {
     if (!signal.aborted && !loadError.value && recalculate && !currentScenario.value) void calculate()
   }
 
+  // Switches between the already verified alternatives; not while an evacuation is under way.
+  function selectTravelMode(mode: TravelMode) {
+    const options = routeOptions.value
+    if (!options || !modeSupported(options[mode]) || action.value.progress !== 'idle' || mode === travelMode.value) return
+    travelMode.value = mode
+    dispatch({ type: 'route_resolved', route: options[mode] })
+  }
+
   function confirmManual(longitude: number, latitude: number) {
     if (syntheticScenario.value) return
     if (!validPosition([longitude, latitude])) {
@@ -342,6 +359,6 @@ export function useCitizen(incidentId: Ref<string>) {
   return {
     incident, scenario, forecast, offset, routeDeparture, routeOrigin, verifiedAt, origins, start, departure, destination, destinations,
     currentScenario, syntheticScenario, manualPosition, locating, locationError, canLocate, point, route, loading, routing,
-    loadError, routeError, state, action, dispatch, refresh, calculate, confirmManual,
+    loadError, routeError, state, action, dispatch, refresh, calculate, confirmManual, routeOptions, travelMode, selectTravelMode,
   }
 }

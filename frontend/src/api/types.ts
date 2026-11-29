@@ -60,16 +60,18 @@ export type RouteRequest = {
   forecast_id: string
   origin: Point
   departure_time: string
-  travel_mode: 'driving'
+  travel_mode: TravelMode
   destination_id?: string
 }
+export type TravelMode = 'driving' | 'walking'
+export type RouteOptionsRequest = Omit<RouteRequest, 'travel_mode'>
 // origin_attachment_m: straight-line metres from the requested origin to the graph node where the route starts.
 // Present only when the backend attached an off-graph origin. That access leg is not evaluated against the hazard.
 export type RouteRiskLevel = 'safe' | 'caution' | 'unsafe'
 export type RouteRiskReason = { code: string; severity: 'info' | 'caution' | 'unsafe'; message: string; at?: string | null }
 export type RouteRisk = { level: RouteRiskLevel; reasons: RouteRiskReason[] }
 
-export type RouteResult = { forecast_id: string; warnings: string[]; origin_attachment_m?: number; risk?: RouteRisk } &
+export type RouteResult = { forecast_id: string; travel_mode?: TravelMode; warnings: string[]; origin_attachment_m?: number; risk?: RouteRisk } &
   ({
     status: 'route_found'
     geometry: LineString
@@ -93,6 +95,7 @@ export type RouteComparison = {
     margin_s?: number
   }
 }
+export type RouteOptions = Record<TravelMode, RouteResult>
 export type ComparedRoutes = {
   route: RouteResult
   explanation?: { destination_id?: string; comparisons: RouteComparison[] }

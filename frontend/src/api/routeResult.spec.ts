@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import fixtures from '../../../contracts/examples/api.json?raw'
-import { eligibleDestination, parseComparedRoutes, parseRouteResult, verifyRouteDestination } from './routeResult'
+import { eligibleDestination, parseComparedRoutes, parseRouteOptions, parseRouteResult, verifyRouteDestination } from './routeResult'
 import type { Destination, RouteRequest } from './types'
 
 const { cases } = JSON.parse(fixtures)
@@ -99,5 +99,36 @@ describe('destination eligibility', () => {
     expect(eligibleDestination(real, 'historical')).toBe(true)
     expect(eligibleDestination(real, 'current')).toBe(true)
     expect(eligibleDestination(real, 'synthetic')).toBe(false)
+  })
+})
+
+describe('car and walking route options', () => {
+  const options = cases.route_options
+  const body = options.request as Parameters<typeof parseRouteOptions>[1]
+
+  it('accepts the canonical options response and parses each side for its own mode', () => {
+    const parsed = parseRouteOptions(options.response, body)
+    expect(parsed.driving).toMatchObject({ status: 'route_found', travel_mode: 'driving' })
+    expect(parsed.walking).toMatchObject({ status: 'no_route', travel_mode: 'walking' })
+  })
+
+  it.each([
+    ['a swapped echo', { driving: { ...options.response.driving, travel_mode: 'walking' } }],
+    ['a missing echo', { walking: { ...options.response.walking, travel_mode: undefined } }],
+    ['a missing side', { walking: undefined }],
+    ['an invalid side', { walking: { ...options.response.walking, status: 'unknown' } }],
+    ['an unexpected mode', { cycling: options.response.walking }],
+  ])('rejects %s', (_, change) => {
+    expect(() => parseRouteOptions({ ...options.response, ...change }, body)).toThrow('could not be verified')
+  })
+
+  it('rejects a side tagged with another forecast', () => {
+    expect(() => parseRouteOptions({ ...options.response, walking: { ...options.response.walking, forecast_id: 'old' } }, body))
+      .toThrow('different forecast')
+  })
+
+  it('rejects a single route whose travel mode echo differs from the request', () => {
+    expect(() => parseRouteResult({ ...accepted, travel_mode: 'walking' }, request)).toThrow('could not be verified')
+    expect(parseRouteResult({ ...accepted, travel_mode: 'driving' }, request).status).toBe('route_found')
   })
 })

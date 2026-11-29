@@ -1,6 +1,6 @@
 import { flushPromises, mount } from '@vue/test-utils'
 import { defineComponent, ref } from 'vue'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ApiError } from '../api/client'
 import apiFixtures from '../../../contracts/examples/api.json?raw'
 import manifestFixture from '../../../contracts/examples/forecasts/forecast_demo_01/manifest.json?raw'
@@ -13,7 +13,7 @@ const manifest = JSON.parse(manifestFixture) as ForecastData['manifest']
 const found = cases.route_found.response as RouteResult
 const destination = cases.route_found.response.destination as Destination
 const citizenApi = vi.hoisted(() => ({
-  incident: vi.fn(), scenario: vi.fn(), route: vi.fn(), artifacts: vi.fn(), confirmForecast: vi.fn(),
+  incident: vi.fn(), scenario: vi.fn(), route: vi.fn(), routeOptions: vi.fn(), artifacts: vi.fn(), confirmForecast: vi.fn(),
   published: { destinations: undefined as Destination[] | undefined },
 }))
 vi.mock('../api/operations', () => ({ api: citizenApi }))
@@ -29,6 +29,14 @@ function deferred<T>() {
 }
 
 const mounted: Array<{ unmount: () => void }> = []
+const unsupportedWalk = cases.walking_mode_not_supported.response as RouteResult
+// Most cases below script the driving result; walking is unavailable unless a test says otherwise.
+beforeEach(() => {
+  citizenApi.routeOptions.mockImplementation(async (body: object, signal: AbortSignal) => {
+    const driving = await citizenApi.route({ ...body, travel_mode: 'driving' }, signal) as RouteResult
+    return { driving, walking: { ...unsupportedWalk, forecast_id: driving.forecast_id } }
+  })
+})
 afterEach(() => {
   for (const wrapper of mounted.splice(0)) wrapper.unmount()
   vi.resetAllMocks()
@@ -230,5 +238,34 @@ describe('citizen routing', () => {
     expect(citizenApi.route.mock.calls.map(([body]) => [body.departure_time, body.origin.coordinates])).toEqual([
       ['2026-11-27T12:05:00.000Z', [24.01, 49.01]], ['2026-11-27T12:06:00.000Z', [24.03, 49.01]],
     ])
+  })
+})
+
+describe('car and walking alternatives', () => {
+  it('requests both modes once, selects the better one and switches the drawn route', async () => {
+    if (found.status !== 'route_found') throw new Error('Expected a found route fixture')
+    const state = await activeCitizen()
+    const walk = { ...cases.route_found_walking.response, destination } as RouteResult
+    const blocked = { ...cases.no_route.response, travel_mode: 'driving' } as RouteResult
+    citizenApi.routeOptions.mockResolvedValueOnce({ driving: blocked, walking: walk })
+    await state.calculate()
+    expect(citizenApi.routeOptions).toHaveBeenCalledTimes(1)
+    expect(citizenApi.routeOptions.mock.calls[0]![0]).not.toHaveProperty('travel_mode')
+    expect(state.travelMode.value).toBe('walking')
+    expect(state.route.value).toBe(walk)
+    expect(state.state.value).toBe('route_available')
+    state.selectTravelMode('driving')
+    expect(state.route.value).toBe(blocked)
+    expect(state.state.value).toBe('no_route')
+  })
+
+  it('keeps the car and refuses to select walking where it is not supported', async () => {
+    const state = await activeCitizen()
+    citizenApi.route.mockResolvedValueOnce(found)
+    await state.calculate()
+    expect(state.travelMode.value).toBe('driving')
+    state.selectTravelMode('walking')
+    expect(state.travelMode.value).toBe('driving')
+    expect(state.route.value).toBe(found)
   })
 })

@@ -40,6 +40,7 @@ vi.mock('./useCitizen', () => ({
       state: computed(() => live ? 'no_route' : 'location_required'),
       action: shallowRef({ forecastReady: true, connected: true, stale: false, officialInstruction: null }),
       dispatch: vi.fn(), refresh: vi.fn(), calculate, confirmManual: vi.fn(),
+      routeOptions: shallowRef(), travelMode: ref('driving'), selectTravelMode: vi.fn(),
     }
   },
 }))
@@ -74,9 +75,9 @@ async function mountCitizen() {
   return wrapper
 }
 
-it('never treats "Find driving route" as a silent no-op before a start is chosen', async () => {
+it('never treats "Find route" as a silent no-op before a start is chosen', async () => {
   const wrapper = await mountCitizen()
-  const find = wrapper.findAll('button').filter((button) => button.text() === 'Find driving route')
+  const find = wrapper.findAll('button').filter((button) => button.text() === 'Find route')
   const main = find.find((button) => !button.element.closest('dialog'))!
   expect(main.attributes('disabled')).toBeUndefined()
   await main.trigger('click')
