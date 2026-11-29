@@ -20,7 +20,8 @@ from app.forecasts.models import RequestTime
 from app.forecasts.repository import StoredRoadClock
 from app.geodata.models import EntityId, Latitude, Longitude, Point, Position, Text
 from app.geodata.osm import WALKING_SPEED_M_S
-from app.safe_points import FireExtent, RouteDestination, WalkingRules, safe_point_destination, safe_points
+from app.route_summary import FireArea, RouteSummary, observation_fire, summarize_route
+from app.safe_points import RouteDestination, WalkingRules, safe_point_destination, safe_points
 from app.scenarios import Destination
 
 
@@ -148,6 +149,8 @@ class RouteFound(RouteOutcome):
     duration_s: Annotated[int, Field(ge=0)]
     estimated_arrival_time: RouteTime
     minimum_time_margin_s: NonnegativeNumber | SkipJsonSchema[None] = None
+    # Road types along the route and its distance from the fire. Additive and optional.
+    route_summary: RouteSummary | SkipJsonSchema[None] = None
 
 
 class RouteUnavailable(RouteOutcome):
@@ -387,7 +390,7 @@ def _choose_route(
 
 def evaluate_route(
     command: RouteRequest, clock: StoredRoadClock, margin_s: float, attach_m: float = 0, *,
-    walking: WalkingRules | None = None, fire: FireExtent | None = None,
+    walking: WalkingRules | None = None, fire: FireArea | None = None,
 ) -> RouteFound | RouteUnavailable:
     """Evaluate a pinned route in the requested travel mode and echo the mode in the result.
 
@@ -398,13 +401,17 @@ def evaluate_route(
     Walking without a requested destination also considers safe points (walkable nodes safe within the horizon and
     at least walking.min_fire_m from the fire; none without fire geometry) and caps the route at walking.max_m.
     """
-    result = _evaluate_route(command, clock, margin_s, attach_m, walking or WalkingRules(), fire)
+    # Without published hazard frames (direct engine calls) the fire is the clock's observations only.
+    result = _evaluate_route(
+        command, clock, margin_s, attach_m, walking or WalkingRules(),
+        fire if fire is not None else observation_fire(clock),
+    )
     return result.model_copy(update={"travel_mode": command.travel_mode})
 
 
 def _evaluate_route(
     command: RouteRequest, clock: StoredRoadClock, margin_s: float, attach_m: float, walking: WalkingRules,
-    fire: FireExtent | None,
+    fire: FireArea | None,
 ) -> RouteFound | RouteUnavailable:
     snapshot = clock.snapshot
     synthetic = snapshot.inputs.scenario_type == "synthetic"
@@ -532,4 +539,7 @@ def _evaluate_route(
         destination=destination, distance_m=route.distance_m, duration_s=duration,
         estimated_arrival_time=arrival.isoformat(timespec="seconds").removesuffix("+00:00") + subsecond + "Z",
         minimum_time_margin_s=_conservative_float(gap) if gap is not None else None,
+        route_summary=summarize_route(
+            clock, route.edge_ids, route.coordinates, destination.position.coordinates, fire,
+        ),
     )

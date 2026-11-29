@@ -919,7 +919,46 @@ components:
                 Straight-line metres from the requested origin to the road node where the route starts.
                 Present only when the origin was attached. The access leg is not evaluated against the hazard
                 and is excluded from geometry, distance and duration.
+            route_summary:
+              $ref: '#/components/schemas/RouteSummary'
+              description: Optional road types along the route and distances from the fire. Both travel modes.
       unevaluatedProperties: false
+    RouteSummary:
+      type: object
+      additionalProperties: false
+      required: [road_types]
+      description: |
+        "Fire" is the union of every published hazard_forecast frame polygon up to the forecast horizon plus the
+        scenario's active_fire and thermal_anomaly observations up to the forecast reference time. Distances are
+        metric (scenario projected CRS), rounded to 0.1 m, and 0 where the geometry touches or lies in the fire.
+      properties:
+        road_types:
+          type: array
+          description: |
+            Metres per road type over the route edges. Only types with distance_m > 0, longest first. They sum
+            to the route distance_m within 1 m.
+          items: { $ref: '#/components/schemas/RouteRoadType' }
+        min_distance_to_fire_m:
+          type: [number, 'null']
+          minimum: 0
+          description: Minimum distance from the route geometry to the fire. Absent or null without fire geometry.
+        destination_distance_to_fire_m:
+          type: [number, 'null']
+          minimum: 0
+          description: Distance from the destination point to the fire. Absent or null without fire geometry.
+    RouteRoadType:
+      type: object
+      additionalProperties: false
+      required: [type, distance_m]
+      properties:
+        type:
+          type: string
+          enum: [paved_road, unpaved_road, path, steps]
+          description: |
+            By OSM highway tag. paved_road: car road classes motorway ... living_street, service, unclassified
+            (and links). unpaved_road: track. path: path, footway, pedestrian, cycleway, bridleway. steps: steps.
+            Untagged (synthetic) edges count as paved_road when cars may use them, otherwise path.
+        distance_m: { type: number, exclusiveMinimum: 0 }
     RouteUnavailable:
       allOf:
         - $ref: '#/components/schemas/RouteOutcome'

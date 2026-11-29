@@ -466,6 +466,13 @@
           }
         },
         "distance_m": 1400,
+        "route_summary": {
+          "road_types": [
+            { "type": "paved_road", "distance_m": 1400 }
+          ],
+          "min_distance_to_fire_m": 620.0,
+          "destination_distance_to_fire_m": 1840.0
+        },
         "duration_s": 300,
         "estimated_arrival_time": "2026-11-27T12:10:00Z",
         "minimum_time_margin_s": 120,
@@ -581,6 +588,13 @@
           }
         },
         "distance_m": 1400,
+        "route_summary": {
+          "road_types": [
+            { "type": "paved_road", "distance_m": 1400 }
+          ],
+          "min_distance_to_fire_m": 620.0,
+          "destination_distance_to_fire_m": 1840.0
+        },
         "duration_s": 300,
         "estimated_arrival_time": "2026-11-27T12:10:00Z",
         "minimum_time_margin_s": 120,
@@ -650,6 +664,14 @@
           }
         },
         "distance_m": 1250,
+        "route_summary": {
+          "road_types": [
+            { "type": "paved_road", "distance_m": 830 },
+            { "type": "path", "distance_m": 420 }
+          ],
+          "min_distance_to_fire_m": 540.0,
+          "destination_distance_to_fire_m": 1840.0
+        },
         "duration_s": 1042,
         "estimated_arrival_time": "2026-11-27T12:22:22Z",
         "minimum_time_margin_s": 95,
@@ -826,6 +848,13 @@
             }
           },
           "distance_m": 1400,
+          "route_summary": {
+            "road_types": [
+              { "type": "paved_road", "distance_m": 1400 }
+            ],
+            "min_distance_to_fire_m": 620.0,
+            "destination_distance_to_fire_m": 1840.0
+          },
           "duration_s": 300,
           "estimated_arrival_time": "2026-11-27T12:10:00Z",
           "minimum_time_margin_s": 120,

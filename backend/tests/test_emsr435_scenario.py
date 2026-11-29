@@ -153,6 +153,11 @@ def test_full_historical_run_forecasts_and_routes(tmp_path, check_openapi) -> No
         # Structured risk mirrors the warnings: a real, unverified destination is informational only.
         assert found["risk"]["level"] == "safe", found["risk"]
         assert [item["code"] for item in found["risk"]["reasons"]] == ["outside_modeled_spread", "unverified_destination"]
+        # Route summary: OSM road classes along the route, and metres from the modeled fire and the detections.
+        summary = found["route_summary"]
+        assert abs(sum(item["distance_m"] for item in summary["road_types"]) - found["distance_m"]) <= 1
+        assert {item["type"] for item in summary["road_types"]} <= {"paved_road", "unpaved_road", "path", "steps"}
+        assert 1000 < summary["min_distance_to_fire_m"] <= summary["destination_distance_to_fire_m"]
         kopachi = outcomes["start_emsr435_kopachi"]
         assert kopachi["status"] == "no_route", kopachi
         assert kopachi["risk"]["level"] == "unsafe"

@@ -41,11 +41,12 @@ from app.location import (
     hazard_onset, position_problem, uncertainty_m,
 )
 from app.route_preview import explain_route
+from app.route_summary import FireIndex
 from app.routes import (
     RouteOptions, RouteOptionsRequest, RouteRequest, RouteResult, RouteUnavailable, evaluate_route, risk_reason,
     route_risk, route_warnings,
 )
-from app.safe_points import WalkingRules, fire_extent
+from app.safe_points import WalkingRules
 from app.scenarios import LIVE_PREFIX, ScenarioDetail, ScenarioSummary, load_scenarios
 
 
@@ -102,6 +103,7 @@ def create_app(
     search_radius_m = location_search_radius_m()
     attach_m = route_attach_m()
     walking_rules = WalkingRules(max_m=walk_max_m(), min_fire_m=walk_min_fire_m())
+    fires = FireIndex(artifacts)
     if fire_provider is None and live_fires_enabled():
         fire_provider = FirmsProvider()
 
@@ -236,9 +238,8 @@ def create_app(
             ), margin_s
         pinned_margin = clock.snapshot.evacuation_preview_margin_s
         selected_margin = margin_s if pinned_margin is None else pinned_margin
-        fire = fire_extent(artifacts, clock) if command.travel_mode == "walking" else None
         return evaluate_route(
-            command, clock, selected_margin, attach_m, walking=walking_rules, fire=fire,
+            command, clock, selected_margin, attach_m, walking=walking_rules, fire=fires.fire(clock),
         ), selected_margin
 
     @app.post(
