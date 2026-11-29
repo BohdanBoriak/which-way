@@ -15,3 +15,10 @@ export function formatUtc(timestamp: string) {
     dateStyle: 'medium', timeStyle: 'medium', timeZone: 'UTC',
   }).format(new Date(timestamp)) + ' UTC'
 }
+
+// Date and time in UTC for replays (historical or synthetic), where the viewer's local clock has no meaning.
+export function formatUtcShort(timestamp: string, locale = 'en-GB') {
+  return new Intl.DateTimeFormat(locale, {
+    day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit', hourCycle: 'h23', timeZone: 'UTC',
+  }).format(new Date(timestamp)) + ' UTC'
+}

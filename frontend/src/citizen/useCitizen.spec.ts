@@ -192,6 +192,17 @@ describe('citizen routing', () => {
     expect(citizenApi.route).toHaveBeenCalledTimes(1)
   })
 
+  it('departs a historical replay at the forecast reference time, like the operator route comparison', async () => {
+    const state = await activeCitizen({ ...manifest, scenario_type: 'historical' })
+    expect(state.departure.value).toBe(manifest.forecast_reference_time.slice(0, 19))
+    citizenApi.published.destinations = [{ ...destination, provenance: 'observed', verification_status: 'unverified' }]
+    citizenApi.route.mockResolvedValueOnce(cases.no_route.response)
+    await state.calculate()
+    expect(citizenApi.route).toHaveBeenCalledWith(expect.objectContaining({
+      departure_time: manifest.forecast_reference_time,
+    }), expect.anything())
+  })
+
   it('locks the map to the frame at or before the requested departure', async () => {
     const state = await activeCitizen()
     state.departure.value = '2026-11-27T12:16:15'

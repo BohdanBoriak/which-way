@@ -212,7 +212,7 @@ watch([map, () => props.data, () => props.destination, () => props.visibility &&
   if (props.navigation && destination) {
     const tag = document.createElement('span')
     tag.className = 'map-destination-tag'
-    tag.textContent = destination.name
+    tag.textContent = tr(destination.name)
     const narrow = instance.getContainer().clientWidth < 740
     markers.push(new Marker({ element: tag, anchor: narrow ? 'bottom' : 'bottom-right', offset: narrow ? [0, -8] : [-4, -4] })
       .setLngLat(destination.position.coordinates).addTo(instance))

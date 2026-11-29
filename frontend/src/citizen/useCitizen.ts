@@ -245,7 +245,10 @@ export function useCitizen(incidentId: Ref<string>, demoAlert = ref(false), demo
           const manifest = data.manifest
           forecast.value = data
           if (!departure.value && !currentScenario.value) {
-            const initialOffset = syntheticScenario.value && !mockMode ? 0 : Math.min(300, manifest.forecast_horizon_s)
+            // Replays (historical and synthetic) depart at the forecast reference time, the same clock the operator's
+            // route comparison and Road Clock use, so both interfaces describe the same moment. Only the offline mock
+            // keeps +5 min because its canned route outcomes are keyed to 12:05 UTC.
+            const initialOffset = mockMode ? Math.min(300, manifest.forecast_horizon_s) : 0
             departure.value = utcInput(atOffset(manifest.forecast_reference_time, initialOffset))
             if (!mockMode && manifest.scenario_id === 'scenario_demo_01'
               && destinations.value.some(({ destination_id }) => destination_id === 'destination_demo_01')) {
