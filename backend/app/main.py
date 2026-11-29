@@ -1,5 +1,6 @@
 import json
 import logging
+import time
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
@@ -41,12 +42,14 @@ from app.location import (
 )
 from app.route_preview import explain_route
 from app.routes import RouteRequest, RouteResult, RouteUnavailable, evaluate_route, route_warnings
-from app.scenarios import ScenarioDetail, ScenarioSummary, load_scenarios
+from app.scenarios import LIVE_PREFIX, ScenarioDetail, ScenarioSummary, load_scenarios
 
 
 logger = logging.getLogger(__name__)
 NO_STORE_ERRORS = frozenset({"/api/routes", "/api/location/assessment", "/api/live-fires", "/api/live-scenarios", "/api/live-guidance"})
 LIVE_FIRES_CACHE = "public, max-age=120"
+# Downloads of an operator live build end within this, behind the proxy's 60 s read timeout.
+LIVE_DOWNLOAD_BUDGET_S = 45.0
 
 
 class HealthResponse(BaseModel):
@@ -330,7 +333,26 @@ def create_app(
             logger.warning("Live fire layer failed: %s", type(error).__name__)
             return failed_layer()
 
-    live_registry = LiveScenarioRegistry(storage, scenes)
+    def forecast_window(forecast_id: str) -> tuple[datetime, datetime] | None:
+        try:
+            manifest = json.loads((artifacts / "forecasts" / forecast_id / "manifest.json").read_bytes())
+            start = datetime.fromisoformat(manifest["forecast_reference_time"].replace("Z", "+00:00"))
+            return start, start + timedelta(seconds=manifest["forecast_horizon_s"])
+        except (OSError, ValueError, KeyError, TypeError):
+            return None
+
+    def live_scenarios_in_use() -> set[str]:
+        """Live scenarios that must not be pruned: a forecast still running, or an active incident still valid now."""
+        now = datetime.now(UTC)
+        used = {scenario_id for scenario_id, _, _ in list(guidance.inflight)}
+        for incident in store.list_active():
+            if incident.scenario_id.startswith(LIVE_PREFIX) and incident.forecast_id is not None:
+                window = forecast_window(incident.forecast_id)
+                if window is not None and now < window[1]:
+                    used.add(incident.scenario_id)
+        return used
+
+    live_registry = LiveScenarioRegistry(storage, scenes, protected=live_scenarios_in_use)
     live_builder = live_builder or LiveScenarioBuilder()
 
     @app.post(
@@ -346,23 +368,18 @@ def create_app(
         if fire_provider is None:
             raise ApiError(503, "live_fires_unavailable", "Live satellite fire observations are disabled.")
         try:
+            live_registry.ensure_capacity()  # before any download
             snapshots = fire_provider.snapshots()
-            scenario = live_builder.build(snapshots, command.position.coordinates)
+            scenario = live_builder.build(
+                snapshots, command.position.coordinates, deadline=time.monotonic() + LIVE_DOWNLOAD_BUDGET_S,
+            )
             live_registry.register(scenario)
         except LiveScenarioError as error:
             raise ApiError(error.status_code, error.code, error.message) from error
-        except (ValidationError, ValueError) as error:
-            logger.warning("Live scenario inputs failed validation: %s", error)
+        except Exception as error:  # noqa: BLE001 - validation or an unexpected build failure; log only the type
+            logger.warning("Live scenario build failed: %s", type(error).__name__)
             raise ApiError(422, "invalid_live_inputs", "The live inputs for this area did not pass validation.") from error
         return scenario.detail()
-
-    def forecast_window(forecast_id: str) -> tuple[datetime, datetime] | None:
-        try:
-            manifest = json.loads((artifacts / "forecasts" / forecast_id / "manifest.json").read_bytes())
-            start = datetime.fromisoformat(manifest["forecast_reference_time"].replace("Z", "+00:00"))
-            return start, start + timedelta(seconds=manifest["forecast_horizon_s"])
-        except (OSError, ValueError, KeyError, TypeError):
-            return None
 
     guidance = LiveGuidanceService(
         provider=fire_provider, builder=live_builder, registry=live_registry, scenes=scenes, store=store,

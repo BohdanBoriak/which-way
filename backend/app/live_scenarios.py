@@ -78,6 +78,11 @@ MAX_DESTINATIONS = 4
 MAX_STARTS = 3
 START_RANGE_M = (800.0, 3000.0)
 MAX_LIVE_SCENARIOS = 100
+# A live scenario this young is never pruned: its incident may still be waiting for or running its forecast.
+PRUNE_MIN_AGE = timedelta(hours=1)
+# A download is not started with less time than this left in the caller's budget.
+MIN_FETCH_S = 1.0
+READ_BYTES = 64 * 1024
 FRAME_CELL_SIZE_M = 100.0
 # Same literature-based assumption as the bundled EMSR435 replay (see scripts/build_emsr435.py).
 SPREAD_RATES = {"head_m_s": 0.4, "back_m_s": 0.02, "transverse_m_s": 0.08}
@@ -108,20 +113,48 @@ class CreateLiveScenario(BaseModel, extra="forbid"):
     position: LivePosition
 
 
+def live_scenario_limit() -> int:
+    """Live scenarios kept on this server (WHICH_WAY_LIVE_SCENARIO_LIMIT, default 100). Older ones are pruned."""
+    value = int(os.environ.get("WHICH_WAY_LIVE_SCENARIO_LIMIT", str(MAX_LIVE_SCENARIOS)))
+    if not 1 <= value <= 10000:
+        raise ValueError("WHICH_WAY_LIVE_SCENARIO_LIMIT requires 1 to 10000 scenarios.")
+    return value
+
+
+def _monotonic() -> float:
+    return time.monotonic()
+
+
+def _socket_timeout(response, seconds: float) -> None:
+    """Shrink the socket timeout of an open urllib response to the time left (best effort)."""
+    sock = getattr(getattr(getattr(response, "fp", None), "raw", None), "_sock", None)
+    if sock is not None:
+        sock.settimeout(seconds)
+
+
 def http_fetch(url: str, data: bytes | None, timeout_s: float) -> bytes:
-    """GET (data None) or form POST with a per-operation timeout and an overall deadline of timeout_s."""
-    deadline = time.monotonic() + timeout_s
+    """GET (data None) or form POST that finishes within timeout_s overall.
+
+    Each read waits at most the time left (socket timeout) and returns what has arrived, so a slow trickle cannot
+    run past the deadline by a whole large chunk.
+    """
+    deadline = _monotonic() + timeout_s
     headers = {"User-Agent": USER_AGENT, "Accept": "application/json"}
     if data is not None:
         headers["Content-Type"] = "application/x-www-form-urlencoded"
     chunks, size = [], 0
     with urlopen(Request(url, data=data, headers=headers), timeout=timeout_s) as response:  # noqa: S310 - fixed URLs
-        while chunk := response.read(256 * 1024):
+        while True:
+            remaining = deadline - _monotonic()
+            if remaining <= 0:
+                raise TimeoutError("The provider download exceeded its deadline.")
+            _socket_timeout(response, remaining)
+            chunk = response.read1(READ_BYTES)
+            if not chunk:
+                break
             size += len(chunk)
             if size > MAX_RESPONSE_BYTES:
                 raise ValueError("The provider response exceeds the size limit.")
-            if time.monotonic() > deadline:
-                raise TimeoutError("The provider download exceeded its deadline.")
             chunks.append(chunk)
     return b"".join(chunks)
 
@@ -304,13 +337,17 @@ class LiveScenarioBuilder:
 
     def _download(
         self, urls: tuple[str, ...], data: bytes | None, code: str, label: str,
-        check: Callable[[bytes], object] = json.loads,
+        check: Callable[[bytes], object] = json.loads, deadline: float | None = None,
     ) -> tuple[bytes, str, datetime]:
-        """Return the first response that passes check, trying each URL once with TIMEOUT_S."""
+        """Return the first response that passes check, trying each URL once within TIMEOUT_S and the deadline."""
         failure: Exception | None = None
         for url in urls:
+            timeout = TIMEOUT_S if deadline is None else min(TIMEOUT_S, deadline - _monotonic())
+            if timeout < MIN_FETCH_S:
+                logger.warning("Live scenario %s download skipped: the request budget is spent", label)
+                break
             try:
-                body = self.fetch(url, data, TIMEOUT_S)
+                body = self.fetch(url, data, timeout)
                 check(body)
                 return body, url, _seconds(self.clock())
             except (HTTPError, URLError, HTTPException, TimeoutError, OSError, ValueError, KeyError, TypeError) as error:
@@ -320,9 +357,12 @@ class LiveScenarioBuilder:
 
     def build(
         self, snapshots: tuple[SourceSnapshot, ...], position: tuple[float, float], *,
-        radius_m: float = SEARCH_RADIUS_M, include_position: bool = False,
+        radius_m: float = SEARCH_RADIUS_M, include_position: bool = False, deadline: float | None = None,
     ) -> ScenarioDefinition:
-        """Build around the detection nearest to position. include_position widens the area to cover position."""
+        """Build around the detection nearest to position. include_position widens the area to cover position.
+
+        deadline (time.monotonic) is shared by all downloads; a spent budget is the provider's unavailable code.
+        """
         started = self.clock()
         selection = select_hotspots(snapshots, position, started, radius_m)
         anchor = selection.anchor
@@ -338,7 +378,7 @@ class LiveScenarioBuilder:
         )
         road_bytes, road_url, road_at = self._download(
             OVERPASS_URLS, urlencode({"data": query}).encode(), "road_data_unavailable", "OpenStreetMap Overpass",
-            _overpass_elements,
+            _overpass_elements, deadline,
         )
         elements = _overpass_elements(road_bytes)
         try:
@@ -350,7 +390,9 @@ class LiveScenarioBuilder:
             "latitude": round(anchor.latitude, 4), "longitude": round(anchor.longitude, 4),
             "current": "wind_speed_10m,wind_direction_10m", "wind_speed_unit": "ms", "timezone": "GMT",
         })
-        wind_bytes, _, wind_at = self._download((wind_url,), None, "weather_data_unavailable", "Open-Meteo weather")
+        wind_bytes, _, wind_at = self._download(
+            (wind_url,), None, "weather_data_unavailable", "Open-Meteo weather", deadline=deadline,
+        )
         try:
             weather = json.loads(wind_bytes)
             current = weather["current"]
@@ -557,19 +599,52 @@ class LiveScenarioBuilder:
 
 
 class LiveScenarioRegistry:
-    """Register built scenarios in the running catalog and persist them under private storage."""
+    """Register built scenarios in the running catalog and persist them under private storage.
 
-    def __init__(self, storage: Path, scenes: dict[str, ScenarioDefinition]) -> None:
+    At most limit live scenarios are kept. When the limit is reached, the oldest ones (by forecast reference time)
+    that are not protected and older than PRUNE_MIN_AGE are deleted from disk and the catalog. protected returns the
+    scenario ids still in use (an active incident with a forecast valid now, or a forecast still running).
+    """
+
+    def __init__(
+        self, storage: Path, scenes: dict[str, ScenarioDefinition], *, limit: int | None = None,
+        protected: Callable[[], set[str]] = set, clock: Callable[[], datetime] = lambda: datetime.now(UTC),
+    ) -> None:
         self.folder = storage / LIVE_DIRECTORY
         self.scenes = scenes
+        self.limit = live_scenario_limit() if limit is None else limit
+        self.protected = protected
+        self.clock = clock
         self.lock = threading.Lock()
+
+    def _make_room(self, incoming: str | None = None) -> None:
+        """Caller holds the lock. Prune until one more scenario fits, or raise live_scenario_limit."""
+        live = [key for key in list(self.scenes) if key.startswith(LIVE_PREFIX)]
+        if incoming in live or len(live) < self.limit:
+            return
+        keep = self.protected()
+        cutoff = self.clock() - PRUNE_MIN_AGE
+        candidates = sorted(
+            (key for key in live if key not in keep and self.scenes[key].inputs.forecast_reference_time <= cutoff),
+            key=lambda key: (self.scenes[key].inputs.forecast_reference_time, key),
+        )
+        excess = len(live) - self.limit + 1
+        if len(candidates) < excess:
+            raise LiveScenarioError(409, "live_scenario_limit", "The live scenario limit is reached on this server.")
+        for key in candidates[:excess]:
+            (self.folder / f"{key}.json").unlink(missing_ok=True)
+            self.scenes.pop(key, None)
+        logger.info("Pruned %d old live scenarios", excess)
+
+    def ensure_capacity(self) -> None:
+        """Check (and prune for) room for one more scenario before any download starts."""
+        with self.lock:
+            self._make_room()
 
     def register(self, scenario: ScenarioDefinition) -> None:
         identifier = scenario.inputs.scenario_id
         with self.lock:
-            live = sum(1 for key in self.scenes if key.startswith(LIVE_PREFIX))
-            if live >= MAX_LIVE_SCENARIOS:
-                raise LiveScenarioError(409, "live_scenario_limit", "The live scenario limit is reached on this server.")
+            self._make_room(identifier)
             self.folder.mkdir(parents=True, exist_ok=True)
             path = self.folder / f"{identifier}.json"
             temporary = path.with_suffix(".tmp")

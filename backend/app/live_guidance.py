@@ -37,6 +37,8 @@ EDGE_MARGIN_DEG = 0.01
 # One request waits at most this long in total (behind the proxy's 60 s read timeout); a forecast still running
 # afterwards is reported as pending with its ids so the client can poll it.
 REQUEST_BUDGET_S = 50.0
+# Time kept back from the downloads for registering the scenario, starting the forecast and answering.
+BUILD_RESERVE_S = 5.0
 POLL_S = 0.5
 LIMITATIONS = (
     "Experimental decision-support prototype. Follow official emergency instructions.",
@@ -215,20 +217,30 @@ class LiveGuidanceService:
                 reused = True
             else:
                 reused = False
-                found = await self._build_locked(snapshots, position, context)
+                found = await self._build_locked(snapshots, position, context, deadline - BUILD_RESERVE_S)
                 if isinstance(found, LiveGuidance):
                     return found
         finally:
             self.lock.release()
         return await self._finish(found, context, deadline, reused=reused)
 
-    async def _build_locked(self, snapshots, position, context: dict) -> dict | LiveGuidance:
-        """Build, register and start a forecast (caller holds the lock). Returns the pending ids or an outcome."""
+    async def _build_locked(self, snapshots, position, context: dict, downloads_by: float) -> dict | LiveGuidance:
+        """Build, register and start a forecast (caller holds the lock). Returns the pending ids or an outcome.
+
+        The catalog limit is checked (old scenarios pruned) before any download; downloads end by downloads_by.
+        """
+        try:
+            await run_in_threadpool(self.registry.ensure_capacity)
+        except Exception as error:  # noqa: BLE001 - the limit, or a prune that could not delete a file
+            if not isinstance(error, LiveScenarioError):
+                logger.warning("Live scenario pruning failed: %s", type(error).__name__)
+            return self._result("unavailable", "live_scenario_limit", **context)
         if not self._allow_build():
             return self._result("unavailable", "build_limit", **context)
         try:
             scenario = await run_in_threadpool(
                 self.builder.build, snapshots, position, radius_m=self.radius_m, include_position=True,
+                deadline=downloads_by,
             )
             await run_in_threadpool(self.registry.register, scenario)
         except LiveScenarioError as error:
