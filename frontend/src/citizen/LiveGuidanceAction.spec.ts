@@ -17,3 +17,10 @@ it('shows the live forecast assumptions in Ukrainian', () => {
   expect(items.join(' ')).toContain('тепловий сигнал')
   wrapper.unmount()
 })
+
+it('translates the live destination route warning', async () => {
+  const { tr } = await import('../shared/locale')
+  setLanguage('uk')
+  expect(tr('Current event from live data: destinations are real places that are not officially verified as safe or open.'))
+    .toContain('Поточна подія')
+})

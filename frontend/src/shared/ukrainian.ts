@@ -359,6 +359,7 @@
   ["Route warnings", "Застереження до маршруту"],
   ["Route options", "Параметри маршруту"],
   ["Historical replay: destinations are real places that are not officially verified as safe or open.", "Відтворення минулої події: пункти призначення є реальними місцями, які офіційно не підтверджені як безпечні чи відкриті."],
+  ["Current event from live data: destinations are real places that are not officially verified as safe or open.", "Поточна подія за актуальними даними: пункти призначення є реальними місцями, які офіційно не підтверджені як безпечні чи відкриті."],
   ["The forecast and routes are for a synthetic demonstration.", "Прогноз і маршрути належать до синтетичної демонстрації."],
   ["The known directed access and hazard restrictions rule out a route to the eligible destinations.", "Відомі обмеження руху та загрози виключають маршрут до доступних для вибору пунктів."],
   ["Departure is outside the published forecast horizon.", "Час виїзду поза межами опублікованого прогнозу."],
