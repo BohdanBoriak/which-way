@@ -11,6 +11,8 @@ import {
 } from './browserLocation'
 import { assessLocation, type LocationAssessment } from './locationAssessment'
 import LiveGuidanceAction from './LiveGuidanceAction.vue'
+import { THREAT_RADIUS_M, withinThreatRadius } from './liveGuidance'
+import { guidanceText } from './liveGuidanceCopy'
 import { assessmentCopy, assessmentReasons, homeCopy, locationIssues, observationCopy } from './locationCopy'
 
 const notice = (text: string) => defineComponent({ render: () => h('p', { role: 'status' }, tr(text)) })
@@ -41,6 +43,15 @@ const mapStatus = computed(() => {
 })
 const activeHazard = computed(() => assessment.value?.status === 'active_hazard' ? assessment.value : undefined)
 const nearby = computed(() => assessment.value?.status === 'nearby_observations' ? assessment.value : undefined)
+// False-trigger guard: offer a live route only when a nominal or high confidence detection is within the threat radius.
+const nearbyDistances = computed(() => nearby.value?.observations
+  .filter((item) => item.confidence !== 'low').map((item) => item.distanceM) ?? [])
+const nearbyThreat = computed(() => withinThreatRadius(nearbyDistances.value))
+const noThreatNote = computed(() => {
+  if (!nearby.value || nearbyThreat.value) return undefined
+  const nearest = nearbyDistances.value.length ? Math.min(...nearbyDistances.value) : Math.min(...nearby.value.observations.map((item) => item.distanceM))
+  return guidanceText('noThreat', { distance: (nearest / 1000).toFixed(1), radius: (THREAT_RADIUS_M / 1000).toFixed(1) })
+})
 const assessmentReason = computed(() => {
   const result = assessment.value
   return result && 'reason' in result && result.reason && Object.hasOwn(assessmentReasons, result.reason)
@@ -161,8 +172,9 @@ onBeforeUnmount(() => {
             {{ tr(selecting ? homeCopy.cancel : homeCopy.chooseMap) }}
           </button>
         </div>
-        <LiveGuidanceAction v-if="location && (nearby || activeHazard)" :position="location.coordinates"
+        <LiveGuidanceAction v-if="location && (nearbyThreat || activeHazard)" :position="location.coordinates"
           :incident-id="activeHazard?.incidentId" />
+        <p v-else-if="noThreatNote" class="citizen-home__no-threat" role="status">{{ noThreatNote }}</p>
         <div v-if="activeHazard || nearby || location || issue" class="citizen-home__links">
           <RouterLink v-if="activeHazard" :to="{ name: 'citizen', query: { incident_id: activeHazard.incidentId } }">{{ tr(homeCopy.openIncident) }}</RouterLink>
           <button v-if="location && assessment?.status === 'unavailable'" type="button" @click="assessmentRetry++">{{ tr('Retry assessment') }}</button>

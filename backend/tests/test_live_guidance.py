@@ -33,7 +33,8 @@ def client_for(tmp_path, fetch=None, provider=None):
     return TestClient(app)
 
 
-def test_builds_then_reuses_and_routes_from_an_off_node_point(tmp_path, check_openapi) -> None:
+def test_builds_then_reuses_and_routes_from_an_off_node_point(tmp_path, monkeypatch, check_openapi) -> None:
+    monkeypatch.setenv("WHICH_WAY_LIVE_GUIDANCE_THREAT_RADIUS_M", "30000")  # the user point is ~3.4 km away
     fetch = FakeFetch()
     user = (LON + 0.0331, LAT + 0.0213)
     with client_for(tmp_path, fetch) as client:
@@ -68,6 +69,7 @@ def test_builds_then_reuses_and_routes_from_an_off_node_point(tmp_path, check_op
 
 
 def test_explicit_outcomes(tmp_path, monkeypatch, check_openapi) -> None:
+    monkeypatch.setenv("WHICH_WAY_LIVE_GUIDANCE_THREAT_RADIUS_M", "30000")
     with client_for(tmp_path / "a") as client:
         far = client.post("/api/live-guidance", json=point(LON + 2, LAT))
         assert far.json()["status"] == "no_live_hotspot"
@@ -102,3 +104,27 @@ def test_included_point_widens_the_area_within_limits() -> None:
     with pytest.raises(LiveScenarioError) as error:
         scenario_bounds(anchor, (LON + 0.5, LAT))
     assert error.value.code == "live_area_too_large"
+
+
+def test_false_trigger_guard_builds_nothing_beyond_the_threat_radius(tmp_path, check_openapi) -> None:
+    fetch = FakeFetch()
+    user = (LON + 0.0331, LAT + 0.0213)  # ~3.4 km from the detection, beyond the default 1000 m
+    with client_for(tmp_path, fetch) as client:
+        response = client.post("/api/live-guidance", json=point(*user))
+        body = response.json()
+        assert body["status"] == "no_nearby_threat" and body["reason"] is None
+        assert body["threat_radius_m"] == 1000 and body["distance_m"] > 1000 and body["hotspot"] is not None
+        assert body["incident_id"] is None and body["forecast_id"] is None
+        assert fetch.calls == []  # no Overpass or weather download, nothing built
+        check_openapi(client, response, "/api/live-guidance", "requestLiveGuidance", request=point(*user))
+        near = client.post("/api/live-guidance", json=point(LON + 0.005, LAT)).json()  # ~330 m away
+        assert near["status"] in ("ready", "pending"), near
+
+
+def test_threat_radius_setting_is_validated(monkeypatch) -> None:
+    from app.live_guidance import threat_radius_m
+    monkeypatch.setenv("WHICH_WAY_LIVE_GUIDANCE_THREAT_RADIUS_M", "50")
+    with pytest.raises(ValueError):
+        threat_radius_m()
+    monkeypatch.setenv("WHICH_WAY_LIVE_GUIDANCE_THREAT_RADIUS_M", "2500")
+    assert threat_radius_m() == 2500

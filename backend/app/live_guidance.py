@@ -45,12 +45,23 @@ LIMITATIONS = (
     "Destinations are real places that are not verified as safe or open. A route is not a guarantee of safety.",
 )
 
-GuidanceStatus = Literal["ready", "pending", "no_live_hotspot", "unavailable"]
+GuidanceStatus = Literal["ready", "pending", "no_live_hotspot", "no_nearby_threat", "unavailable"]
 GuidanceReason = Literal[
     "live_observations_disabled", "provider_unavailable", "build_limit", "busy", "road_data_unavailable",
     "weather_data_unavailable", "no_live_road_network", "no_live_destinations", "live_scenario_limit",
     "invalid_live_inputs", "forecast_failed", "forecast_worker_unavailable",
 ]
+
+
+def threat_radius_m() -> float:
+    """Distance from the position to the nearest eligible detection within which live guidance builds a route.
+
+    Guards against false triggers: a detection farther away does not warrant an evacuation route now.
+    """
+    value = float(os.environ.get("WHICH_WAY_LIVE_GUIDANCE_THREAT_RADIUS_M", "1000"))
+    if not (value == value and 100 <= value <= MAX_RADIUS_M):
+        raise ValueError("WHICH_WAY_LIVE_GUIDANCE_THREAT_RADIUS_M requires 100 to 30000 metres.")
+    return value
 
 
 def builds_per_hour() -> int:
@@ -82,6 +93,7 @@ class LiveGuidance(BaseModel):
     distance_m: float | None
     reused: bool
     limitations: tuple[str, ...]
+    threat_radius_m: float | None = None
 
 
 Window = Callable[[str], tuple[datetime, datetime] | None]
@@ -91,7 +103,8 @@ class LiveGuidanceService:
     def __init__(
         self, *, provider, builder: LiveScenarioBuilder, registry: LiveScenarioRegistry,
         scenes: dict[str, ScenarioDefinition], store, orchestrator, window: Window, radius_m: float,
-        max_builds_per_hour: int, clock: Callable[[], datetime] = lambda: datetime.now(UTC),
+        max_builds_per_hour: int, threat_radius: float | None = None,
+        clock: Callable[[], datetime] = lambda: datetime.now(UTC),
         budget_s: float = REQUEST_BUDGET_S,
     ) -> None:
         self.provider = provider
@@ -102,6 +115,7 @@ class LiveGuidanceService:
         self.orchestrator = orchestrator
         self.window = window
         self.radius_m = min(radius_m, MAX_RADIUS_M)
+        self.threat_radius = threat_radius_m() if threat_radius is None else threat_radius
         self.max_builds = max_builds_per_hour
         self.clock = clock
         self.budget_s = budget_s
@@ -115,7 +129,7 @@ class LiveGuidanceService:
             "scenario_id": None, "incident_id": None, "forecast_id": None, "hotspot": None, "distance_m": None,
             "reused": False, **fields,
         }
-        return LiveGuidance(status=status, reason=reason, limitations=LIMITATIONS, **values)
+        return LiveGuidance(status=status, reason=reason, limitations=LIMITATIONS, threat_radius_m=self.threat_radius, **values)
 
     def _covers(self, scenario: ScenarioDefinition, *positions: tuple[float, float]) -> bool:
         west, south, east, north = scenario.inputs.bounds
@@ -182,6 +196,9 @@ class LiveGuidanceService:
             ),
             "distance_m": round(_metres(position, spot)),
         }
+        if context["distance_m"] > self.threat_radius:
+            # False-trigger guard: no eligible detection close enough to warrant an evacuation route. Nothing is built.
+            return self._result("no_nearby_threat", **context)
         found = await run_in_threadpool(self._reusable, position, spot)
         if found is not None:
             return await self._finish(found, context, deadline, reused=True)

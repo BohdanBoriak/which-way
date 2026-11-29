@@ -255,6 +255,45 @@
         ]
       }
     },
+    "live_guidance_no_nearby_threat": {
+      "operation_id": "requestLiveGuidance",
+      "request": {
+        "position": {
+          "type": "Point",
+          "coordinates": [
+            24.06,
+            49.02
+          ]
+        }
+      },
+      "status": 200,
+      "response": {
+        "status": "no_nearby_threat",
+        "reason": null,
+        "scenario_id": null,
+        "incident_id": null,
+        "forecast_id": null,
+        "hotspot": {
+          "position": {
+            "type": "Point",
+            "coordinates": [
+              24.018,
+              49.026
+            ]
+          },
+          "source_id": "firms_viirs_noaa20_nrt",
+          "observed_at": "2026-11-27T10:53:00Z",
+          "confidence": "nominal",
+          "frp_mw": 16.6
+        },
+        "distance_m": 3109,
+        "reused": false,
+        "limitations": [
+          "Experimental decision-support prototype. Follow official emergency instructions."
+        ],
+        "threat_radius_m": 1000
+      }
+    },
     "incident_created": {
       "operation_id": "createIncident",
       "request": {

@@ -306,7 +306,9 @@ paths:
         then waits up to about 60 s. Builds are serialized and limited per hour; repeated requests reuse results.
         ready: incident_id and forecast_id name a completed forecast; request a route with POST /api/routes.
         pending: the forecast is still running; poll GET /api/forecasts/{forecast_id}.
-        no_live_hotspot: no eligible detection lies within the radius. unavailable: reason names the failure.
+        no_live_hotspot: no eligible detection lies within the radius. no_nearby_threat: the nearest eligible detection
+        is farther than the threat radius (threat_radius_m, default 1000 m), so no route is built (false-trigger
+        guard); hotspot and distance_m describe it. unavailable: reason names the failure.
         The position is used in memory only. A route is never a guarantee of safety.
       requestBody:
         required: true
@@ -962,7 +964,7 @@ components:
       type: object
       required: [status, reason, scenario_id, incident_id, forecast_id, hotspot, distance_m, reused, limitations]
       properties:
-        status: { type: string, enum: [ready, pending, no_live_hotspot, unavailable] }
+        status: { type: string, enum: [ready, pending, no_live_hotspot, no_nearby_threat, unavailable] }
         reason:
           type: [string, 'null']
           enum: [live_observations_disabled, provider_unavailable, build_limit, busy, road_data_unavailable,
@@ -980,6 +982,10 @@ components:
           minimum: 0
           description: Distance from the position to the detection, rounded to metres.
         reused: { type: boolean, description: True when an existing live forecast was reused. }
+        threat_radius_m:
+          type: [number, 'null']
+          minimum: 0
+          description: Detections farther than this from the position do not trigger a route (no_nearby_threat).
         limitations:
           type: array
           items: { type: string, minLength: 1 }

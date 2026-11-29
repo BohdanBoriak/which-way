@@ -5,16 +5,27 @@ import type { Position } from '../api/types'
 import { id, nonempty, nonnegative, record, utcTimestamp } from '../api/validation'
 
 export type LiveGuidance = {
-  status: 'ready' | 'pending' | 'no_live_hotspot' | 'unavailable'
+  status: 'ready' | 'pending' | 'no_live_hotspot' | 'no_nearby_threat' | 'unavailable'
   reason: string | null
   incidentId: string | null
   forecastId: string | null
   hotspot: { coordinates: Position; observedAt: string } | null
   distanceM: number | null
   limitations: string[]
+  threatRadiusM: number | null
 }
 
-const statuses = ['ready', 'pending', 'no_live_hotspot', 'unavailable'] as const
+const statuses = ['ready', 'pending', 'no_live_hotspot', 'no_nearby_threat', 'unavailable'] as const
+
+/**
+ * False-trigger guard, mirroring the backend default WHICH_WAY_LIVE_GUIDANCE_THREAT_RADIUS_M (1000 m): the route
+ * action is offered only when a satellite detection lies this close. The backend enforces it authoritatively.
+ */
+export const THREAT_RADIUS_M = 1000
+
+export function withinThreatRadius(distancesM: readonly number[], radiusM = THREAT_RADIUS_M) {
+  return distancesM.some((distance) => distance <= radiusM)
+}
 
 /** Validate a requestLiveGuidance response; ready and pending require incident and forecast ids. */
 export function parseLiveGuidance(value: unknown): LiveGuidance | undefined {
@@ -22,7 +33,8 @@ export function parseLiveGuidance(value: unknown): LiveGuidance | undefined {
   const status = statuses.find((item) => item === result?.status)
   if (!result || !status || (result.reason !== null && !nonempty(result.reason))
     || !Array.isArray(result.limitations) || !result.limitations.every(nonempty)
-    || (result.distance_m !== null && !nonnegative(result.distance_m))) return
+    || (result.distance_m !== null && !nonnegative(result.distance_m))
+    || (result.threat_radius_m !== undefined && result.threat_radius_m !== null && !nonnegative(result.threat_radius_m))) return
   const ready = status === 'ready' || status === 'pending'
   if (ready && !(id(result.incident_id) && id(result.forecast_id))) return
   const spot = record(result.hotspot)
@@ -34,6 +46,7 @@ export function parseLiveGuidance(value: unknown): LiveGuidance | undefined {
     status, reason: result.reason as string | null,
     incidentId: ready ? result.incident_id as string : null, forecastId: ready ? result.forecast_id as string : null,
     hotspot, distanceM: result.distance_m as number | null, limitations: result.limitations as string[],
+    threatRadiusM: (result.threat_radius_m ?? null) as number | null,
   }
 }
 

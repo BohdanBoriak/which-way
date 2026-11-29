@@ -12,6 +12,7 @@ const props = defineProps<{ position: Position; incidentId?: string }>()
 const router = useRouter()
 const working = ref(false)
 const message = ref<LiveGuidanceMessage>()
+const messageParams = ref<Record<string, string>>({})
 const guidance = ref<LiveGuidance>()
 let controller: AbortController | undefined
 
@@ -63,6 +64,13 @@ async function start() {
         return
       }
     } else if (result.status !== 'ready') {
+      if (result.status === 'no_nearby_threat' && result.distanceM !== null) {
+        messageParams.value = {
+          distance: (result.distanceM / 1000).toFixed(1), radius: ((result.threatRadiusM ?? 1000) / 1000).toFixed(1),
+        }
+        message.value = 'noThreat'
+        return
+      }
       message.value = result.status === 'no_live_hotspot' ? 'noHotspot' : reasonMessages[result.reason ?? ''] ?? 'unavailable'
       return
     }
@@ -81,7 +89,7 @@ async function start() {
   <div class="live-guidance">
     <button type="button" class="live-guidance__action" :disabled="working" @click="start">{{ t('action') }}</button>
     <p class="live-guidance__label">{{ t('label') }}</p>
-    <p v-if="message" role="status" aria-live="polite">{{ t(message) }}</p>
+    <p v-if="message" role="status" aria-live="polite">{{ t(message, messageParams) }}</p>
     <p v-if="detection">{{ detection }}</p>
     <details>
       <summary>{{ t('assumptions') }}</summary>

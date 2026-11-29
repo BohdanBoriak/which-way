@@ -47,3 +47,7 @@ An empty feature list is never a safety statement. The map caption always says t
 
 `compose.release.yaml` passes `WHICH_WAY_LIVE_FIRES` (default 1) and `WHICH_WAY_LOCATION_SEARCH_RADIUS_M` (default
 100000) to the backend. See `.env.local.example`.
+
+## False-trigger guard for live guidance
+
+`POST /api/live-guidance` builds a forecast and route only when the nearest nominal or high confidence detection is within `WHICH_WAY_LIVE_GUIDANCE_THREAT_RADIUS_M` (default 1000 m, range 100 to 30000) of the chosen point. Farther away, it returns `no_nearby_threat` with the detection, its distance and `threat_radius_m`, and it builds nothing: no Overpass or weather download, no incident. The citizen home applies the same 1000 m rule before it offers the "Get a route away from this fire" action. Otherwise it explains that an evacuation route is not needed now. A position already inside a published forecast (`active_hazard`) still gets the route action, because the threat there is modelled, not inferred from distance.
