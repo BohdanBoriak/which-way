@@ -92,7 +92,7 @@ export type RouteResult = { forecast_id: string; travel_mode?: TravelMode; warni
     estimated_arrival_time: string
     minimum_time_margin_s?: number
     route_summary?: RouteSummary
-  } | { status: 'no_route' | 'insufficient_data'; reason: string })
+  } | { status: 'no_route' | 'insufficient_data' | 'already_safe'; reason: string })
 
 export type RouteComparison = {
   strategy: 'fastest' | 'static' | 'adaptive'

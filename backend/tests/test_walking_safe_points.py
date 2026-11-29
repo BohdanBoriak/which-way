@@ -154,10 +154,19 @@ def test_nearest_safe_point_six_km_away_is_walking_too_far():
     assert isinstance(chain_route(clock, "driving"), RouteFound)
 
 
+def test_a_start_that_is_already_a_safe_point_is_told_so():
+    clock = chain_clock(0)  # nothing burns on the roads, so the origin n1 itself qualifies as a safe point
+    result = chain_route(clock)
+    assert isinstance(result, RouteUnavailable) and result.status == "already_safe", result
+    assert result.reason.startswith("You are already outside the modeled fire area")
+    assert result.risk.level == "safe" and codes(result) == ["already_outside_fire"]
+    assert isinstance(chain_route(clock, "driving"), RouteFound)  # driving is unchanged
+
+
 def test_horizon_limit_within_walking_distance_stays_insufficient_data():
-    clock = chain_clock(0)  # nothing burns on the roads: n2 (1 km from the origin) is the nearest safe point
+    clock = chain_clock(1)  # edge n0-n1 burns, so the origin n1 is not a safe point; the nearest one is close by
     assert isinstance(chain_route(clock), RouteFound)
-    late = chain_route(clock, departure="2026-11-29T14:50:00Z")  # 10 min before the horizon; n2 needs 14 min
+    late = chain_route(clock, departure="2026-11-29T14:50:00Z")  # 10 min before the horizon; too short to arrive
     assert isinstance(late, RouteUnavailable) and late.status == "insufficient_data", late
     assert codes(late) == ["insufficient_data"]
 
@@ -307,14 +316,15 @@ def test_emsr435_walking_outcomes_and_speed(tmp_path, check_openapi, capsys):
                       f"{walk.get('distance_m', '')} {[item['code'] for item in walk['risk']['reasons']]}")
         for result in outcomes.values():
             walk = result["walking"]
-            assert walk["status"] in ("route_found", "no_route"), walk
+            assert walk["status"] in ("route_found", "no_route", "already_safe"), walk
             if walk["status"] == "route_found":
                 assert walk["distance_m"] <= 5000
                 assert walk["destination"]["position"]["coordinates"] == walk["geometry"]["coordinates"][-1]
                 if walk["destination"].get("kind") == "safe_point":
                     assert walk["destination"]["provenance"] == "observed"
                     assert walk["destination"]["verification_status"] == "unverified"
-        assert outcomes["start_emsr435_novoshepelychi"]["walking"]["status"] == "route_found"
+        # Novoshepelychi is already about 12.5 km from the fire and outside the modeled spread.
+        assert outcomes["start_emsr435_novoshepelychi"]["walking"]["status"] == "already_safe"
         # The first request also validates and caches the sealed Road Clock (about 5 s, unchanged by walking);
         # with it cached, an options request including the safe-point search stays well under 3 s.
         began = time.perf_counter()

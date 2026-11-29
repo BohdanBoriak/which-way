@@ -3,7 +3,7 @@
 from datetime import datetime, timedelta
 from decimal import Decimal
 from fractions import Fraction
-from math import ceil, inf, nextafter
+from math import floor, ceil, inf, nextafter
 from typing import Annotated, Literal
 
 from pydantic import AfterValidator, BaseModel, Field, TypeAdapter, WithJsonSchema, field_validator
@@ -81,7 +81,7 @@ RiskCode = Literal[
     "outside_modeled_spread", "destination_at_risk", "fallback_destination", "destination_unknown_coverage",
     "near_active_detection", "access_leg_unevaluated", "unverified_destination",
     "no_safe_route", "no_route", "insufficient_data", "outside_forecast", "origin_outside_road_network",
-    "mode_not_supported", "walking_too_far", "safe_point_destination",
+    "mode_not_supported", "walking_too_far", "safe_point_destination", "already_outside_fire",
 ]
 _LEVEL_OF: dict[str, RiskLevel] = {"info": "safe", "caution": "caution", "unsafe": "unsafe"}
 _RANK = {"safe": 0, "caution": 1, "unsafe": 2}
@@ -154,7 +154,8 @@ class RouteFound(RouteOutcome):
 
 
 class RouteUnavailable(RouteOutcome):
-    status: Literal["no_route", "insufficient_data"]
+    # already_safe: walking only; the start already qualifies as a safe point, so no route is needed.
+    status: Literal["no_route", "insufficient_data", "already_safe"]
     reason: Text
 
 
@@ -259,6 +260,13 @@ def route_departure(departure_time: str, reference_time: datetime) -> tuple[date
     if point:
         departure_s += Fraction(Decimal("0." + digits))
     return departure, point + digits, departure_s
+
+
+def already_safe_reason(fire_m: float) -> str:
+    return (
+        f"You are already outside the modeled fire area, about {floor(fire_m / 100) / 10:.1f} km from the fire. "
+        "A walking route is not needed now. Follow official instructions."
+    )
 
 
 def walking_too_far_reason(max_m: float) -> str:
@@ -465,9 +473,16 @@ def _evaluate_route(
     on_foot = command.travel_mode == "walking"
     safe_nodes: dict[str, float] = {}
     if on_foot and command.destination_id is None and fire is not None:
-        safe_nodes = {
-            node: fire_m for node, fire_m in safe_points(clock, fire, walking.min_fire_m).items() if node != origin
-        }
+        all_safe = safe_points(clock, fire, walking.min_fire_m)
+        if origin in all_safe:
+            # The start is itself outside the modeled fire spread for the whole horizon and far enough from the fire:
+            # say so instead of routing a few hundred metres to a neighbouring node.
+            reason = already_safe_reason(all_safe[origin])
+            return RouteUnavailable(
+                forecast_id=clock.forecast_id, status="already_safe", warnings=warnings, **attachment, reason=reason,
+                risk=route_risk((risk_reason("already_outside_fire", "info", reason), *origin_risk)),
+            )
+        safe_nodes = {node: fire_m for node, fire_m in all_safe.items() if node != origin}
     route, safety_notes, risks = _choose_route(
         command, clock, origin, goals, departure_s, margin_s, safe_nodes, walking.max_m if on_foot else None,
     )

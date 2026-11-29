@@ -73,7 +73,7 @@ const routeDestination = computed<Destination | undefined>(() => routeFound.valu
   && { ...routeFound.value.destination, name: destinationLabel(routeFound.value) })
 const safePoint = computed(() => routeFound.value?.destination.kind === 'safe_point')
 const routeRoads = computed(() => roadTypesText(routeFound.value?.route_summary))
-const assessedRoute = computed(() => ['route_available', 'evacuating', 'no_route', 'insufficient_data'].includes(state.value)
+const assessedRoute = computed(() => ['route_available', 'evacuating', 'no_route', 'insufficient_data', 'already_safe'].includes(state.value)
   ? route.value : undefined)
 const unavailableRoute = computed(() => assessedRoute.value && assessedRoute.value.status !== 'route_found'
   ? assessedRoute.value : undefined)
@@ -101,7 +101,7 @@ const showMap = computed(() => Boolean(incident.value && (scenario.value || visi
   && state.value !== 'assistance_required' && state.value !== 'alert_received'))
 const needsRouteInputs = computed(() =>
   action.value.forecastReady && Boolean(forecast.value)
-  && ['location_required', 'route_invalidated', 'no_route', 'insufficient_data'].includes(state.value),
+  && ['location_required', 'route_invalidated', 'no_route', 'insufficient_data', 'already_safe'].includes(state.value),
 )
 const canRequestRoute = computed(() => currentScenario.value ? canLocate || Boolean(manualPosition.value) : Boolean(point.value && departure.value))
 const startPromptText = computed(() => mapStartAvailable.value
@@ -297,7 +297,8 @@ watch(showMap, (visible) => { if (!visible) { mapReady.value = false; selectingS
             </template>
 
             <div v-if="unavailableRoute && risk" class="calm-refusal">
-              <p><strong>{{ riskLabels[risk.level] }}</strong> · {{ primaryReason }}</p>
+              <p v-if="unavailableRoute.status === 'already_safe'"><strong>Already outside the fire area</strong> · {{ unavailableRoute.reason }}</p>
+              <p v-else><strong>{{ riskLabels[risk.level] }}</strong> · {{ primaryReason }}</p>
               <ul v-if="travelChoices" class="calm-modes" :aria-label="tr('Travel modes')">
                 <li v-for="option in travelChoices" :key="option.mode">
                   <button type="button" :aria-pressed="option.mode === travelMode" :disabled="!option.available"

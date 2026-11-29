@@ -779,6 +779,42 @@
         }
       }
     },
+    "walking_already_safe": {
+      "operation_id": "calculateRoute",
+      "request": {
+        "incident_id": "incident_demo_01",
+        "forecast_id": "forecast_demo_01",
+        "origin": {
+          "type": "Point",
+          "coordinates": [
+            24.006,
+            49.01
+          ]
+        },
+        "departure_time": "2026-11-27T12:05:00Z",
+        "travel_mode": "walking"
+      },
+      "status": 200,
+      "response": {
+        "forecast_id": "forecast_demo_01",
+        "travel_mode": "walking",
+        "status": "already_safe",
+        "reason": "You are already outside the modeled fire area, about 12.6 km from the fire. A walking route is not needed now. Follow official instructions.",
+        "warnings": [
+          "Synthetic test route for UI development."
+        ],
+        "risk": {
+          "level": "safe",
+          "reasons": [
+            {
+              "code": "already_outside_fire",
+              "severity": "info",
+              "message": "You are already outside the modeled fire area, about 12.6 km from the fire. A walking route is not needed now. Follow official instructions."
+            }
+          ]
+        }
+      }
+    },
     "walking_mode_not_supported": {
       "operation_id": "calculateRoute",
       "request": {

@@ -209,7 +209,9 @@ paths:
         to the horizon and the scenario's fire observations. The earliest arrival among safe destinations wins. A
         walking route is at most WHICH_WAY_WALK_MAX_M long (default 5000 m); when no destination is reachable
         within it, the result is no_route with risk code walking_too_far ("No safe point within 5 km on foot.
-        Driving may be needed."). Driving uses named destinations only and has no length cap. A requested
+        Driving may be needed."). When the start itself qualifies as a safe point, walking returns status
+        already_safe with risk code already_outside_fire ("You are already outside the modeled fire area …") and no
+        route. Driving uses named destinations only and has no length cap. A requested
         destination_id always names a published destination; safe point IDs are not accepted.
         An origin that is not a unique graph node attaches to the nearest node with an outgoing edge usable by
         the travel mode within the configured WHICH_WAY_ROUTE_ATTACH_M distance (default 1500 m, 0 disables), preferring
@@ -861,6 +863,7 @@ components:
             - mode_not_supported
             - walking_too_far
             - safe_point_destination
+            - already_outside_fire
           description: |
             outside_modeled_spread (info): destination has no modeled hazard on roads near it within the horizon.
             destination_at_risk: the modeled fire reaches the destination at `at`; caution when at least
@@ -882,6 +885,9 @@ components:
             the configured walking length (default 5 km); driving may be needed; message repeats reason.
             safe_point_destination (info): the destination is a safe point outside the modeled fire, not a
             named place.
+            already_outside_fire (info, with status already_safe): walking only; the start is already outside the
+            modeled fire spread for the whole horizon and at least the minimum distance from the fire, so no
+            walking route is needed; message repeats reason.
         severity:
           type: string
           enum: [info, caution, unsafe]
@@ -967,7 +973,8 @@ components:
           properties:
             status:
               type: string
-              enum: [no_route, insufficient_data]
+              enum: [no_route, insufficient_data, already_safe]
+              description: already_safe is walking only (the start is already outside the modeled fire area).
             reason: { type: string, minLength: 1 }
             origin_attachment_m:
               type: number

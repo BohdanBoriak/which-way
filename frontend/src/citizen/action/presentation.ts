@@ -29,6 +29,10 @@ export const guidance: Record<ActionState, { title: string; description: string 
     title: 'No route found',
     description: 'Follow official instructions from emergency services.',
   },
+  already_safe: {
+    title: 'You are already outside the modeled fire area',
+    description: 'A walking route is not needed now. Stay alert and follow official instructions.',
+  },
   insufficient_data: {
     title: 'Not enough route data',
     description: 'The available forecast or inputs cannot support a route recommendation.',

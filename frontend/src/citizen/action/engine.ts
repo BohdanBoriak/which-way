@@ -2,7 +2,7 @@ import type { RouteResult } from '../../api/types'
 
 export type ActionState =
   | 'alert_received' | 'location_required' | 'forecast_unavailable'
-  | 'route_available' | 'evacuating' | 'route_invalidated' | 'no_route' | 'insufficient_data'
+  | 'route_available' | 'evacuating' | 'route_invalidated' | 'no_route' | 'insufficient_data' | 'already_safe'
   | 'assistance_required' | 'arrived' | 'connection_lost' | 'data_stale'
 
 export type ActionContext = Readonly<{
@@ -48,6 +48,7 @@ export function actionState(context: ActionContext): ActionState {
     case 'route_found': return context.progress === 'evacuating' ? 'evacuating' : 'route_available'
     case 'no_route': return 'no_route'
     case 'insufficient_data': return 'insufficient_data'
+    case 'already_safe': return 'already_safe'
     default: return 'location_required'
   }
 }

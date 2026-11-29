@@ -138,3 +138,15 @@ describe('route summary text', () => {
     expect(destinationLabel({ ...found, route_summary: { ...summary, road_types: [] } })).toBe(found.destination.name)
   })
 })
+
+describe('walking start already outside the fire area', () => {
+  const alreadySafe = cases.walking_already_safe.response as RouteResult
+
+  it('is preferred and shown as no route needed', () => {
+    expect(pick(car, alreadySafe)).toBe('walking')
+    expect(routeRisk(alreadySafe).level).toBe('safe')
+    const option = travelOption('walking', alreadySafe)
+    expect(option).toMatchObject({ available: true, level: 'safe', note: 'already outside the fire area', label: 'No route needed' })
+    expect(option.reason).toMatch(/^You are already outside the modeled fire area/)
+  })
+})

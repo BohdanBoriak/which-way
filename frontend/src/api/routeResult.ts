@@ -99,7 +99,9 @@ export function parseRouteResult(value: unknown, request: RouteRequest): RouteRe
     // The echo is optional for earlier backends, but must match when present.
     || (result.travel_mode !== undefined && result.travel_mode !== request.travel_mode)) throw invalid()
 
-  if (result.status === 'no_route' || result.status === 'insufficient_data') {
+  // already_safe: walking only, the start is already outside the modeled fire area (no route needed).
+  if (result.status === 'no_route' || result.status === 'insufficient_data'
+    || (result.status === 'already_safe' && (request.travel_mode ?? 'driving') === 'walking')) {
     if (!nonempty(result.reason) || result.geometry !== undefined) throw invalid()
     return result as RouteResult
   }
