@@ -2,7 +2,7 @@
 import { onBeforeUnmount, ref } from 'vue'
 import { describeError } from '../api/client'
 import type { Bbox } from '../api/liveFires'
-import { createLiveScenario, groupHotspots, type HotspotGroup } from '../api/liveScenario'
+import { createLiveScenario, groupHotspots, liveScenarioErrorMessage, type HotspotGroup } from '../api/liveScenario'
 import { api } from '../api/operations'
 import type { Bounds, ScenarioDetail } from '../api/types'
 import { tr } from '../shared/locale'
@@ -28,6 +28,8 @@ const region = ref(props.bounds ? 'scenario' : 'Ukraine')
 const groups = ref<HotspotGroup[]>()
 const loading = ref(false)
 const creating = ref<string>()
+const selected = ref<string>()
+const buildError = ref('')
 const error = ref('')
 let controller: AbortController | undefined
 onBeforeUnmount(() => controller?.abort())
@@ -44,6 +46,8 @@ async function search() {
   const current = controller = new AbortController()
   loading.value = true
   error.value = ''
+  buildError.value = ''
+  selected.value = undefined
   try {
     const layer = await api.liveFires(searchBox(), current.signal)
     if (current.signal.aborted) return
@@ -56,14 +60,19 @@ async function search() {
   }
 }
 
+const groupKey = (group: HotspotGroup) => group.position.join(',')
+
+// The chosen detection stays selected after a failure so the operator can retry it directly.
 async function build(group: HotspotGroup) {
-  const key = group.position.join(',')
+  const key = groupKey(group)
   creating.value = key
+  selected.value = key
+  buildError.value = ''
   error.value = ''
   try {
     emit('created', await createLiveScenario(group.position))
   } catch (failure) {
-    error.value = describeError(failure)
+    buildError.value = liveScenarioErrorMessage(failure)
   } finally {
     creating.value = undefined
   }
@@ -87,12 +96,17 @@ async function build(group: HotspotGroup) {
     <p v-if="creating" role="status">{{ tr('Building… roads, places and wind are downloaded (up to a minute).') }}</p>
     <p v-if="groups && !groups.length" role="status">{{ tr('No nominal or high confidence detections in this area in the last 24 h.') }}</p>
     <ul v-if="groups?.length" class="compact-list">
-      <li v-for="group in groups" :key="group.position.join(',')">
+      <li v-for="group in groups" :key="groupKey(group)" :class="{ 'live-start__selected': selected === groupKey(group) }"
+        :aria-current="selected === groupKey(group) || undefined">
         <strong>{{ group.position[1].toFixed(3) }}° N, {{ group.position[0].toFixed(3) }}° E</strong>
         · {{ group.count }} {{ tr('detections') }} · {{ tr('latest') }} {{ formatUtc(group.latest) }}
         <template v-if="group.maxFrpMw !== null"> · FRP ≤ {{ group.maxFrpMw.toFixed(0) }} MW</template>
         <br />
-        <button type="button" :disabled="disabled || Boolean(creating)" @click="build(group)">{{ tr('Build forecast area') }}</button>
+        <template v-if="buildError && selected === groupKey(group)">
+          <p role="alert" class="live-start__error">{{ buildError }}</p>
+          <button type="button" :disabled="disabled || Boolean(creating)" @click="build(group)">{{ tr('Retry') }}</button>
+        </template>
+        <button v-else type="button" :disabled="disabled || Boolean(creating)" @click="build(group)">{{ tr('Build forecast area') }}</button>
       </li>
     </ul>
     <details>
@@ -108,4 +122,6 @@ async function build(group: HotspotGroup) {
 .live-start__mode { margin: 0 0 .5rem; font-size: .85rem; opacity: .8; }
 .live-start__search { display: flex; gap: .5rem; align-items: end; flex-wrap: wrap; }
 .live-start li + li { margin-top: .5rem; }
+.live-start__selected { outline: 2px solid currentColor; outline-offset: 2px; border-radius: .25rem; }
+.live-start__error { margin: .25rem 0; }
 </style>
