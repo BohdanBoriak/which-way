@@ -1,5 +1,7 @@
 import json
 import sqlite3
+import threading
+from collections import OrderedDict
 from collections.abc import Iterator
 from contextlib import closing, contextmanager
 from dataclasses import dataclass
@@ -13,6 +15,9 @@ from app.forecasts.models import ForecastSnapshot, StartForecast
 from app.forecasts.road_clock_record import CLOCK_RECORD, RoadClockRecord, decode_record, validate_record
 from app.geodata.models import RoadNetwork
 
+
+# Validated Road Clocks kept in memory per repository (a large live or EMSR435 clock is tens of MB).
+VERIFIED_ROAD_CLOCKS = 4
 
 JobStatus = Literal["pending", "running", "completed", "failed"]
 Stage = Literal["detection", "forecast", "planner", "validation", "publication"]
@@ -76,6 +81,10 @@ def _road_clock_digest(forecast_id: str, snapshot_json: str, request_json: str, 
 class ForecastRepository:
     def __init__(self, database: Path) -> None:
         self.database = database
+        # Validated Road Clocks by (forecast_id, seal). The seal is the SHA-256 over the exact private bytes, so a
+        # hit returns what validation of those bytes would return; changed bytes carry another seal.
+        self._verified: OrderedDict[tuple[str, str], StoredRoadClock] = OrderedDict()
+        self._verified_lock = threading.Lock()
 
     @contextmanager
     def _connect(self) -> Iterator[sqlite3.Connection]:
@@ -261,6 +270,12 @@ class ForecastRepository:
             or row["road_clock_sha256"] is None or not self._road_clock_matches_digest(row)
         ):
             return None
+        key = (forecast_id, row["road_clock_sha256"])
+        with self._verified_lock:
+            cached = self._verified.get(key)
+            if cached is not None:
+                self._verified.move_to_end(key)
+                return cached
         try:
             snapshot = ForecastSnapshot.model_validate_json(row["snapshot_json"])
             request = StartForecast.model_validate_json(row["request_json"])
@@ -268,9 +283,15 @@ class ForecastRepository:
             validate_record(record, snapshot, request)
         except ValueError:
             return None
-        return StoredRoadClock(
+        clock = StoredRoadClock(
             forecast_id, snapshot, record.edges, record.metadata, record.reference_time, record.horizon_s,
         )
+        with self._verified_lock:
+            self._verified[key] = clock
+            self._verified.move_to_end(key)
+            while len(self._verified) > VERIFIED_ROAD_CLOCKS:
+                self._verified.popitem(last=False)
+        return clock
 
     def complete(self, forecast_id: str, manifest_url: str) -> None:
         with self._connect() as connection:

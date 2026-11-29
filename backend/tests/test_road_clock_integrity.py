@@ -238,3 +238,34 @@ def test_r16_repository_checks_engine_output_before_publication(tmp_path, termin
             assert not (public / "forecasts" / result["forecast_id"]).exists()
             with closing(sqlite3.connect(repository.database)) as connection:
                 assert connection.execute("SELECT count(*) FROM forecast_road_clock").fetchone() == (0,)
+
+
+def test_r16_verified_road_clock_is_validated_once_per_sealed_record(stored, monkeypatch):
+    # Every route request loads the Road Clock; re-validating unchanged sealed bytes (burned-area geometry for every
+    # edge) took seconds per request on EMSR435. The same sealed record is served from memory, unchanged.
+    import app.forecasts.repository as repository_module
+
+    repository, forecast_id = stored
+    calls = []
+    original = repository_module.validate_record
+    monkeypatch.setattr(repository_module, "validate_record", lambda *args: calls.append(1) or original(*args))
+    first = repository.load_road_clock(forecast_id)
+    second = repository.load_road_clock(forecast_id)
+    assert first is not None and second == first and len(calls) == 1
+    assert ForecastRepository(repository.database).load_road_clock(forecast_id) == first  # own cache: validates
+    assert len(calls) == 2
+
+    # The quarantine flag and the seal still gate a cached record.
+    with closing(sqlite3.connect(repository.database)) as connection, connection:
+        connection.execute("UPDATE forecasts SET integrity_failed_at = '2026-11-29T00:00:00Z' WHERE forecast_id = ?", (forecast_id,))
+    assert repository.load_road_clock(forecast_id) is None
+    with closing(sqlite3.connect(repository.database)) as connection, connection:
+        connection.execute("UPDATE forecasts SET integrity_failed_at = NULL WHERE forecast_id = ?", (forecast_id,))
+    assert repository.load_road_clock(forecast_id) == first and len(calls) == 2
+    with closing(sqlite3.connect(repository.database)) as connection, connection:
+        connection.execute("UPDATE forecast_road_clock SET result_json = result_json || ' ' WHERE forecast_id = ?", (forecast_id,))
+    assert repository.load_road_clock(forecast_id) is None
+    # A resealed (changed) record is a different sealed record and is validated again.
+    replace_and_reseal(repository, forecast_id, lambda data: data["metadata"].update(buffer_sides=8))
+    assert repository.load_road_clock(forecast_id) is None
+    assert len(calls) == 3
