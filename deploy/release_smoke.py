@@ -204,6 +204,10 @@ def run(port: int, restored_port: int) -> dict:
             ):
                 expect(path, 404)
             assert request(port, "/data/forecasts/test_only/road_clock.geojson")[0] in (403, 404)
+            # The checkpoint rejects links. Remove the deliberately planted security fixture after probing Nginx.
+            compose("exec", "-T", "backend", "python", "-c",
+                    "from pathlib import Path; path = Path('/var/lib/which-way/artifacts/forecasts/test_only/road_clock.geojson'); "
+                    "assert path.is_symlink(); path.unlink()")
             expect("/api/routes", 413, raw=b"x" * (64 * 1024 + 1))
             with ThreadPoolExecutor(max_workers=12) as executor:
                 codes = list(executor.map(lambda _: request(port, "/api/routes", body=route_command)[0], range(24)))
@@ -222,9 +226,12 @@ def run(port: int, restored_port: int) -> dict:
                         checked_assets += 1
             assert checked_assets > 0
 
+            compose("stop", "frontend")
             compose("stop", "backend")
             checkpoint_image = prior_images["backend"]
             state("backup")
+            state("verify")
+            checkpoint_operation(checkpoint_image, checkpoint, "assert-receipt")
             images_archive = directory / "images.tar"
             subprocess.run(["docker", "image", "save", "--output", str(images_archive), *prior_images.values()], check=True)
             expected_image_digest = image_digest(images_archive)
@@ -274,6 +281,7 @@ def run(port: int, restored_port: int) -> dict:
                 "operator_auth_and_citizen_api": "pass", "private_staging_and_unlisted_paths": "pass",
                 "request_size_413": True, "request_rate_429": True, "synthetic_marker_not_persisted": True,
                 "restart_and_update": "pass", "sqlite_artifacts_and_image_rollback": "pass",
+                "checkpoint_format": 2,
                 "citizen_http_entry": 200, "duration_s": route["duration_s"],
             }
         except Exception:

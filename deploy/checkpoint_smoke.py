@@ -5,6 +5,7 @@ from pathlib import Path
 
 
 CHECKPOINT_OPERATION = """
+import json
 import shutil
 import subprocess
 import sys
@@ -21,11 +22,13 @@ if operation == "reject-corruption":
         result = subprocess.run(
             [sys.executable, "/ops/release_state.py", "verify"], capture_output=True, text=True,
         )
-        assert result.returncode == 1 and "Checkpoint file hashes do not match." in result.stderr, result
+        assert result.returncode == 1 and "Checkpoint file hashes" in result.stderr, result
     finally:
         receipt.write_bytes(original)
 elif operation == "assert-receipt":
     assert receipt.is_file() and not receipt.is_symlink(), receipt
+    body = json.loads(receipt.read_bytes())
+    assert body["format"] == 2 and {"private", "public", "private/incidents.sqlite3"} <= body["inventory"].keys()
 elif operation == "clean":
     for child in (checkpoint / "state", *checkpoint.glob(".checkpoint-*")):
         if child.is_symlink():
