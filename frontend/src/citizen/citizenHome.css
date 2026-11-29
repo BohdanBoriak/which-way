@@ -1,7 +1,7 @@
 .citizen-home {
   --surface: #0c2230;
   --border: #38576b;
-  --mint: #54f4cd;
+  --mint: #91d7c1;
   display: grid;
   grid-template-rows: auto minmax(0, 1fr);
   height: 100dvh;
@@ -47,6 +47,9 @@
   border: 1px solid var(--border);
   border-radius: 1.1rem 1.1rem 0 0;
   box-shadow: 0 -.35rem 1.2rem #020c15a0;
+  max-height: min(65dvh, calc(100dvh - 5rem));
+  overflow: auto;
+  min-width: 0;
 }
 .citizen-home__panel :is(h1, p) { margin: 0; }
 .citizen-home__panel h1 { font-size: clamp(1.5rem, 5vw, 2.3rem); line-height: 1.08; }
@@ -65,12 +68,12 @@
 .citizen-home__actions button:disabled { opacity: .6; cursor: default; }
 .citizen-home__actions .citizen-home__primary { background: var(--mint); color: #071d1c; border-color: var(--mint); font-weight: 750; }
 .citizen-home__links { flex-wrap: wrap; }
-.citizen-home__links :is(a, button) { color: #9bfbe3; }
+.citizen-home__links :is(a, button) { color: #b2ddd1; }
 .citizen-home__position dl { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: .25rem .65rem; }
 .citizen-home__position dd { margin: 0; overflow-wrap: anywhere; }
 .citizen-home :focus-visible { outline-color: var(--mint); }
-@media (min-width: 740px) {
-  .citizen-home__main { grid-template: minmax(0, 1fr) / minmax(0, 1fr) minmax(20rem, 29rem); }
+@media (min-width: 900px) {
+  .citizen-home__main { grid-template: minmax(0, 1fr) / minmax(0, 1fr) min(28rem, 39vw); }
   .citizen-home__map { grid-area: 1 / 1 / 2 / -1; }
   .citizen-home__panel { grid-area: 1 / 2; align-self: center; margin: 0 1rem; padding: 1.35rem; border-radius: 1.15rem; }
 }

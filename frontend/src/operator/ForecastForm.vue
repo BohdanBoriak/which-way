@@ -8,10 +8,10 @@ import { formatUtc, fromUtcInput, utcInput } from '../shared/time'
 
 const props = defineProps<{ scenario: ScenarioDetail; disabled: boolean }>()
 const emit = defineEmits<{ start: [request: StartForecast] }>()
-const demoScenario = !mockMode && props.scenario.scenario_id === 'scenario_demo_01'
-const demoObservation = props.scenario.initial_observations.findIndex(({ observation_id, source_id }) =>
+const trainingFixture = !mockMode && props.scenario.scenario_id === 'scenario_demo_01'
+const trainingObservation = props.scenario.initial_observations.findIndex(({ observation_id, source_id }) =>
   observation_id === 'observation_demo_01' && source_id === 'source_demo_01')
-const observationIndex = ref(props.scenario.initial_observations.length ? String(demoScenario ? Math.max(0, demoObservation) : 0)
+const observationIndex = ref(props.scenario.initial_observations.length ? String(trainingFixture ? Math.max(0, trainingObservation) : 0)
   : props.scenario.scenario_type === 'synthetic' ? 'synthetic' : '')
 const available = computed(() => props.scenario.initial_observations[Number(observationIndex.value)])
 const synthetic = props.scenario.scenario_type === 'synthetic'
@@ -21,8 +21,8 @@ const presets = [
   { id: '10800/1800', label: '3 h · 30 min frames', horizon: 10800, step: 1800 },
   { id: '21600/1800', label: '6 h · 30 min frames', horizon: 21600, step: 1800 },
 ] as const
-const preset = ref(synthetic ? (demoScenario ? '3600/900' : 'custom') : '10800/1800')
-const horizon = ref(demoScenario || !synthetic ? (synthetic ? 3600 : 10800) : 1800)
+const preset = ref(synthetic ? (trainingFixture ? '3600/900' : 'custom') : '10800/1800')
+const horizon = ref(trainingFixture || !synthetic ? (synthetic ? 3600 : 10800) : 1800)
 const step = ref(synthetic ? 900 : 1800)
 watch(preset, (id) => {
   const chosen = presets.find((item) => item.id === id)
@@ -127,7 +127,7 @@ function submit() {
       <label class="field">{{ tr('Frame step (s)') }} <input v-model.number="step" type="number" min="1" step="1" required /></label>
     </div>
     <template v-if="scenario.scenario_type === 'synthetic'">
-      <label><input v-model="overrideWeather" type="checkbox" /> {{ tr('Override demo weather') }}</label>
+      <label><input v-model="overrideWeather" type="checkbox" /> {{ tr('Override training weather') }}</label>
       <div v-if="overrideWeather" class="field-pair">
         <label class="field">{{ tr('Wind speed (m/s)') }} <input v-model.number="windSpeed" type="number" min="0" step="any" required /></label>
         <label class="field">{{ tr('Wind from (°)') }} <input v-model.number="windFrom" type="number" min="0" max="359.999999" step="any" required /></label>

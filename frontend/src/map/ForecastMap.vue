@@ -2,7 +2,8 @@
 import { tr } from '../shared/locale'
 import { computed, nextTick, ref, shallowRef, useTemplateRef, watch } from 'vue'
 import { LngLatBounds, Marker, type GeoJSONSource, type MapLibreMap } from 'maplibre-gl'
-import type { Bounds, Destination, LineString, Position } from '../api/types'
+import type { Bounds, Destination, LineString, Position, RouteRiskLevel } from '../api/types'
+import { riskColors } from '../api/routeRisk'
 import { atOffset } from '../shared/time'
 import { mockMode } from '../shared/mode'
 import MapView from './MapView.vue'
@@ -14,9 +15,11 @@ const props = withDefaults(defineProps<{
   destination?: Destination; label: string; navigation?: boolean; dark?: boolean; active?: boolean
   deadlineTime?: string; deadlineNode?: string
   visibility?: boolean; selecting?: boolean; access?: LineString
+  routeRisk?: RouteRiskLevel; destinationAtRisk?: boolean; blockers?: readonly string[]
 }>(), { active: true })
 const emit = defineEmits<{ selectDeadline: [nodeId: string]; ready: []; selectPosition: [position: Position]; frame: [offset: number] }>()
 const map = shallowRef<MapLibreMap>()
+const mapSize = ref('')
 const routeUp = ref(false)
 const visibilityOpen = ref(mockMode && Boolean(props.visibility))
 const visibilityTrigger = useTemplateRef('visibility-trigger')
@@ -34,7 +37,7 @@ const bearing = computed(() => initialRouteBearing(props.route))
 const hazardLayer = computed(() => props.data?.layers.find((layer) => layer.role === 'hazard_forecast'))
 const hasHazard = computed(() => hazardLayer.value?.features.some((feature) => feature.properties.offset_s === props.offset))
 const currentHazards = computed(() => hazardLayer.value?.features.filter(({ properties }) => properties.offset_s === props.offset) ?? [])
-const roadTime = new Intl.DateTimeFormat('uk-UA', { hour: '2-digit', minute: '2-digit', timeZone: 'UTC' })
+const roadTime = new Intl.DateTimeFormat('en-GB', { hour: '2-digit', minute: '2-digit', timeZone: 'UTC' })
 const hasRoads = computed(() => props.data?.layers.some((layer) => layer.role === 'road_clock' && layer.features.length))
 const hasDestinations = computed(() => props.data?.layers.some((layer) => layer.role === 'evacuation_points' && layer.features.length))
 const hasObservations = computed(() => props.data?.layers.some((layer) => layer.role === 'observations' && layer.features.length))
@@ -81,6 +84,12 @@ function ready(instance: MapLibreMap) {
   instance.on('click', ({ lngLat }) => {
     if (props.selecting) emit('selectPosition', [lngLat.wrap().lng, lngLat.lat])
   })
+  const updateSize = () => {
+    const { clientWidth, clientHeight } = instance.getContainer()
+    mapSize.value = `${clientWidth}x${clientHeight}`
+  }
+  instance.on('resize', updateSize)
+  updateSize()
   map.value = instance
   emit('ready')
 }
@@ -91,7 +100,7 @@ watch([map, () => props.visibility, showHazard, showRoads, showRoute, showDestin
   for (const [ids, visible] of [
     [['hazard', 'navigation-hazard-hatch', 'navigation-hazard-outline', 'future-hazard-hatch', 'future-hazard-outline'], hazard],
     [['road-clock'], roads],
-    [['route-access', 'route-outline', 'route', 'navigation-origin'], route],
+    [['route-access', 'route-outline', 'route', 'route-risk', 'navigation-origin'], route],
     [['destinations'], destinations],
     [['observation-area', 'observation-point'], observations],
   ] as const) {
@@ -110,15 +119,15 @@ watch([map, () => props.selecting], ([instance, selecting]) => {
 })
 
 watch([map, () => props.data, () => props.bounds, () => props.offset, () => props.roadOffset, () => props.route, bearing,
-  () => props.deadlineTime, () => props.deadlineNode, () => props.visibility, () => props.access], () => {
+  () => props.deadlineTime, () => props.deadlineNode, () => props.visibility, () => props.access, () => props.routeRisk, () => props.blockers], () => {
   map.value?.getSource<GeoJSONSource>(forecastSource)?.setData(
     mapFeatures(props.data, props.offset, props.route, props.data ? undefined : props.bounds, bearing.value,
-      props.roadOffset, props.deadlineTime, props.deadlineNode, props.visibility, props.access),
+      props.roadOffset, props.deadlineTime, props.deadlineNode, props.visibility, props.access, props.routeRisk, props.blockers),
   )
 })
 
 const forecastBounds = computed(() => props.data?.manifest.bounds ?? props.bounds)
-watch([map, () => props.active, forecastBounds, () => props.route, routeUp, visibilityPanel, () => props.destination],
+watch([map, () => props.active, forecastBounds, () => props.route, routeUp, visibilityPanel, () => props.destination, mapSize],
   ([instance, active, bounds, route, follow, panel, destination], previous, onCleanup) => {
   if (!instance || !active) return
   instance.resize()
@@ -150,8 +159,10 @@ watch([map, () => props.active, forecastBounds, () => props.route, routeUp, visi
       }
       const heading = follow ? bearing.value ?? 0 : 0
       const rotationChanged = previous[4] !== follow && previous[3] === route
-      const width = instance.getContainer().clientWidth
-      const padding = { top: 70, bottom: 64, left: 48, right: width >= 740 ? Math.min(width * .35, 640) : 70 }
+      const { clientWidth: width, clientHeight: height } = instance.getContainer()
+      const side = Math.min(width * .13, 48)
+      const vertical = Math.min(height * .16, 64)
+      const padding = { top: vertical, bottom: vertical, left: side, right: width >= 900 ? Math.min(width * .42, 600) : side }
       const camera = instance.cameraForBounds(routeBounds, { bearing: heading, padding, maxZoom: 15.5 })
       instance.easeTo({ ...camera, bearing: heading, duration: rotationChanged ? 300 : 0 })
     } else if (bounds && props.visibility && props.data) {
@@ -168,11 +179,14 @@ watch([map, () => props.active, forecastBounds, () => props.route, routeUp, visi
         }
       }
       for (const position of route?.coordinates ?? []) detail.extend(position)
-      const height = instance.getContainer().clientHeight
-      const bottom = Math.min(height * .62, panel?.offsetHeight ?? 0) + 24
-      instance.fitBounds(detail.isEmpty() ? bounds : detail, { padding: { top: 36, right: 52, bottom, left: 52 }, maxZoom: 15, duration: 0 })
+      const { clientWidth: width, clientHeight: height } = instance.getContainer()
+      const side = Math.min(width * .14, 52)
+      const top = Math.min(height * .14, 36)
+      const bottom = Math.min(height * .65, (panel?.offsetHeight ?? 0) + top)
+      instance.fitBounds(detail.isEmpty() ? bounds : detail, { padding: { top, right: side, bottom, left: side }, maxZoom: 15, duration: 0 })
     } else if (bounds) {
-      instance.fitBounds(bounds, { padding: 32, maxZoom: 14, duration: 0 })
+      const { clientWidth, clientHeight } = instance.getContainer()
+      instance.fitBounds(bounds, { padding: Math.min(clientWidth, clientHeight, 320) / 10, maxZoom: 14, duration: 0 })
     } else if (props.navigation && destination) {
       const width = instance.getContainer().clientWidth
       instance.easeTo({ center: destination.position.coordinates, bearing: 0,
@@ -204,16 +218,16 @@ watch([map, () => props.route], ([instance, route]) => {
   }
 })
 
-watch([map, () => props.data, () => props.destination, () => props.visibility && !showRoads.value],
-  ([instance, data, destination, roadsHidden], _, onCleanup) => {
+watch([map, () => props.data, () => props.destination, () => props.visibility && !showRoads.value, () => props.destinationAtRisk, mapSize],
+  ([instance, data, destination, roadsHidden, atRisk], _, onCleanup) => {
   if (!instance) return
   const markers: Marker[] = []
   onCleanup(() => markers.forEach((marker) => marker.remove()))
-  if (props.navigation && destination) {
+  if ((props.navigation || atRisk) && destination) {
     const tag = document.createElement('span')
-    tag.className = 'map-destination-tag'
-    tag.textContent = tr(destination.name)
-    const narrow = instance.getContainer().clientWidth < 740
+    tag.className = atRisk ? 'map-destination-tag map-destination-tag--risk' : 'map-destination-tag'
+    tag.textContent = atRisk ? destination.name + ' (at risk)' : destination.name
+    const narrow = instance.getContainer().clientWidth < 900
     markers.push(new Marker({ element: tag, anchor: narrow ? 'bottom' : 'bottom-right', offset: narrow ? [0, -8] : [-4, -4] })
       .setLngLat(destination.position.coordinates).addTo(instance))
   }
@@ -298,7 +312,7 @@ watch([map, () => props.data, () => props.destination, () => props.visibility &&
         {{ tr(routeUp ? 'Route start up' : 'North up') }}
       </button>
       <ul v-if="navigation && (route || hasHazard)" class="route-map-key" :aria-label="tr('Map layers')">
-        <li v-if="route"><i class="route-swatch" aria-hidden="true" /> {{ tr('Driving route') }}</li>
+        <li v-if="route"><i :style="{ backgroundColor: riskColors[routeRisk ?? 'caution'] }" aria-hidden="true" /> {{ tr('Driving route') }}</li>
         <li v-if="hasHazard"><i class="hazard-swatch" aria-hidden="true" /> {{ tr('Forecast hazard') }}</li>
       </ul>
     </template>
@@ -413,6 +427,7 @@ watch([map, () => props.data, () => props.destination, () => props.visibility &&
 :deep(.map-destination-tag) { max-width: min(48vw, 17rem); border: 2px solid #62f5cb; color: #a4ffe8; padding: .3rem .53rem; font-size: clamp(.8rem, 1.5vw, 1.35rem); overflow-wrap: anywhere; }
 :deep(.map-destination-tag::before) { content: '⚑'; margin-inline-end: .25rem; }
 :deep(.map-hazard-tag) { padding: .23rem .6rem; font-size: clamp(.8rem, 1.4vw, 1.35rem); background: #671914; border: 1.5px solid #ff6256; color: #fff5f2; }
+:deep(.map-destination-tag--risk) { border-color: #ec7772; color: #ffd7d4; }
 
 .scenario-extent-key {
   position: absolute;

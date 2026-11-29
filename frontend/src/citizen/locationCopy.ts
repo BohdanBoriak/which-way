@@ -56,20 +56,11 @@ export const homeCopy = {
   mapUnavailable: 'The map could not be loaded.',
   help: 'Emergency help',
   call: 'Call 112 in Ukraine',
-  demo: 'Demonstration',
   operator: 'Operator sign-in',
   openIncident: 'Open incident',
   disclaimer: 'Experimental decision-support prototype. Follow official instructions from emergency services.',
 } as const
 
-export const demoCopy = {
-  unavailable: 'Demonstration unavailable',
-  noIncident: 'No published training incident is available. Retry or open a demonstration link shared by an operator.',
-  noForecast: 'This training incident has no published forecast yet.',
-  noRoutes: 'Routing data is unavailable for this training incident.',
-  syntheticOnly: 'This demonstration requires a synthetic training scenario.',
-  home: 'Return to the location map',
-} as const
 
 export const observationCopy = {
   total: 'Satellite thermal anomalies found nearby: {count}',

@@ -7,7 +7,7 @@ import type { RouteRequest } from '../src/api/types'
 
 type Reply<Body = unknown> = { status: number; response: Body; request?: unknown }
 type ForecastReply = Reply<{ forecast_id: string }>
-type DemoCases = Record<'health' | 'scenario_list' | 'incident_active' | 'ewss_decode_invalid'
+type FixtureCases = Record<'health' | 'scenario_list' | 'incident_active' | 'ewss_decode_invalid'
   | 'not_found' | 'route_found' | 'no_route' | 'insufficient_data' | 'live_fires_available', Reply> & {
     scenario_detail: Reply<{ scenario_id: string }>
     incident_created: Reply<{ incident_id: string }>
@@ -35,7 +35,7 @@ async function readJson(request: IncomingMessage): Promise<unknown> {
 }
 
 export function mockApi() {
-  const { cases } = JSON.parse(readFileSync(new URL('../../contracts/examples/api.json', import.meta.url), 'utf8')) as { cases: DemoCases }
+  const { cases } = JSON.parse(readFileSync(new URL('../../contracts/examples/api.json', import.meta.url), 'utf8')) as { cases: FixtureCases }
   const scenario = cases.scenario_detail.response.scenario_id
   const incident = cases.incident_created.response.incident_id
   const completed = cases.forecast_completed.response.forecast_id
@@ -54,17 +54,6 @@ export function mockApi() {
     if (method === 'GET') {
       if (path === '/api/health') return cases.health
       if (path === '/api/live-fires') return cases.live_fires_available
-      if (path === '/api/demo') return { status: 200, response: {
-        status: activeForecast ? 'available' : 'unavailable',
-        reason: activeForecast ? null : 'not_configured',
-        demonstration_only: true,
-        selection: 'latest_completed',
-        scenario_id: activeForecast ? scenario : null,
-        incident_id: activeForecast ? incident : null,
-        forecast_id: activeForecast ? completed : null,
-        manifest_url: activeForecast ? `/data/forecasts/${completed}/manifest.json` : null,
-        route_data_available: activeForecast,
-      } }
       if (path === '/api/scenarios') return cases.scenario_list
       if (path.startsWith('/api/scenarios/')) {
         return path === `/api/scenarios/${scenario}` ? cases.scenario_detail : missing('scenario')

@@ -115,7 +115,7 @@
 }
 /* One header row on wide screens (1440 px included): the scenario picker shrinks with an ellipsis (full name in its
    tooltip and on the map label) and the mode label wraps inside itself. Narrower screens keep the wrapping header. */
-@media (min-width: 1280px) {
+@media (min-width: 900px) {
   .operator-header { flex-wrap: nowrap; column-gap: clamp(.3rem, .5vw, 1.15rem); }
   .operator-header > * { flex-shrink: 0; }
   .operator-header h1 { font-size: clamp(1rem, 1.3vw, 1.7rem); }
@@ -123,11 +123,11 @@
   .operator-scenario select { width: 100%; text-overflow: ellipsis; }
   .operator-header .operator-mode { flex: 0 1 auto; min-width: 5rem; max-width: 10.5rem; white-space: normal; line-height: 1.15; font-size: .8rem; }
 }
-@media (min-width: 1280px) and (max-width: 1380px) {
+@media (900px <= width < 1280px) {
   .operator-header :deep(.backend-status) { max-width: 5.5rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .operator-header h1 span:not(.operator-sr) { display: none; }
 }
-@media (max-width: 850px) {
+@media (width < 900px) {
   .operator-header { justify-content: space-between; }
   .operator-actions { order: 2; flex: 1 1 100%; border: 0; padding: 0; }
   .operator-actions > button { flex: 1 1 auto; }
@@ -156,4 +156,19 @@
   .operator-header { padding-block: .2rem; }
   .operator-actions { flex: 0 1 auto; order: 0; }
 }
-.operator-console :deep(.demo-label) { color: #ffd597; }
+.operator-console :deep(.verification-label) { color: #ffd597; }
+
+@media (900px <= width < 1280px) {
+  .operator-header { gap: .2rem; padding-inline: .4rem; font-size: .8rem; }
+  .operator-header h1 { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .operator-header :is(button, select), .operator-header .operator-exit { padding-inline: .3rem; }
+  .operator-header .operator-scenario { flex: 1 1 auto; max-width: none; }
+  .operator-header .operator-mode { display: none; }
+  .operator-header :deep(.backend-status[data-status='online']) { display: none; }
+  .operator-header .operator-primary, .operator-header .operator-exit { margin-inline-start: 0; }
+  .operator-actions { padding-inline: .2rem; }
+  .operator-tool-picker select { width: 5.5rem; }
+}
+.operator-console :deep(.route-result[data-risk='unsafe']) { border-inline-start: .25rem solid #ec7772; }
+.operator-console :deep(.route-result[data-risk='caution']) { border-inline-start: .25rem solid #e7b459; }
+.operator-console :deep(.route-result[data-risk='safe']) { border-inline-start: .25rem solid #4db58d; }

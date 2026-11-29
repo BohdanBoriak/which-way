@@ -1,6 +1,5 @@
 <script setup lang="ts">
-import { language, tr } from '../shared/locale'
-import LanguageSwitch from '../shared/LanguageSwitch.vue'
+import { tr } from '../shared/locale'
 import MapDialog from '../shared/MapDialog.vue'
 import { computed, defineAsyncComponent, defineComponent, h, onBeforeUnmount, onMounted, ref, useTemplateRef, watch } from 'vue'
 import { validPosition } from '../api/routeResult'
@@ -39,7 +38,7 @@ const mapStatus = computed(() => {
   if (assessment.value) return status.value.title
   if (issue.value === 'permission_denied') return 'Location permission was denied. Choose a point on the map.'
   if (issue.value) return 'Location is unavailable. Choose a point on the map.'
-  return 'Choose a point to check nearby wildfire information.'
+  return ''
 })
 const activeHazard = computed(() => assessment.value?.status === 'active_hazard' ? assessment.value : undefined)
 const nearby = computed(() => assessment.value?.status === 'nearby_observations' ? assessment.value : undefined)
@@ -60,10 +59,10 @@ const assessmentReason = computed(() => {
     ? assessmentReasons[result.reason] : undefined
 })
 const lowAccuracy = computed(() => (location.value?.accuracy ?? 0) > preferredMapAccuracy)
-const captureTime = computed(() => new Intl.DateTimeFormat(language.value === 'uk' ? 'uk-UA' : 'en-GB', {
+const captureTime = computed(() => new Intl.DateTimeFormat('en-GB', {
   dateStyle: 'medium', timeStyle: 'short',
 }))
-const observationDistance = computed(() => new Intl.NumberFormat(language.value === 'uk' ? 'uk-UA' : 'en-GB', {
+const observationDistance = computed(() => new Intl.NumberFormat('en-GB', {
   style: 'unit', unit: 'meter', maximumFractionDigits: 1,
 }))
 let request = 0
@@ -154,7 +153,6 @@ onBeforeUnmount(() => {
     <header class="citizen-home__header">
       <strong><span aria-hidden="true">»</span> WHICH WAY</strong>
       <nav :aria-label="tr('Navigation')">
-        <RouterLink :to="{ name: 'demo' }">{{ tr(homeCopy.demo) }}</RouterLink>
         <button type="button" aria-haspopup="dialog" @click="help?.open()">{{ tr('Help') }}</button>
       </nav>
     </header>
@@ -165,7 +163,7 @@ onBeforeUnmount(() => {
       </div>
       <section aria-labelledby="location-title" class="citizen-home__panel">
         <h1 id="location-title">{{ tr(homeCopy.locationTitle) }}</h1>
-        <p class="citizen-home__status" role="status">{{ tr(mapStatus) }}</p>
+        <p v-if="mapStatus" class="citizen-home__status" role="status">{{ tr(mapStatus) }}</p>
         <div class="citizen-home__actions">
           <button type="button" class="citizen-home__primary" :disabled="locating" @click="locate">
             {{ tr(location?.source === 'geolocation' ? homeCopy.refreshLocation : homeCopy.locationAction) }}
@@ -180,7 +178,7 @@ onBeforeUnmount(() => {
         <div v-if="activeHazard || nearby || location || issue" class="citizen-home__links">
           <RouterLink v-if="activeHazard" :to="{ name: 'citizen', query: { incident_id: activeHazard.incidentId } }">{{ tr(homeCopy.openIncident) }}</RouterLink>
           <button v-if="location && assessment?.status === 'unavailable'" type="button" @click="assessmentRetry++">{{ tr('Retry assessment') }}</button>
-          <button type="button" aria-haspopup="dialog" @click="details?.open()">{{ tr('Location details') }}</button>
+          <button type="button" aria-haspopup="dialog" @click="details?.open()">Details</button>
         </div>
       </section>
     </main>
@@ -188,7 +186,6 @@ onBeforeUnmount(() => {
       <p>{{ tr(homeCopy.disclaimer) }}</p>
       <p><a href="tel:112">{{ tr(homeCopy.call) }}</a></p>
       <p><a href="/operator">{{ tr(homeCopy.operator) }}</a></p>
-      <LanguageSwitch />
     </MapDialog>
     <MapDialog ref="details" :title="tr('Location details')">
           <section>

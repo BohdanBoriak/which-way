@@ -7,7 +7,7 @@ import { atOffset } from '../shared/time'
 
 const props = defineProps<{ forecast?: ForecastData; offset: number; compact?: boolean }>()
 const emit = defineEmits<{ 'update:offset': [offset: number] }>()
-const clock = new Intl.DateTimeFormat('uk-UA', { hour: '2-digit', minute: '2-digit', timeZone: 'UTC' })
+const clock = new Intl.DateTimeFormat('en-GB', { hour: '2-digit', minute: '2-digit', timeZone: 'UTC' })
 const manifest = computed(() => props.forecast?.manifest)
 const roadsPerPage = 10
 const page = ref(0)

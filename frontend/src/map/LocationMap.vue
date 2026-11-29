@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { language, tr } from '../shared/locale'
+import { tr } from '../shared/locale'
 import { computed, onBeforeUnmount, shallowRef, watch } from 'vue'
 import type { FeatureCollection, Point } from 'geojson'
 import { LngLatBounds, type GeoJSONSource, type MapLibreMap } from 'maplibre-gl'
@@ -27,7 +27,7 @@ let liveRefresh: ReturnType<typeof setInterval> | undefined
 const liveAvailable = computed(() => liveFires.value?.status === 'available' ? liveFires.value : undefined)
 const liveUpdated = computed(() => {
   const value = liveAvailable.value && layerUpdatedAt(liveAvailable.value)
-  return value ? new Intl.DateTimeFormat(language.value === 'uk' ? 'uk-UA' : 'en-GB', { timeStyle: 'short' }).format(new Date(value)) : undefined
+  return value ? new Intl.DateTimeFormat('en-GB', { timeStyle: 'short' }).format(new Date(value)) : undefined
 })
 const liveStatus = computed(() => {
   const result = liveFires.value
@@ -134,7 +134,8 @@ watch([map, () => props.location], ([instance, location]) => {
   if (area?.type === 'Polygon') {
     const bounds = new LngLatBounds(coordinates, coordinates)
     for (const point of area.coordinates[0] ?? []) bounds.extend([point[0]!, point[1]!])
-    instance.fitBounds(bounds, { maxZoom: 16, padding: 40, duration: 0 })
+    const { clientWidth, clientHeight } = instance.getContainer()
+    instance.fitBounds(bounds, { maxZoom: 16, padding: Math.min(clientWidth, clientHeight, 400) / 10, duration: 0 })
   } else {
     instance.jumpTo({ center: coordinates, zoom: method === 'geolocation' ? 16 : instance.getZoom() })
   }
@@ -160,9 +161,9 @@ watch([map, () => props.location], ([instance, location]) => {
           <template v-if="liveAvailable.reason === 'observations_stale'"> · {{ liveFiresText('stale') }}</template>
         </p>
         <p v-if="liveAvailable.truncated">{{ liveFiresText('truncated', { shown: liveAvailable.hotspots.length, count: liveAvailable.count }) }}</p>
-        <p>{{ liveFiresText('noGuarantee') }}</p>
         <details>
-          <summary>{{ liveFiresText('source') }}</summary>
+          <summary>Data &amp; limits</summary>
+          <p>{{ liveFiresText('noGuarantee') }}</p>
           <small>{{ liveAvailable.attribution }}</small>
         </details>
       </template>

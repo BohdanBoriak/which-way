@@ -3,7 +3,7 @@ import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { ApiError } from '../api/client'
 import type { Position } from '../api/types'
-import { language, tr } from '../shared/locale'
+import { tr } from '../shared/locale'
 import { requestLiveGuidance, waitForForecast, type LiveGuidance } from './liveGuidance'
 import { guidanceText as t, type LiveGuidanceMessage } from './liveGuidanceCopy'
 
@@ -22,7 +22,7 @@ const reasonMessages: Record<string, LiveGuidanceMessage> = {
 const detection = computed(() => {
   const value = guidance.value
   if (!value?.hotspot || value.distanceM === null) return ''
-  const time = new Intl.DateTimeFormat(language.value === 'uk' ? 'uk-UA' : 'en-GB', { dateStyle: 'medium', timeStyle: 'short' })
+  const time = new Intl.DateTimeFormat('en-GB', { dateStyle: 'medium', timeStyle: 'short' })
   return t('detection', { distance: (value.distanceM / 1000).toFixed(1), time: time.format(new Date(value.hotspot.observedAt)) })
 })
 const fallbackLimitations = [

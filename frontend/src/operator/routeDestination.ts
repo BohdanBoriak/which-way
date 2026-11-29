@@ -5,7 +5,7 @@ import type { Destination, RouteResult, ScenarioType } from '../api/types'
 /** Destinations the operator may request: scenario points plus any published only in the forecast. */
 export function operatorDestinations(scenarioType: ScenarioType, scenarioPoints: readonly Destination[], published: readonly Destination[]) {
   const byId = new Map<string, Destination>()
-  for (const point of [...scenarioPoints, ...published]) if (!byId.has(point.destination_id)) byId.set(point.destination_id, point)
+  for (const point of [...published, ...scenarioPoints]) if (!byId.has(point.destination_id)) byId.set(point.destination_id, point)
   return [...byId.values()].filter((point) => scenarioType === 'synthetic'
     ? eligibleDestination(point, scenarioType)
     : point.provenance === 'observed' && point.verification_status !== 'demonstration')

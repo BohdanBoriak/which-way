@@ -25,7 +25,7 @@ vi.mock('./useCitizen', () => ({
       point: computed(() => historicalScenario.demonstration_start_positions.find(({ id }) => id === start.value)?.position),
       route: computed(() => undefined), loading: ref(false), routing: ref(false), loadError: ref(''), routeError: ref(''),
       state: computed(() => 'location_required'),
-      action: shallowRef({ forecastReady: true, connected: true, stale: false, officialInstruction: null, demoAlert: false }),
+      action: shallowRef({ forecastReady: true, connected: true, stale: false, officialInstruction: null }),
       dispatch: vi.fn(), refresh: vi.fn(), calculate, confirmManual: vi.fn(),
     }
   },
@@ -68,7 +68,7 @@ it('never treats "Find driving route" as a silent no-op before a start is chosen
   expect(wrapper.text()).toContain('Choose a starting point first: pick it on the map or in Route options.')
   expect((wrapper.get('dialog select').element.closest('dialog') as HTMLDialogElement).open).toBe(true)
   expect(wrapper.get('dialog select').findAll('option').map((option) => option.text()).slice(1)).toEqual([
-    'Village road junction · demonstration start point', 'Forest road crossing · demonstration start point',
+    'Village road junction · example start point', 'Forest road crossing · example start point',
   ])
 
   // Once a start is chosen the same button requests the route.

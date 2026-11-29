@@ -63,7 +63,7 @@ it('routes from a scenario start node with an optional destination and shows unv
   const wrapper = keep(mount(RouteComparison, { props: { forecast: historicalForecast, scenario: historicalScenario } }))
   const [start, target] = wrapper.findAll('select')
   expect(start!.findAll('option').map((option) => option.text())).toEqual([
-    'Village road junction · demonstration start point', 'Forest road crossing · demonstration start point', 'Custom coordinates',
+    'Village road junction · example start point', 'Forest road crossing · example start point', 'Custom coordinates',
   ])
   expect(target!.findAll('option').map((option) => option.text())).toEqual([
     'Let the backend choose', 'Ivankiv town centre · unverified', 'Chornobyl town · unverified',

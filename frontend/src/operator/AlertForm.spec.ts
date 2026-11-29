@@ -85,7 +85,7 @@ it('withholds a mismatched or unsupported decode and invalidates past verificati
   alerts.decodeAlert.mockResolvedValueOnce({ ...decoded, demonstration_only: false })
   await decode()
   await flushPromises()
-  expect(wrapper.get('[role="alert"]').text()).toContain('Invalid demonstration response')
+  expect(wrapper.get('[role="alert"]').text()).toContain('Invalid simulation response')
   expect(wrapper.find('[aria-label="Citizen handoff"]').exists()).toBe(false)
   await wrapper.setProps({ incidentId: 'replacement' })
   expect(wrapper.find('pre').exists()).toBe(false)

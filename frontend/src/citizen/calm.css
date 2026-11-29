@@ -2,7 +2,7 @@
   --calm-ink: #f4f8fc;
   --calm-muted: #bdcfde;
   --calm-border: #405e73;
-  --calm-action: #54f4cd;
+  --calm-action: #91d7c1;
   color-scheme: dark;
   color: var(--calm-ink);
   background: #081923;
@@ -58,6 +58,8 @@
 .calm-main--navigation .calm-card {
   z-index: 1;
   grid-row: 2;
+  max-height: min(65dvh, calc(100dvh - 4rem));
+  overflow: auto;
   padding: .8rem .9rem max(.65rem, env(safe-area-inset-bottom));
   border-radius: 1.1rem 1.1rem 0 0;
   box-shadow: 0 -.35rem 1.2rem #020c15a0;
@@ -107,27 +109,28 @@
 .calm-fields { display: grid; gap: .65rem; margin-bottom: .7rem; }
 .calm-warnings { color: #ffc2a8; }
 .calm-freshness { font-size: .875rem; }
-.demo-label { color: #ffd597; }
+.verification-label { color: #ffd597; }
 .citizen-calm footer { padding: .35rem .75rem; color: var(--calm-muted); font-size: .75rem; border-top: 1px solid var(--calm-border); }
 .citizen-calm :focus-visible { outline-color: var(--calm-action); }
-@media (min-width: 740px), (min-width: 600px) and (orientation: landscape) {
-  .calm-main--navigation { grid-template: minmax(0, 1fr) / minmax(0, 1fr) clamp(19rem, 35vw, 38rem); }
+@media (min-width: 900px) {
+  .calm-main--navigation { grid-template: minmax(0, 1fr) / minmax(0, 1fr) min(34rem, 42vw); }
   .calm-map-panel { grid-area: 1 / 1 / 2 / -1; }
   .calm-main--navigation .calm-card { grid-area: 1 / 2; align-self: center; max-height: calc(100% - 1rem); margin-inline: .5rem; padding: clamp(.65rem, 2vw, 1.4rem); border-radius: 1.15rem; }
-  .calm-main--route .calm-card { align-self: start; margin-top: 4dvh; margin-inline-end: clamp(.55rem, 1vw, 1.1rem); min-height: min(76dvh, 49rem); padding: clamp(1rem, 1.6vw, 2rem); display: grid; align-content: center; border-radius: clamp(1.1rem, 2.2vw, 2rem); }
+  .calm-main--route .calm-card { align-self: start; margin-top: min(4dvh, 1.5rem); margin-inline-end: clamp(.55rem, 1vw, 1.1rem); min-height: 0; padding: clamp(1rem, 1.6vw, 2rem); display: grid; align-content: center; border-radius: clamp(1.1rem, 2.2vw, 2rem); }
   .calm-main--guidance .calm-card { align-self: center; min-height: 0; max-height: calc(100% - 2rem); margin-top: 0; align-content: start; }
   .calm-main--navigation .calm-map :deep(.maplibregl-ctrl-top-right) { top: auto; right: auto; bottom: 4.25rem; left: .65rem; }
   .calm-main--route .calm-notice { top: 7dvh; right: 2.6vw; }
 }
-@media (max-width: 739px) and (orientation: portrait), (max-width: 599px) {
+@media (width < 900px) {
   .calm-main--route .calm-card { text-align: center; padding: 1rem 1rem max(.85rem, env(safe-area-inset-bottom)); }
   .calm-main--arrived .calm-card { text-align: center; }
   .calm-brand small { border: 0; padding: 0; }
   .calm-header .calm-help span, .calm-brand strong span { display: none; }
 }
 .calm-help-call { color: var(--calm-action); font-weight: 700; text-underline-offset: .2em; }
-.calm-help-links { display: flex; flex-wrap: wrap; gap: .4rem 1rem; }
 .calm-provenance { color: var(--calm-muted); font-size: .9rem; }
 .calm-provenance summary { cursor: pointer; text-decoration: underline; text-underline-offset: .2em; }
 .calm-provenance[open] summary { margin-bottom: .4rem; }
 .calm-provenance :deep(a) { color: inherit; }
+
+.calm-action-card[data-risk='unsafe'] { border-color: #ec7772; }

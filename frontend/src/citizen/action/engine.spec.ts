@@ -10,16 +10,6 @@ const apply = (...events: ActionEvent[]) => events.reduce(transition, initialAct
 const active = apply({ type: 'forecast_changed', forecastId: primary }, { type: 'forecast_confirmed', forecastId: primary }, { type: 'route_resolved', route: found })
 
 describe('Citizen Action Engine', () => {
-  it('opens and acknowledges a demo alert before a forecast exists', () => {
-    expect(actionState(initialAction)).toBe('forecast_unavailable')
-    const alert = transition(initialAction, { type: 'demo_alert_opened' })
-    expect(actionState(alert)).toBe('alert_received')
-    expect(actionState(transition(alert, { type: 'demo_alert_acknowledged' }))).toBe('forecast_unavailable')
-    const pending = apply({ type: 'forecast_changed', forecastId: primary })
-    expect(actionState(pending)).toBe('forecast_unavailable')
-    expect(transition(pending, { type: 'route_resolved', route: found })).toBe(pending)
-    expect(actionState(transition(pending, { type: 'forecast_confirmed', forecastId: primary }))).toBe('location_required')
-  })
 
   it('advances from a matched route to evacuation and confirmed arrival', () => {
     expect(actionState(active)).toBe('route_available')

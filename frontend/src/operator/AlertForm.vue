@@ -15,11 +15,11 @@ const props = defineProps<{
   bounds: Bounds; referenceTime: string; scenarioId: string; incidentId?: string; forecast?: ForecastData; offset?: number
 }>()
 const [west, south, east, north] = props.bounds
-const demoScenario = props.scenarioId === 'scenario_demo_01'
+const trainingFixture = props.scenarioId === 'scenario_demo_01'
 const reference = ref(utcInput(props.referenceTime))
 const onset = ref(utcInput(atOffset(props.referenceTime, 900)).slice(0, 16))
-const longitude = ref(demoScenario ? 24.018 : Number(((west + east) / 2).toFixed(5)))
-const latitude = ref(demoScenario ? 49.026 : Number(((south + north) / 2).toFixed(5)))
+const longitude = ref(trainingFixture ? 24.018 : Number(((west + east) / 2).toFixed(5)))
+const latitude = ref(trainingFixture ? 49.026 : Number(((south + north) / 2).toFixed(5)))
 const major = ref(1000)
 const minor = ref(750)
 const azimuth = ref(0)
@@ -41,11 +41,11 @@ const citizenTo = computed(() => props.incidentId && /^[A-Za-z0-9_-]+$/.test(pro
 const citizenUrl = computed(() => citizenTo.value
   ? new URL(router.resolve(citizenTo.value).href, window.location.origin).href : '')
 
-function validateDemonstration(response: EncodeAlertResult | DecodeAlertResult) {
+function validateSimulation(response: EncodeAlertResult | DecodeAlertResult) {
   if (response?.demonstration_only !== true || response.specification_version !== '1.2'
     || response.validation?.status !== 'valid' || !Array.isArray(response.validation.warnings)
     || !response.validation.warnings.every((warning) => typeof warning === 'string')) {
-    throw new ApiError('Invalid demonstration response.')
+    throw new ApiError('Invalid simulation response.')
   }
 }
 
@@ -58,7 +58,7 @@ function validatePayload(value: string) {
 }
 
 function validateDecoded(response: DecodeAlertResult) {
-  validateDemonstration(response)
+  validateSimulation(response)
   const alert = response.alert
   const area = alert?.area
   if (alert?.hazard_type !== 'wildfire' || alert.recommended_action !== 'evacuate'
@@ -69,7 +69,7 @@ function validateDecoded(response: DecodeAlertResult) {
     || !Number.isFinite(area.semi_major_axis_m) || !Number.isFinite(area.semi_minor_axis_m)
     || area.semi_minor_axis_m <= 0 || area.semi_major_axis_m < area.semi_minor_axis_m
     || !Number.isFinite(area.azimuth_deg) || area.azimuth_deg < -90 || area.azimuth_deg >= 90) {
-    throw new ApiError('Invalid decoded demonstration alert.')
+    throw new ApiError('Invalid decoded simulation alert.')
   }
 }
 
@@ -105,7 +105,7 @@ async function run(mode: 'encode' | 'decode') {
           const band = previous.duration < 21600 ? 'under_6_hours'
             : previous.duration < 43200 ? 'between_6_and_12_hours' : 'between_12_and_24_hours'
           if (Date.parse(response.alert.onset_time) !== Date.parse(previous.onset) || response.alert.duration_band !== band) {
-            throw new ApiError('The decoded time or duration band does not match the encoded demonstration.')
+            throw new ApiError('The decoded time or duration band does not match the encoded simulation.')
           }
         }
         decoded.value = { response, reference: reference_time, matchesEncoded }
@@ -125,7 +125,7 @@ async function run(mode: 'encode' | 'decode') {
         },
       }, controller.signal)
       if (!controller.signal.aborted) {
-        validateDemonstration(response)
+        validateSimulation(response)
         validatePayload(response.encoded_message)
         encoded.value = { response, reference: reference_time, onset: onset_time, duration: duration.value }
         payload.value = response.encoded_message
@@ -203,13 +203,13 @@ onBeforeUnmount(cancel)
 <template>
   <section class="panel">
     <h2>Galileo EWSS</h2>
-    <p class="alert-demo-label"><strong>{{ tr('Test / Demonstration only') }}</strong> · Galileo EWSS CAMF Issue 1.2 · {{ tr('Local encoding and decoding') }}</p>
+    <p class="alert-verification-label"><strong>{{ tr('Simulation only') }}</strong> · Galileo EWSS CAMF Issue 1.2 · {{ tr('Local encoding and decoding') }}</p>
     <p v-if="mockMode">{{ tr('The contract fixtures cover an encode request and an invalid decode. A verified CAMF payload is pending.') }}</p>
     <label class="field">{{ tr('CAMF reference time (UTC)') }}
       <input v-model="reference" form="encode-alert" type="datetime-local" step="1" required />
     </label>
     <details>
-      <summary>{{ tr('Encode demonstration message') }}</summary>
+      <summary>{{ tr('Encode simulation message') }}</summary>
       <div v-if="forecast" class="actions">
         <button type="button" class="secondary" :disabled="busy" @click="prefillFromForecast">{{ tr('Prefill from current forecast') }}</button>
       </div>
@@ -224,11 +224,11 @@ onBeforeUnmount(cancel)
           <label class="field">{{ tr('Duration (s)') }} <input v-model.number="duration" type="number" min="1" max="86399" required /></label>
         </div>
         <label class="field">{{ tr('Onset time (UTC)') }} <input v-model="onset" type="datetime-local" step="60" required /></label>
-        <p>{{ tr('Wildfire · Evacuate · Demonstration only') }}</p>
+        <p>{{ tr('Wildfire · Evacuate · Simulation only') }}</p>
         <button :disabled="busy" type="submit">{{ tr('Encode') }}</button>
       </form>
       <div v-if="encoded" role="status">
-        <p>{{ tr('Demonstration only') }} · CAMF {{ encoded.response.specification_version }} · {{ formatUtc(encoded.reference) }}</p>
+        <p>{{ tr('Simulation only') }} · CAMF {{ encoded.response.specification_version }} · {{ formatUtc(encoded.reference) }}</p>
         <p>{{ tr('Base64 payload') }}</p>
         <pre class="payload">{{ encoded.response.encoded_message }}</pre>
         <p v-for="warning in encoded.response.validation.warnings" :key="warning">{{ warning }}</p>
@@ -236,14 +236,14 @@ onBeforeUnmount(cancel)
       </div>
     </details>
     <details ref="decode-panel">
-      <summary>{{ tr('Decode demonstration message') }}</summary>
+      <summary>{{ tr('Decode simulation message') }}</summary>
       <form class="form-stack" @submit.prevent="run('decode')">
         <label class="field">{{ tr('Base64 payload') }} <textarea v-model="payload" rows="2" required /></label>
         <button v-if="mockMode" type="button" :disabled="busy" @click="payload = 'AA=='">{{ tr('Use invalid test payload') }}</button>
         <button type="submit" :disabled="busy">{{ tr('Decode') }}</button>
       </form>
       <div v-if="decoded" role="status">
-        <p>{{ tr('Demonstration only') }} · CAMF {{ decoded.response.specification_version }} · {{ formatUtc(decoded.reference) }}</p>
+        <p>{{ tr('Simulation only') }} · CAMF {{ decoded.response.specification_version }} · {{ formatUtc(decoded.reference) }}</p>
         <dl class="metadata">
           <dt>{{ tr('Hazard') }}</dt><dd>{{ decoded.response.alert.hazard_type }}</dd>
           <dt>{{ tr('Onset') }}</dt><dd>{{ formatUtc(decoded.response.alert.onset_time) }}</dd>
@@ -270,6 +270,6 @@ onBeforeUnmount(cancel)
 </template>
 
 <style scoped>
-.alert-demo-label { color: #ffda73; }
+.alert-verification-label { color: #ffda73; }
 .field + .actions { margin-top: .5rem; }
 </style>

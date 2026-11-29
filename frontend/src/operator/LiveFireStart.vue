@@ -5,27 +5,12 @@ import type { Bbox } from '../api/liveFires'
 import { createLiveScenario, groupHotspots, type HotspotGroup } from '../api/liveScenario'
 import { api } from '../api/operations'
 import type { Bounds, ScenarioDetail } from '../api/types'
-import { language } from '../shared/locale'
+import { tr } from '../shared/locale'
 import { formatUtc } from '../shared/time'
 
 const props = defineProps<{ bounds?: Bounds; disabled?: boolean }>()
 const emit = defineEmits<{ created: [scenario: ScenarioDetail] }>()
 
-// Local strings keep this component independent of the shared dictionary.
-const uk = new Map<string, string>([
-  ['Start from a live satellite detection', 'Почати з актуального супутникового виявлення'],
-  ['Current event · live data', 'Поточна подія · актуальні дані'],
-  ['Search area', 'Район пошуку'],
-  ['Around the selected scenario', 'Навколо вибраного сценарію'],
-  ['Find detections', 'Знайти виявлення'],
-  ['Build forecast area', 'Побудувати район прогнозу'],
-  ['Building… roads, places and wind are downloaded (up to a minute).', 'Побудова… завантажуються дороги, населені пункти й вітер (до хвилини).'],
-  ['No nominal or high confidence detections in this area in the last 24 h.', 'За останні 24 год у цьому районі немає виявлень із нормальною чи високою достовірністю.'],
-  ['detections', 'виявлень'],
-  ['latest', 'останнє'],
-  ['Assumptions', 'Припущення'],
-])
-const t = (text: string) => (language.value === 'uk' ? uk.get(text) ?? text : text)
 const assumptions = [
   'NASA FIRMS VIIRS hotspots (375 m pixels) seed the fire; a hotspot is not a perimeter and may be a non-wildfire heat source.',
   'Spread rates are the literature assumption of the EMSR435 replay, not calibrated for this fire.',
@@ -87,31 +72,31 @@ async function build(group: HotspotGroup) {
 
 <template>
   <section class="panel live-start" aria-labelledby="live-start-heading">
-    <h2 id="live-start-heading">{{ t('Start from a live satellite detection') }}</h2>
-    <p class="live-start__mode">{{ t('Current event · live data') }}</p>
+    <h2 id="live-start-heading">{{ tr('Start from a live satellite detection') }}</h2>
+    <p class="live-start__mode">{{ tr('Current event · live data') }}</p>
     <div class="live-start__search">
-      <label class="field">{{ t('Search area') }}
+      <label class="field">{{ tr('Search area') }}
         <select v-model="region" :disabled="loading">
-          <option v-if="bounds" value="scenario">{{ t('Around the selected scenario') }}</option>
+          <option v-if="bounds" value="scenario">{{ tr('Around the selected scenario') }}</option>
           <option v-for="name in Object.keys(regions)" :key="name" :value="name">{{ name }}</option>
         </select>
       </label>
-      <button type="button" class="secondary" :disabled="loading || disabled || Boolean(creating)" @click="search">{{ t('Find detections') }}</button>
+      <button type="button" class="secondary" :disabled="loading || disabled || Boolean(creating)" @click="search">{{ tr('Find detections') }}</button>
     </div>
     <p v-if="error" role="alert">{{ error }}</p>
-    <p v-if="creating" role="status">{{ t('Building… roads, places and wind are downloaded (up to a minute).') }}</p>
-    <p v-if="groups && !groups.length" role="status">{{ t('No nominal or high confidence detections in this area in the last 24 h.') }}</p>
+    <p v-if="creating" role="status">{{ tr('Building… roads, places and wind are downloaded (up to a minute).') }}</p>
+    <p v-if="groups && !groups.length" role="status">{{ tr('No nominal or high confidence detections in this area in the last 24 h.') }}</p>
     <ul v-if="groups?.length" class="compact-list">
       <li v-for="group in groups" :key="group.position.join(',')">
         <strong>{{ group.position[1].toFixed(3) }}° N, {{ group.position[0].toFixed(3) }}° E</strong>
-        · {{ group.count }} {{ t('detections') }} · {{ t('latest') }} {{ formatUtc(group.latest) }}
+        · {{ group.count }} {{ tr('detections') }} · {{ tr('latest') }} {{ formatUtc(group.latest) }}
         <template v-if="group.maxFrpMw !== null"> · FRP ≤ {{ group.maxFrpMw.toFixed(0) }} MW</template>
         <br />
-        <button type="button" :disabled="disabled || Boolean(creating)" @click="build(group)">{{ t('Build forecast area') }}</button>
+        <button type="button" :disabled="disabled || Boolean(creating)" @click="build(group)">{{ tr('Build forecast area') }}</button>
       </li>
     </ul>
     <details>
-      <summary>{{ t('Assumptions') }}</summary>
+      <summary>{{ tr('Assumptions') }}</summary>
       <ul class="compact-list">
         <li v-for="item in assumptions" :key="item">{{ item }}</li>
       </ul>

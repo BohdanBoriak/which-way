@@ -62,7 +62,7 @@ h3 {
 }
 
 .app-header h1 { margin: 0; font-size: var(--font-size-lg); }
-.demo-label { color: var(--color-warning-text); font-size: var(--font-size-sm); }
+.verification-label { color: var(--color-warning-text); font-size: var(--font-size-sm); }
 .workbench {
   display: grid;
   grid-template-columns: minmax(18rem, 27rem) minmax(0, 1fr);
