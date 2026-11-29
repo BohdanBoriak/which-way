@@ -8,6 +8,7 @@ from heapq import heappop, heappush
 from math import ceil, floor
 
 from app.engines.contracts import EvacuationDeadline, RoadClockEdge
+from app.engines.destination_safety import SAFETY_RADIUS_M, classify_destinations
 from app.engines.routing import Transition, driving_transitions
 from app.geodata.models import RoadNetwork
 
@@ -23,6 +24,7 @@ class Bound:
 
 def _latest(
     transitions: tuple[Transition, ...], goals: set[str], isolated: set[str], horizon_s: int, *, optimistic: bool,
+    arrival_caps: dict[str, Fraction] | None = None,
 ) -> dict[str, Bound]:
     horizon = Bound(Fraction(horizon_s), True)
     zero = Bound(Fraction(0), True)
@@ -43,6 +45,15 @@ def _latest(
         for node in (edge.from_node_id, edge.to_node_id):
             if node in goals:
                 labels[node] = max(labels.get(node, zero), limit)
+
+    # An at-risk destination counts only for arrivals that leave the modeled hazard ample time to reach it.
+    for node, cap in (arrival_caps or {}).items():
+        if node in labels:
+            capped = min(labels[node], Bound(cap, True))
+            if capped < zero:
+                del labels[node]
+            else:
+                labels[node] = capped
 
     queue: list[tuple[Fraction, bool, str]] = []
 
@@ -76,15 +87,30 @@ def _whole_second(bound: Bound | None, reference_fraction: Fraction) -> int | No
 def latest_departures(
     graph: RoadNetwork, exposures: tuple[RoadClockEdge, ...], goals: set[str],
     reference_time: datetime, horizon_s: int, margin_s: float, *, unresolved_goals: bool = False,
+    safety_radius_m: float = SAFETY_RADIUS_M,
 ) -> tuple[EvacuationDeadline, ...]:
+    """Latest departures that reach a destination the routing policy would accept.
+
+    A destination predicted to be reached by the hazard (on any road within SAFETY_RADIUS_M of it) is accepted only
+    for arrivals at least the margin before that hazard: the same hard limit routing never relaxes, so a deadline
+    never points to a destination the route engine would refuse. Routing additionally prefers safe destinations.
+    """
     transitions = driving_transitions(graph, exposures, margin_s)
     if transitions is None or not goals or horizon_s <= 0:
         return tuple(EvacuationDeadline(node.node_id, "insufficient_data", None) for node in graph.nodes)
     all_nodes = {node.node_id for node in graph.nodes}
     touched = {node for edge in graph.edges for node in (edge.from_node_id, edge.to_node_id)}
     isolated = all_nodes - touched
-    certain = _latest(transitions, goals, isolated, horizon_s, optimistic=False)
-    optimistic = _latest(transitions, all_nodes if unresolved_goals else goals, isolated, horizon_s, optimistic=True)
+    safety = classify_destinations(graph, exposures, goals, safety_radius_m)
+    clearance = Fraction(margin_s)
+    caps = {
+        node: Fraction(item.hazard_s) - clearance for node, item in safety.items()
+        if item.status == "at_risk" and item.hazard_s is not None
+    }
+    certain = _latest(transitions, goals, isolated, horizon_s, optimistic=False, arrival_caps=caps)
+    optimistic = _latest(
+        transitions, all_nodes if unresolved_goals else goals, isolated, horizon_s, optimistic=True, arrival_caps=caps,
+    )
     base = reference_time.replace(microsecond=0)
     subsecond = Fraction(reference_time.microsecond, 1_000_000)
     result = []

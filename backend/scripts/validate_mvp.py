@@ -196,7 +196,9 @@ def deadline_controls() -> dict:
         reference = REFERENCE + timedelta(microseconds=microseconds)
         subsecond = Fraction(microseconds, 1_000_000)
         by_id = {item.edge_id: item for item in exposures}
-        actual = latest_departures(graph, exposures, goals, reference, horizon, MARGIN)
+        # The oracle replays node-incident edges only; the controls' nodes lie closer than the destination
+        # safety radius, so it is disabled here (it is covered by tests/test_destination_safety.py).
+        actual = latest_departures(graph, exposures, goals, reference, horizon, MARGIN, safety_radius_m=0)
         for item in actual:
             node = item.node_id
             paths = tuple(simple_paths(graph, node, goals))

@@ -13,9 +13,11 @@ from test_routing import affected, clear, graph, road, route, unknown
 REFERENCE = datetime(2026, 11, 27, 12, tzinfo=UTC)
 
 
-def deadlines(network, exposures, *, goals=None, horizon=30, reference=REFERENCE, unresolved=False):
+def deadlines(network, exposures, *, goals=None, horizon=30, reference=REFERENCE, unresolved=False, radius=None):
+    extra = {} if radius is None else {"safety_radius_m": radius}
     result = latest_departures(
         network, exposures, {"D"} if goals is None else goals, reference, horizon, 60, unresolved_goals=unresolved,
+        **extra,
     )
     return {
         item.node_id: (item.status, (item.latest_departure - REFERENCE).total_seconds() if item.latest_departure else None)
@@ -40,8 +42,11 @@ def test_strict_fractional_reverse_bounds_match_forward_search():
 def test_closed_horizon_and_ties_favor_inclusive_bound_for_multiple_destinations():
     network = graph(road("ab", "A", "B", 2), road("ac", "A", "C", 10))
     exposure = (affected("ab", 72, 75), clear("ac"))
-    assert deadlines(network, exposure, goals={"B"}, horizon=20)["A"] == ("deadline_known", 9)
-    assert deadlines(network, exposure, goals={"B", "C"}, horizon=20)["A"] == ("deadline_known", 10)
+    # The test nodes lie ~130 m apart, so only the edges at each destination node judge its own exposure here.
+    assert deadlines(network, exposure, goals={"B"}, horizon=20, radius=0)["A"] == ("deadline_known", 9)
+    assert deadlines(network, exposure, goals={"B", "C"}, horizon=20, radius=0)["A"] == ("deadline_known", 10)
+    # Within the default 500 m safety radius, C is next to the threatened road ab and inherits its hazard time.
+    assert deadlines(network, exposure, goals={"B", "C"}, horizon=20)["A"] == ("deadline_known", 9)
     assert isinstance(route(network, exposure, goals={"B", "C"}, departure=10, horizon=20), RoutePath)
 
 
