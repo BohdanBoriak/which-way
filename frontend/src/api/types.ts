@@ -65,7 +65,11 @@ export type RouteRequest = {
 }
 // origin_attachment_m: straight-line metres from the requested origin to the graph node where the route starts.
 // Present only when the backend attached an off-graph origin. That access leg is not evaluated against the hazard.
-export type RouteResult = { forecast_id: string; warnings: string[]; origin_attachment_m?: number } &
+export type RouteRiskLevel = 'safe' | 'caution' | 'unsafe'
+export type RouteRiskReason = { code: string; severity: 'info' | 'caution' | 'unsafe'; message: string; at?: string | null }
+export type RouteRisk = { level: RouteRiskLevel; reasons: RouteRiskReason[] }
+
+export type RouteResult = { forecast_id: string; warnings: string[]; origin_attachment_m?: number; risk?: RouteRisk } &
   ({
     status: 'route_found'
     geometry: LineString

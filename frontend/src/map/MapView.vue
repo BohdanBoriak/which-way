@@ -36,6 +36,7 @@ const map = shallowRef<MapLibreMap | null>(null)
 const error = ref<string | null>(null)
 const basemapNotice = ref(false)
 let initialStyleTimer: number | undefined
+let resizeObserver: ResizeObserver | undefined
 
 function colorDarkBasemap(instance: MapLibreMap) {
   for (const layer of instance.getStyle().layers) {
@@ -131,6 +132,10 @@ onMounted(() => {
       useBackground()
     })
     map.value = instance
+    if (typeof ResizeObserver !== 'undefined') {
+      resizeObserver = new ResizeObserver(() => instance.resize())
+      resizeObserver.observe(container.value)
+    }
   } catch (cause) {
     console.error('Map initialization failed', cause)
     error.value = 'The map could not be displayed. WebGL may be unavailable in this browser.'
@@ -138,6 +143,7 @@ onMounted(() => {
 })
 
 onBeforeUnmount(() => {
+  resizeObserver?.disconnect()
   window.clearTimeout(initialStyleTimer)
   map.value?.remove()
   map.value = null

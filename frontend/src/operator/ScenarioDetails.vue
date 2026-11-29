@@ -13,11 +13,14 @@ const degrees = (value: number) => String(Number(value.toFixed(3)))
 <template>
   <ScenarioProvenance :scenario-type="scenario.scenario_type" :sources="manifest?.sources ?? scenario.data_sources"
     :limitations="manifest?.limitations" :model="manifest ? manifest.model : undefined" />
-  <p>{{ scenario.description }}</p>
-  <p>{{ tr('Scenario clock') }} · {{ formatUtc(scenario.reference_time) }}<br />
-    <small>{{ tr('Scenario area (WGS84)') }} · {{ degrees(scenario.bounds[0]) }}–{{ degrees(scenario.bounds[2]) }}° E · {{ degrees(scenario.bounds[1]) }}–{{ degrees(scenario.bounds[3]) }}° N</small>
-  </p>
-  <details open>
+  <details>
+    <summary>Scenario details</summary>
+    <p>{{ scenario.description }}</p>
+    <p>{{ tr('Scenario clock') }} · {{ formatUtc(scenario.reference_time) }}<br />
+      <small>{{ tr('Scenario area (WGS84)') }} · {{ degrees(scenario.bounds[0]) }}–{{ degrees(scenario.bounds[2]) }}° E · {{ degrees(scenario.bounds[1]) }}–{{ degrees(scenario.bounds[3]) }}° N</small>
+    </p>
+  </details>
+  <details>
     <summary>{{ tr('Initial observations') }} ({{ scenario.initial_observations.length }})</summary>
     <ul v-if="scenario.initial_observations.length" class="compact-list">
       <li v-for="observation in scenario.initial_observations" :key="JSON.stringify([observation.source_id, observation.observation_id])">
@@ -40,7 +43,7 @@ const degrees = (value: number) => String(Number(value.toFixed(3)))
     <summary>{{ tr('Evacuation points') }} ({{ scenario.evacuation_points.length }})</summary>
     <ul class="compact-list">
       <li v-for="point in scenario.evacuation_points" :key="point.destination_id">
-        {{ point.name }} · <span :class="{ 'demo-label': point.verification_status !== 'officially_verified' }">{{ status(point.verification_status) }}</span>
+        {{ point.name }} · <span :class="{ 'verification-label': point.verification_status !== 'officially_verified' }">{{ status(point.verification_status) }}</span>
         <br /><small>{{ point.source }} · {{ tr(point.provenance) }}</small>
       </li>
     </ul>

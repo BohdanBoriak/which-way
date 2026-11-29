@@ -26,11 +26,11 @@ export const guidance: Record<ActionState, { title: string; description: string 
     description: 'The previous route has been withdrawn. Check the current forecast and departure details.',
   },
   no_route: {
-    title: 'No admissible route was found',
-    description: 'The model did not find a driving route for the selected point and time. Check official instructions.',
+    title: 'No driving route found',
+    description: 'Follow official instructions from emergency services.',
   },
   insufficient_data: {
-    title: 'There is not enough information to suggest a route',
+    title: 'Not enough route data',
     description: 'The available forecast or inputs cannot support a route recommendation.',
   },
   assistance_required: {

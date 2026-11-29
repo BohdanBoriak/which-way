@@ -1,16 +1,16 @@
 <script setup lang="ts">
 import { useTemplateRef } from 'vue'
 import { tr } from '../shared/locale'
+import { riskLabels } from '../api/routeRisk'
+import type { RouteRiskLevel } from '../api/types'
 
 defineProps<{
   title: string
   duration: string
-  arrival: string
   confirming: boolean
-  warnings: boolean
+  riskLevel: RouteRiskLevel
+  riskReason: string
   guidance?: string[]
-  // Metres from the chosen point to the road node where the route starts, when the backend attached it.
-  attachment?: number
 }>()
 defineEmits<{ steps: []; closeSteps: []; begin: []; arrival: []; start: []; details: [] }>()
 const heading = useTemplateRef('heading')
@@ -36,27 +36,32 @@ defineExpose({ focusHeading: () => heading.value?.focus({ preventScroll: true })
       <span class="route-car" aria-hidden="true"><i /></span>
       <div>
         <strong>{{ tr('By car') }} · {{ duration }}</strong>
-        <p>{{ tr('Estimated arrival') }} {{ arrival }}</p>
-        <p v-if="attachment !== undefined" class="route-attachment">
-          {{ tr('Route starts at the nearest road, {distance} m away', { distance: Math.round(attachment) }) }}
-        </p>
       </div>
     </div>
+    <section class="route-risk" :data-risk="riskLevel" aria-label="Route risk">
+      <strong>{{ riskLabels[riskLevel] }}</strong>
+      <p v-if="riskReason">{{ riskReason }}</p>
+    </section>
     <button v-if="confirming" type="button" class="route-cta" @click="$emit('arrival')">{{ tr('Confirm arrival') }}</button>
     <button v-else type="button" class="route-cta" @click="$emit('steps')">
-      {{ tr('View route steps') }} <span aria-hidden="true"></span>
+      Steps
     </button>
     <div class="route-links">
       <button type="button" @click="$emit('start')">{{ tr('Change starting point') }}</button>
-      <button type="button" aria-haspopup="dialog" @click="$emit('details')">{{ tr(warnings ? 'Route warnings' : 'Details') }}</button>
+      <button type="button" aria-haspopup="dialog" @click="$emit('details')">Details</button>
     </div>
     </template>
   </div>
 </template>
 
 <style scoped>
-.route-card { display: grid; gap: clamp(.8rem, 2.35vw, 2.3rem); }
-.route-card h1 { margin: 0; font-size: clamp(1.85rem, 3.15vw, 3.35rem); font-weight: 800; line-height: 1.05; letter-spacing: -.035em; }
+.route-card { display: grid; gap: clamp(.6rem, 1.4vw, 1.15rem); }
+.route-card h1 { margin: 0; font-size: clamp(1.35rem, 2.5vw, 2.6rem); font-weight: 800; line-height: 1.08; overflow-wrap: anywhere; }
+.route-risk { border-inline-start: .25rem solid; padding: .45rem .65rem; background: #0b1c26; text-align: start; }
+.route-risk p { margin: .2rem 0 0; color: #e6edf2; }
+.route-risk[data-risk='safe'] { color: #8ad7bb; }
+.route-risk[data-risk='caution'] { color: #efc578; }
+.route-risk[data-risk='unsafe'] { color: #ffaaa5; }
 .route-guidance-header { display: flex; align-items: start; justify-content: space-between; gap: .55rem; text-align: start; }
 .route-guidance-header h1 { font-size: clamp(1.35rem, 2.55vw, 2.5rem); }
 .route-close { padding: .35rem .65rem; color: inherit; background: #102333; border: 1px solid #405e73; border-radius: .55rem; }
@@ -76,13 +81,13 @@ defineExpose({ focusHeading: () => heading.value?.focus({ preventScroll: true })
   align-items: center;
   justify-content: center;
   gap: .85rem;
-  min-height: clamp(3.35rem, 6vw, 6.25rem);
+  min-height: 2.75rem;
   padding: .45rem .7rem;
   color: #00231f;
-  background: #51f6c7;
-  border: 1px solid #73ffdb;
+  background: #91d7c1;
+  border: 1px solid #91d7c1;
   border-radius: clamp(.7rem, 1.4vw, 1.4rem);
-  font-size: clamp(1.2rem, 2.6vw, 2.5rem);
+  font-size: clamp(1rem, 1.5vw, 1.35rem);
   font-weight: 850;
   letter-spacing: -.025em;
 }
@@ -90,7 +95,7 @@ defineExpose({ focusHeading: () => heading.value?.focus({ preventScroll: true })
 .route-links { display: flex; flex-wrap: wrap; align-items: center; gap: 0 .9rem; }
 .route-links button { padding: 0; color: #e5f0fa; background: transparent; border: 0; text-decoration: underline; text-underline-offset: .22em; font-size: clamp(.9rem, 1.65vw, 1.45rem); }
 .route-links button:last-child { color: #abbfce; font-size: .875rem; }
-@media (max-width: 739px) {
+@media (width < 900px) {
   .route-card { text-align: center; gap: .85rem; }
   .route-trip { display: block; border: 0; padding: 0; }
   .route-trip strong { font-weight: 600; }

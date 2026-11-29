@@ -1,6 +1,7 @@
 import type { FeatureCollection } from 'geojson'
 import type { ExpressionSpecification, MapLibreMap } from 'maplibre-gl'
-import type { Bounds, LineString } from '../api/types'
+import type { Bounds, LineString, RouteRiskLevel } from '../api/types'
+import { riskColors } from '../api/routeRisk'
 import type { ForecastData, ObservationType, RoadProperties, RoadStatus } from './artifacts'
 import { deadlineLegend, deadlineState } from './deadlines'
 
@@ -38,7 +39,7 @@ export function initialRouteBearing(route?: LineString) {
 
 export function mapFeatures(data: ForecastData | undefined, offset: number, route?: LineString, bounds?: Bounds,
   bearing?: number, roadOffset = offset, deadlineTime?: string, deadlineNode?: string, futureHazards = false,
-  access?: LineString): FeatureCollection {
+  access?: LineString, risk: RouteRiskLevel = 'caution', blockers: readonly string[] = []): FeatureCollection {
   const collection: FeatureCollection = { type: 'FeatureCollection', features: [] }
   if (bounds) {
     const [west, south, east, north] = bounds
@@ -70,12 +71,16 @@ export function mapFeatures(data: ForecastData | undefined, offset: number, rout
       if ('availability_status' in feature.properties) properties.color = roadLegend[roadStatus(feature.properties, roadOffset)].color
       if ('observation_type' in feature.properties) properties.color = observationLegend[feature.properties.observation_type].color
       collection.features.push({ ...feature, properties })
+      if ('edge_id' in feature.properties && layer.role === 'road_clock' && blockers.includes(feature.properties.edge_id)) {
+        collection.features.push({ ...feature, properties: { role: 'comparison_blocker' } })
+      }
     }
   }
   // Straight access leg from an off-graph start to the attached road node. It is not part of the evaluated route.
   if (route && access) collection.features.push({ type: 'Feature', geometry: access, properties: { role: 'route_access' } })
   if (route) {
-    collection.features.push({ type: 'Feature', geometry: route, properties: { role: 'route' } })
+    collection.features.push({ type: 'Feature', geometry: route,
+      properties: { role: 'route', color: riskColors[risk], dashed: risk !== 'safe' } })
     const origin = route.coordinates[0]
     if (origin && bearing !== undefined) {
       collection.features.push({ type: 'Feature', geometry: { type: 'Point', coordinates: origin }, properties: { role: 'route_origin', bearing } })
@@ -176,9 +181,18 @@ export function addForecastLayers(map: MapLibreMap, navigation = false, operator
     paint: { 'line-color': navigation ? '#092b27' : '#fff', 'line-width': navigation ? 10 : 9 },
   })
   map.addLayer({
-    id: 'route', type: 'line', source, filter: ['==', ['get', 'role'], 'route'],
+    id: 'route', type: 'line', source, filter: ['all', ['==', ['get', 'role'], 'route'], ['==', ['get', 'dashed'], false]],
     layout: { 'line-join': 'round', 'line-cap': 'round' },
-    paint: { 'line-color': operator ? '#48dcff' : navigation ? '#51ffd0' : '#1468cb', 'line-width': navigation ? 7 : 5 },
+    paint: { 'line-color': featureColor, 'line-width': navigation ? 7 : 5 },
+  })
+  map.addLayer({
+    id: 'route-risk', type: 'line', source, filter: ['all', ['==', ['get', 'role'], 'route'], ['==', ['get', 'dashed'], true]],
+    layout: { 'line-join': 'round', 'line-cap': 'round' },
+    paint: { 'line-color': featureColor, 'line-width': navigation ? 7 : 5, 'line-dasharray': [2, 1.5] },
+  })
+  map.addLayer({
+    id: 'comparison-blockers', type: 'line', source, filter: ['==', ['get', 'role'], 'comparison_blocker'],
+    paint: { 'line-color': riskColors.unsafe, 'line-width': 8, 'line-dasharray': [1.4, 1] },
   })
   map.addLayer({
     id: 'observation-point', type: 'circle', source,

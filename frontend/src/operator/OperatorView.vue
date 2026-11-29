@@ -1,8 +1,8 @@
 <script setup lang="ts">
-import LanguageSwitch from '../shared/LanguageSwitch.vue'
 import { tr } from '../shared/locale'
 import { computed, nextTick, ref, shallowRef, useTemplateRef, watch } from 'vue'
-import type { LineString } from '../api/types'
+import type { ComparedRoutes } from '../api/types'
+import { destinationAtRisk, routeRisk } from '../api/routeRisk'
 import { frameForDeparture } from '../map/forecastFrame'
 import ForecastMap from '../map/ForecastMap.vue'
 import ForecastDetails from '../map/ForecastDetails.vue'
@@ -25,7 +25,7 @@ import { useOperator } from './useOperator'
 const {
   scenarios, scenarioId, scenario, incident, forecast, offset, jobId, jobStatus, loadingScenarios,
   loadingScenario, busy, polling, listError, scenarioError, actionError, fetchScenarios, selectScenario,
-  createIncident, loadTrainingIncident, openIncidentById, startForecast, retryPolling, refresh, stopPolling,
+  createIncident, openIncidentById, startForecast, retryPolling, refresh, stopPolling,
 } = useOperator()
 const incidentHeading = useTemplateRef('incident-heading')
 type Workspace = 'map' | 'roads' | 'scenario' | 'incident' | 'forecast' | 'layers' | 'analysis' | 'comparison' | 'alerts'
@@ -38,9 +38,14 @@ const deadlineOverride = ref('')
 const deadlineError = ref('')
 const deadlineTime = computed(() => workspace.value === 'analysis' && forecast.value
   ? deadlineOverride.value || atOffset(forecast.value.manifest.forecast_reference_time, offset.value) : undefined)
-const comparedRoute = shallowRef<LineString>()
+const comparison = shallowRef<ComparedRoutes>()
+const comparedRoute = computed(() => comparison.value?.route.status === 'route_found' ? comparison.value.route : undefined)
+const comparedRisk = computed(() => comparedRoute.value && routeRisk(comparedRoute.value))
+const comparisonBlockers = computed(() => comparison.value?.explanation?.comparisons
+  .filter(({ strategy }) => strategy !== 'adaptive')
+  .flatMap(({ first_blocking_constraint: blocker }) => blocker ? [blocker.edge_id] : []))
 const comparedDeparture = ref('')
-const showComparedRoute = computed(() => workspace.value === 'map' && comparedRoute.value && comparedDeparture.value
+const showComparedRoute = computed(() => workspace.value === 'map' && comparison.value && comparedDeparture.value
   && forecast.value && frameForDeparture(forecast.value.manifest, comparedDeparture.value) === offset.value)
 const hasDeadlines = computed(() => forecast.value?.layers.some(({ role }) => role === 'evacuation_deadlines'))
 const roadOffset = computed(() => {
@@ -109,9 +114,9 @@ function setDeadlineTime(value: string) {
   }
 }
 
-function setComparedRoute(geometry: LineString | undefined, departure = '') {
-  comparedRoute.value = geometry
-  comparedDeparture.value = geometry ? departure : ''
+function setComparedRoute(result: ComparedRoutes | undefined, departure = '') {
+  comparison.value = result
+  comparedDeparture.value = result ? departure : ''
 }
 
 function openComparedRoute() {
@@ -159,7 +164,6 @@ function openComparedRoute() {
       </nav>
       <button v-if="scenario && !incident" type="button" class="operator-primary" :disabled="busy || loadingScenario" @click="openIncident">{{ tr('Create incident') }}</button>
       <ModeStatus v-if="!mockMode" @retry="fetchScenarios" />
-      <LanguageSwitch />
       <a class="operator-exit" href="/" :aria-label="tr('Exit operator workspace')">{{ tr('Exit') }}</a>
     </header>
 
@@ -170,7 +174,9 @@ function openComparedRoute() {
             :forecast="forecast" :time="deadlineTime" :error="deadlineError" @time="setDeadlineTime" />
         </aside>
         <ForecastMap class="operator-map" :label="tr('Operator map')" :bounds="scenario?.bounds" :data="forecast"
-          :offset="offset" :road-offset="roadOffset" :active="mapWorkspace" :route="showComparedRoute ? comparedRoute : undefined"
+          :offset="offset" :road-offset="roadOffset" :active="mapWorkspace" :route="showComparedRoute ? comparedRoute?.geometry : undefined"
+          :route-risk="comparedRisk?.level" :destination="showComparedRoute ? comparedRoute?.destination : undefined"
+          :destination-at-risk="destinationAtRisk(comparedRisk)" :blockers="showComparedRoute ? comparisonBlockers : undefined"
           :deadline-time="deadlineTime" :deadline-node="deadlineNode" :visibility="workspace === 'map'"
           @select-deadline="deadlineNode = $event" @frame="changeFrame" dark />
         <div v-if="scenario" class="operator-map-label">
@@ -194,8 +200,6 @@ function openComparedRoute() {
           </button>
           <button v-if="scenarioError" type="button" @click="selectScenario">{{ tr('Retry scenario') }}</button>
           <ScenarioDetails v-if="scenario" :scenario="scenario" :manifest="forecast?.manifest" />
-          <button v-if="scenario?.scenario_type === 'synthetic' && !incident" type="button" :disabled="busy || loadingScenario"
-            @click="loadTrainingIncident">{{ tr('Load published training forecast') }}</button>
           <OpenIncidentForm :disabled="busy || loadingScenario" @open="openIncidentById" />
           <StatusMessage v-if="!incident || workspace === 'scenario'" :loading="busy" :error="actionError" />
         </section>
@@ -210,7 +214,6 @@ function openComparedRoute() {
             :sources="forecast.manifest.sources" :limitations="forecast.manifest.limitations" :model="forecast.manifest.model" />
           <nav class="actions" :aria-label="tr('Incident actions')">
             <RouterLink :to="{ name: 'citizen', query: { incident_id: incident.incident_id } }" target="_blank" rel="noopener">{{ tr('Open Citizen Interface') }}</RouterLink>
-            <RouterLink v-if="mockMode" :to="{ name: 'demo-alert', query: { incident_id: incident.incident_id } }">{{ tr('Preview simulated alert') }}</RouterLink>
             <button type="button" class="secondary" :disabled="busy" @click="refresh">{{ tr('Refresh incident') }}</button>
             <button type="button" @click="workspace = 'forecast'">{{ tr(forecast ? 'Configure forecast' : 'Prepare forecast') }}</button>
           </nav>

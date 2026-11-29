@@ -14,7 +14,6 @@ export type ActionContext = Readonly<{
   connected: boolean
   stale: boolean
   needsAssistance: boolean
-  demoAlert: boolean
   officialInstruction: string | null
 }>
 
@@ -28,21 +27,20 @@ export type ActionEvent =
   | { type: 'freshness_changed'; stale: boolean }
   | { type: 'official_instruction_changed'; instruction: string | null }
   | { type: 'assistance_changed'; needed: boolean }
-  | { type: 'demo_alert_opened' | 'demo_alert_acknowledged' | 'evacuation_started' | 'arrival_confirmed' }
+  | { type: 'evacuation_started' | 'arrival_confirmed' }
 
 export const initialAction: ActionContext = {
   forecastId: null, forecastReady: false, route: null, progress: 'idle', invalidated: false,
-  connected: true, stale: false, needsAssistance: false, demoAlert: false, officialInstruction: null,
+  connected: true, stale: false, needsAssistance: false, officialInstruction: null,
 }
 
-// Assistance and authenticated instructions precede model output. The demo alert carries no authority.
+// Assistance and authenticated instructions precede model output.
 export function actionState(context: ActionContext): ActionState {
   if (context.needsAssistance) return 'assistance_required'
   if (context.officialInstruction) return 'alert_received'
   if (!context.connected) return 'connection_lost'
   if (context.stale) return 'data_stale'
   if (context.progress === 'arrived') return 'arrived'
-  if (context.demoAlert) return 'alert_received'
   if (!context.forecastId) return 'forecast_unavailable'
   if (context.invalidated) return 'route_invalidated'
   if (!context.forecastReady) return 'forecast_unavailable'
@@ -90,10 +88,6 @@ export function transition(context: ActionContext, event: ActionEvent): ActionCo
         : { ...discardRoute(context), officialInstruction: event.instruction }
     case 'assistance_changed':
       return { ...context, needsAssistance: event.needed }
-    case 'demo_alert_opened':
-      return { ...context, demoAlert: true }
-    case 'demo_alert_acknowledged':
-      return { ...context, demoAlert: false }
     case 'evacuation_started':
       return actionState(context) === 'route_available' ? { ...context, progress: 'evacuating' } : context
     case 'arrival_confirmed':

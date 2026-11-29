@@ -9,9 +9,9 @@ import { mockMode } from '../shared/mode'
 import { atOffset, fromUtcInput, utcInput } from '../shared/time'
 import { actionState, initialAction, transition, type ActionEvent } from './action/engine'
 import { BrowserLocationError, locationAvailability, readBrowserLocation } from './browserLocation'
-import { demoCopy, locationIssues } from './locationCopy'
+import { locationIssues } from './locationCopy'
 
-export function useCitizen(incidentId: Ref<string>, demoAlert = ref(false), demonstration = ref(false)) {
+export function useCitizen(incidentId: Ref<string>) {
   const incident = ref<Incident>()
   const scenario = ref<ScenarioDetail>()
   const forecast = shallowRef<ForecastData>()
@@ -127,7 +127,6 @@ export function useCitizen(incidentId: Ref<string>, demoAlert = ref(false), demo
     if (!current || routing.value || loading.value || !action.value.forecastReady || !action.value.connected
       || action.value.stale || action.value.officialInstruction || action.value.progress === 'arrived') return
     const live = currentScenario.value
-    if (demonstration.value && !syntheticScenario.value) return
     const manual = live ? manualPosition.value : undefined
     if (live ? !canLocate && !manual : !point.value || !departure.value) return
     cancelRoute()
@@ -229,7 +228,6 @@ export function useCitizen(incidentId: Ref<string>, demoAlert = ref(false), demo
         const detail = await api.scenario(current.scenario_id, signal)
         if (signal.aborted) return
         if (detail.scenario_id !== current.scenario_id) throw new ApiError('Could not verify the scenario for this incident.')
-        if (demonstration.value && detail.scenario_type !== 'synthetic') throw new ApiError(demoCopy.syntheticOnly)
         scenario.value = detail
         start.value = detail.demonstration_start_positions[0]?.id ?? ''
       }
@@ -270,9 +268,8 @@ export function useCitizen(incidentId: Ref<string>, demoAlert = ref(false), demo
     } catch (error) {
       if (signal.aborted) return
       if (!foundIncident && error instanceof ApiError && (error.code === 'incident_not_found' || error.status === 404)) {
-        const { demoAlert: alertOpen, needsAssistance } = action.value
+        const { needsAssistance } = action.value
         reset()
-        if (alertOpen) dispatch({ type: 'demo_alert_opened' })
         if (needsAssistance) dispatch({ type: 'assistance_changed', needed: true })
         loadError.value = 'Incident not found. Open a current link from the Operator Dashboard.'
       } else {
@@ -314,9 +311,8 @@ export function useCitizen(incidentId: Ref<string>, demoAlert = ref(false), demo
     if (incident.value) void refresh()
   }
 
-  watch([incidentId, demoAlert, demonstration], () => {
+  watch(incidentId, () => {
     reset()
-    if (demoAlert.value) dispatch({ type: 'demo_alert_opened' })
     if (!navigator.onLine) markDisconnected()
     void refresh()
   }, { immediate: true, flush: 'sync' })

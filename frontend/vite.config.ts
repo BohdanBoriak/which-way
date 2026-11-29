@@ -1,3 +1,4 @@
+import { fileURLToPath } from 'node:url'
 import vue from '@vitejs/plugin-vue'
 import { defineConfig } from 'vitest/config'
 import { mockServer } from './mock/server.ts'
@@ -18,6 +19,11 @@ export default defineConfig(({ mode }) => ({
     },
   },
   server: {
+    // Vitest imports fixtures with ?raw from the sibling contract directory.
+    fs: mode === 'test' ? { allow: [
+      fileURLToPath(new URL('.', import.meta.url)),
+      fileURLToPath(new URL('../contracts/examples/', import.meta.url)),
+    ] } : undefined,
     proxy: mode === 'mock' ? undefined : {
       '/api/': { target: apiTarget, changeOrigin: true },
       '/data/': { target: dataTarget, changeOrigin: true },

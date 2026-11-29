@@ -85,7 +85,7 @@ describe('app routes', () => {
     expect(wrapper.text()).toContain('Experimental decision-support prototype')
     expect(wrapper.text()).toContain('Emergency help')
     expect(wrapper.get('a[href="/operator"]').text()).toBe('Operator sign-in')
-    expect(wrapper.get('a[href="/demo"]').text()).toBe('Demonstration')
+    expect(wrapper.find('a[href="/demo"]').exists()).toBe(false)
   })
 
   it.each(['/', '/unknown'])('opens the public location screen from %s without fetching operator data', async (path) => {
@@ -132,10 +132,10 @@ describe('app routes', () => {
     expect(wrapper.get('dialog a[href="tel:112"]').text()).toContain('Call 112 in Ukraine')
   })
 
-  it('does not expose the simulated alert route in live mode', async () => {
+  it('redirects the legacy alert URL', async () => {
     const { router } = await renderAt('/demo/alert?incident_id=incident_demo_01')
     expect(router.currentRoute.value.fullPath).toBe('/')
-    expect(router.hasRoute('demo-alert')).toBe(false)
+    expect(router.currentRoute.value.fullPath).toBe('/')
   })
 
   it.each([
@@ -148,97 +148,11 @@ describe('app routes', () => {
     expect(vi.mocked(fetch).mock.calls.map(([url]) => url)).toEqual(['/api/health'])
   })
 
-  it('opens the demonstration without requesting real geolocation or falling back to a fixture', async () => {
-    const getCurrentPosition = vi.fn()
-    vi.stubGlobal('isSecureContext', true)
-    vi.stubGlobal('navigator', { onLine: true, geolocation: { getCurrentPosition } })
-    vi.mocked(fetch).mockImplementation(async (path) => path === '/api/demo'
-      ? Response.json({ status: 'unavailable', demonstration_only: true }) : reply(String(path)))
-    const { wrapper } = await renderAt('/demo')
-    expect(wrapper.get('h1').text()).toBe('Demonstration unavailable')
-    expect(wrapper.text()).toContain('Training scenario')
-    expect(getCurrentPosition).not.toHaveBeenCalled()
-    expect(vi.mocked(fetch).mock.calls.map(([path]) => path).sort()).toEqual(['/api/demo', '/api/health'])
-  })
-
-  it('opens the training incident selected by the runtime demonstration API', async () => {
-    const getCurrentPosition = vi.fn()
-    vi.stubGlobal('navigator', { onLine: true, geolocation: { getCurrentPosition } })
-    vi.mocked(fetch).mockImplementation(async (path) => path === '/api/demo'
-      ? Response.json({ status: 'available', incident_id: incident.incident_id, forecast_id: 'forecast_demo_01',
-        demonstration_only: true, reason: null, selection: 'latest_completed', scenario_id: scenario.scenario_id,
-        manifest_url: '/data/forecasts/forecast_demo_01/manifest.json', route_data_available: true }) : reply(String(path)))
-    const { wrapper } = await renderAt('/demo')
-    expect(wrapper.text()).toContain('Training scenario')
-    expect(wrapper.text()).toContain('This training incident has no published forecast yet.')
-    expect(vi.mocked(fetch).mock.calls.map(([path]) => path)).toContain(`/api/incidents/${incident.incident_id}`)
-    expect(getCurrentPosition).not.toHaveBeenCalled()
-  })
-
-  it.each([true, false])('opens a runtime training exercise with route data available = %s', async (routeDataAvailable) => {
-    const exercise = cases.demo_available.response
-    const files = import.meta.glob<string>('../../../contracts/examples/forecasts/forecast_demo_01/*', {
-      eager: true, query: '?raw', import: 'default',
-    })
-    vi.mocked(fetch).mockImplementation(async (path) => {
-      if (path === '/api/demo') return Response.json({ ...exercise, route_data_available: routeDataAvailable })
-      if (path === `/api/incidents/${exercise.incident_id}`) return Response.json(cases.incident_active.response)
-      if (path === `/api/forecasts/${exercise.forecast_id}`) return Response.json(cases.forecast_completed.response)
-      if (path === '/api/routes') return Response.json(cases.no_route.response)
-      const raw = files[String(path).replace(/^\/data\//, '../../../contracts/examples/')]
-      return raw ? new Response(raw) : reply(String(path))
-    })
-    const { wrapper } = await renderAt('/demo')
-    await vi.waitFor(() => expect(wrapper.find('#citizen-map').exists()).toBe(true))
-    expect(wrapper.text()).toContain('Training scenario')
-    expect(wrapper.text().includes('Routing data is unavailable for this training incident.')).toBe(!routeDataAvailable)
-    expect(wrapper.text().includes('Find driving route')).toBe(routeDataAvailable)
-    const posts = vi.mocked(fetch).mock.calls.flatMap(([path, options]) => options?.method === 'POST' ? [path] : [])
-    expect(posts).toEqual(routeDataAvailable ? ['/api/routes'] : [])
-  })
-
-  it.each([
-    { status: 'unexpected' },
-    { demonstration_only: false },
-    { selection: 'manual' },
-    { incident_id: '../bad' },
-    { manifest_url: '/data/forecasts/different/manifest.json' },
-    { route_data_available: null },
-  ])('rejects incompatible discovery response %# without opening an incident', async (override) => {
-    vi.mocked(fetch).mockImplementation(async (path) => path === '/api/demo'
-      ? Response.json({ ...cases.demo_available.response, ...override }) : reply(String(path)))
-    const { wrapper } = await renderAt('/demo')
-    expect(wrapper.get('h1').text()).toBe('Demonstration unavailable')
-    expect(vi.mocked(fetch).mock.calls.map(([path]) => path).sort()).toEqual(['/api/demo', '/api/health'])
-  })
-
-  it('keeps the demo fallback after a discovery network error', async () => {
-    vi.mocked(fetch).mockImplementation(async (path) => {
-      if (path === '/api/demo') throw new Error('Network disconnected')
-      return reply(String(path))
-    })
-    const { wrapper } = await renderAt('/demo')
-    expect(wrapper.get('h1').text()).toBe('Demonstration unavailable')
-  })
-
-  it('rejects a current incident passed to the demonstration before loading its forecast', async () => {
-    const getCurrentPosition = vi.fn()
-    vi.stubGlobal('isSecureContext', true)
-    vi.stubGlobal('navigator', { onLine: true, geolocation: { getCurrentPosition } })
-    vi.mocked(fetch).mockImplementation(async (path) => path === `/api/scenarios/${scenario.scenario_id}`
-      ? Response.json({ ...scenario, scenario_type: 'current' }) : reply(String(path)))
-    const { wrapper } = await renderAt(`/demo?incident_id=${incident.incident_id}`)
-    expect(wrapper.get('[role="alert"]').text()).toContain('requires a synthetic training scenario')
-    expect(getCurrentPosition).not.toHaveBeenCalled()
-    expect(vi.mocked(fetch).mock.calls.map(([path]) => path)).toContain(`/api/incidents/${incident.incident_id}`)
-  })
-
-  it('keeps a training incident without a published forecast in the demo fallback', async () => {
-    const { wrapper } = await renderAt(`/demo?incident_id=${incident.incident_id}`)
-    expect(wrapper.get('h1').text()).toBe('Demonstration unavailable')
-    expect(wrapper.text()).toContain('This training incident has no published forecast yet.')
-    expect(wrapper.find('#citizen-map').exists()).toBe(false)
-    expect(vi.mocked(fetch).mock.calls.every(([, options]) => options?.method === 'GET')).toBe(true)
+  it('redirects obsolete training links to the home page without requesting a training incident', async () => {
+    const { router, wrapper } = await renderAt('/demo?incident_id=incident_demo_01')
+    expect(router.currentRoute.value.fullPath).toBe('/')
+    expect(wrapper.get('h1').text()).toBe('Your location')
+    expect(vi.mocked(fetch).mock.calls.some(([path]) => String(path).includes('/api/demo'))).toBe(false)
   })
 
   it('explains a missing incident without opening a synthetic one', async () => {

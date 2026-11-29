@@ -3,7 +3,8 @@ import { computed, onBeforeUnmount, ref, shallowRef, watch } from 'vue'
 import { ApiError, describeError } from '../api/client'
 import { api } from '../api/operations'
 import { validPosition } from '../api/routeResult'
-import type { ComparedRoutes, LineString, RouteRequest, ScenarioDetail } from '../api/types'
+import type { ComparedRoutes, RouteRequest, ScenarioDetail } from '../api/types'
+import { comparisonProblem, riskLabels, riskSummary, routeRisk } from '../api/routeRisk'
 import { forecastDestinations, type ForecastData } from '../map/artifacts'
 import { frameForDeparture } from '../map/forecastFrame'
 import StatusMessage from '../shared/StatusMessage.vue'
@@ -13,7 +14,7 @@ import { mockMode } from '../shared/mode'
 import { atOffset, formatUtc, fromUtcInput, utcInput } from '../shared/time'
 
 const props = defineProps<{ forecast: ForecastData; scenario: ScenarioDetail }>()
-const emit = defineEmits<{ route: [geometry: LineString | undefined, departure?: string]; showMap: [] }>()
+const emit = defineEmits<{ route: [result: ComparedRoutes | undefined, departure?: string]; showMap: [] }>()
 const manifest = props.forecast.manifest
 const preview = manifest.schema_version === '1.1'
 const publishedDestinations = forecastDestinations(props.forecast)
@@ -35,7 +36,8 @@ const busy = ref(false)
 const error = ref('')
 const result = shallowRef<ComparedRoutes>()
 let pending: AbortController | undefined
-const geometry = computed(() => result.value?.route.status === 'route_found' ? result.value.route.geometry : undefined)
+const risk = computed(() => result.value && routeRisk(result.value.route))
+const hasBlockers = computed(() => result.value?.explanation?.comparisons.some(({ first_blocking_constraint }) => first_blocking_constraint))
 const strategyName = { fastest: 'Fastest', static: 'Static', adaptive: 'Adaptive' } as const
 
 function clear() {
@@ -70,7 +72,7 @@ async function submit() {
         throw new ApiError('The route falls outside the published forecast window.')
       }
       result.value = answer
-      emit('route', geometry.value, request.departure_time)
+      emit('route', answer, request.departure_time)
     }
   } catch (cause) {
     if (!controller.signal.aborted) error.value = describeError(cause)
@@ -95,7 +97,7 @@ onBeforeUnmount(clear)
     <form v-else class="form-stack" @submit.prevent="submit">
       <label v-if="starts.length" class="field">{{ tr('Starting point (road graph node)') }}
         <select v-model="startId">
-          <option v-for="item in starts" :key="item.id" :value="item.id">{{ item.name }} · {{ tr('demonstration start point') }}</option>
+          <option v-for="item in starts" :key="item.id" :value="item.id">{{ item.name }} · {{ tr('example start point') }}</option>
           <option value="custom">{{ tr('Custom coordinates') }}</option>
         </select>
       </label>
@@ -116,27 +118,35 @@ onBeforeUnmount(clear)
       <div><button type="submit" :disabled="busy">{{ tr(preview ? 'Compare routes' : 'Evaluate Adaptive route') }}</button></div>
     </form>
     <StatusMessage :loading="busy" :error="error" />
-    <section v-if="result" class="route-result">
+    <section v-if="result && risk" class="route-result" :data-risk="risk.level">
       <h3>{{ tr('Adaptive Routing result') }} · {{ status(result.route.status) }}</h3>
+      <p><strong>{{ riskLabels[risk.level] }}</strong><template v-if="riskSummary(risk, result.route)"> · {{ riskSummary(risk, result.route) }}</template></p>
       <template v-if="result.route.status === 'route_found'">
         <p>{{ result.route.destination.name }} ·
-          <span :class="{ 'demo-label': result.route.destination.verification_status !== 'officially_verified' }">{{ status(result.route.destination.verification_status) }}</span></p>
+          <span :class="{ 'verification-label': result.route.destination.verification_status !== 'officially_verified' }">{{ status(result.route.destination.verification_status) }}</span></p>
         <p>{{ (result.route.distance_m / 1000).toFixed(1) }} km ·
           {{ tr('{minutes} min {seconds} s', { minutes: Math.floor(result.route.duration_s / 60), seconds: Math.round(result.route.duration_s % 60) }) }} ·
           {{ tr('Estimated arrival') }} {{ formatUtc(result.route.estimated_arrival_time) }}</p>
-        <button type="button" @click="emit('showMap')">{{ tr('Show Adaptive route on map') }}</button>
       </template>
-      <p v-else>{{ tr(result.route.reason) }}</p>
-      <h4 v-if="result.route.warnings.length">{{ tr('Warnings') }}</h4>
-      <ul v-if="result.route.warnings.length" class="compact-list route-warnings">
-        <li v-for="warning in result.route.warnings" :key="warning">{{ tr(warning) }}</li>
-      </ul>
+      <button v-if="result.route.status === 'route_found' || hasBlockers" type="button" @click="emit('showMap')">
+        {{ hasBlockers ? 'Show route and blocked roads' : 'Show route on map' }}
+      </button>
+      <details v-if="risk.reasons.length">
+        <summary>Details</summary>
+        <ul class="compact-list">
+          <li v-for="(reason, index) in risk.reasons" :key="index">{{ reason.message }}
+            <small v-if="reason.at"> · {{ formatUtc(reason.at) }}</small>
+          </li>
+        </ul>
+      </details>
       <p v-if="!result.explanation" role="status">{{ tr('Comparison details are unavailable for this response.') }}</p>
       <template v-else>
         <p v-if="result.explanation.destination_id">{{ tr('Common destination') }} <code>{{ result.explanation.destination_id }}</code></p>
         <p>{{ tr('Raw margins measure the modeled interval between edge exit and hazard arrival. The search applies the configured margin.') }}</p>
-        <article v-for="entry in result.explanation.comparisons" :key="entry.strategy" class="route-result">
+        <article v-for="entry in result.explanation.comparisons" :key="entry.strategy" class="route-result"
+          :data-risk="comparisonProblem(entry) ? 'unsafe' : undefined">
           <h3>{{ tr(strategyName[entry.strategy]) }} · {{ status(entry.outcome) }}</h3>
+          <p v-if="comparisonProblem(entry)">{{ comparisonProblem(entry) }}</p>
           <dl class="metadata">
             <template v-if="entry.duration_s !== undefined"><dt>{{ tr('Duration') }}</dt><dd>{{ Math.round(entry.duration_s) }} s</dd></template>
             <template v-if="entry.minimum_time_margin_s !== undefined">

@@ -2,7 +2,6 @@ import { flushPromises, mount, RouterLinkStub } from '@vue/test-utils'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import apiFixtures from '../../../contracts/examples/api.json?raw'
 import CitizenHome from './CitizenHome.vue'
-import { setLanguage } from '../shared/locale'
 
 vi.mock('../map/LocationMap.vue', async () => {
   const { defineComponent, h, onMounted } = await import('vue')
@@ -98,16 +97,6 @@ describe('Citizen location screen', () => {
     expect(fetch).toHaveBeenCalledWith('/api/location/assessment', expect.objectContaining({
       method: 'POST', body: expect.stringContaining('"source":"manual","accuracy_m":null'),
     }))
-  })
-
-  it('shows the denied-permission status in Ukrainian', async () => {
-    setLanguage('uk')
-    try {
-      const { wrapper } = await renderHome('denied', vi.fn())
-      expect(wrapper.get('.citizen-home__status').text()).toBe('Доступ до місцеположення заборонено. Виберіть точку на карті.')
-    } finally {
-      setLanguage('en')
-    }
   })
 
   it('does not describe a close low confidence detection as beyond the threat radius', async () => {

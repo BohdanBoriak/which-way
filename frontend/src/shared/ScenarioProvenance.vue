@@ -38,16 +38,20 @@ const link = (value: string) => /^https:\/\//.test(value) ? value : undefined
     <p v-if="model !== undefined" class="provenance-model">
       {{ tr('Model') }} · <template v-if="model">{{ model.name }} {{ model.version }}</template><template v-else>{{ tr('none (synthetic fixture)') }}</template>
     </p>
-    <ul v-if="sources.length" class="provenance-sources">
-      <li v-for="source in sources" :key="source.source_id">
-        <strong>{{ source.name }}</strong> · {{ tr(source.provenance) }}
-        <br /><small>
-          <a v-if="link(source.dataset_reference)" :href="link(source.dataset_reference)" target="_blank" rel="noopener">{{ source.dataset_reference }}</a>
-          <template v-else>{{ source.dataset_reference }}</template>
-          <template v-if="source.observed_at"> · {{ tr('observed') }} {{ formatUtc(source.observed_at) }}</template>
-        </small>
-      </li>
-    </ul>
+    <details v-if="sources.length">
+      <summary>Sources ({{ sources.length }})</summary>
+      <ul class="provenance-sources">
+        <li v-for="source in sources" :key="source.source_id">
+          <strong>{{ source.name }}</strong> · {{ tr(source.provenance) }}
+          <br /><small>
+            <a v-if="link(source.dataset_reference)" :href="link(source.dataset_reference)" target="_blank" rel="noopener">{{ source.dataset_reference }}</a>
+            <template v-else>{{ source.dataset_reference }}</template>
+            <template v-if="source.observed_at"> · {{ tr('observed') }} {{ formatUtc(source.observed_at) }}</template>
+            <template v-if="source.received_at"> · {{ tr('received') }} {{ formatUtc(source.received_at) }}</template>
+          </small>
+        </li>
+      </ul>
+    </details>
     <p v-else><small>{{ tr('No configured sources.') }}</small></p>
     <details v-if="limitations?.length" class="provenance-limitations">
       <summary>{{ tr('Limitations ({count})', { count: limitations.length }) }}</summary>
