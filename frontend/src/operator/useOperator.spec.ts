@@ -120,3 +120,28 @@ it('rejects a malformed incident ID and reports an unknown incident without chan
   expect(state.actionError.value).toContain('not found')
   expect(state.incident.value?.incident_id).toBe('incident_demo')
 })
+
+it('reloads the scenario catalog once when the incident belongs to a scenario built after it loaded', async () => {
+  const demo = { scenario_id: 'demo', scenario_type: 'synthetic' }
+  const live = { scenario_id: 'scenario_live_1', scenario_type: 'current' }
+  const opened = { incident_id: 'incident_live_1', scenario_id: 'scenario_live_1', status: 'active', forecast_id: 'live' }
+  services.scenarios.mockResolvedValueOnce([demo]).mockResolvedValue([demo, live])
+  services.scenario.mockImplementation(async (id: string) => id === 'demo' ? demo : live)
+  services.incident.mockResolvedValue(opened)
+  services.load.mockResolvedValue({ manifest: { forecast_id: 'live', scenario_type: 'current' }, layers: [] })
+  let state!: ReturnType<typeof useOperator>
+  wrappers.push(mount(defineComponent({
+    setup() {
+      state = useOperator()
+      return () => null
+    },
+  })))
+  await flushPromises()
+  expect(state.scenarios.value).toHaveLength(1)
+
+  await state.openIncidentById('incident_live_1')
+  expect(services.scenarios).toHaveBeenCalledTimes(2)
+  expect(state.scenarioId.value).toBe('scenario_live_1')
+  expect(state.forecast.value?.manifest.forecast_id).toBe('live')
+  expect(state.actionError.value).toBe('')
+})

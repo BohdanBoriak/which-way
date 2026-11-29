@@ -240,6 +240,9 @@ export function useOperator() {
     try {
       found = await api.incident(id, session.signal)
       if (found?.incident_id !== id) throw new ApiError('Could not verify the incident for this ID.')
+      // A live scenario built after the catalog loaded (for example from the citizen live route) is not listed yet.
+      if (!scenarios.value.some((item) => item.scenario_id === found.scenario_id)) await fetchScenarios()
+      if (session.signal.aborted) return
       if (!scenarios.value.some((item) => item.scenario_id === found.scenario_id)) {
         throw new ApiError('This incident belongs to a scenario that is not available here.')
       }
