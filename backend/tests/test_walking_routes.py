@@ -161,6 +161,22 @@ def walkable(tmp_path, terminal, monkeypatch):  # noqa: F811
         yield client, incident_id, completed["forecast_id"]
 
 
+@pytest.fixture
+def driving_only(tmp_path, terminal, monkeypatch):  # noqa: F811
+    """The synthetic demo as road data prepared before walking existed (every edge driving-only)."""
+    scenario = load_demo()
+    network = scenario.inputs.road_network
+    edges = tuple(item.model_copy(update={"modes": DRIVE, "walking_time_s": None}) for item in network.edges)
+    inputs = scenario.inputs.model_copy(update={"road_network": network.model_copy(update={"edges": edges})})
+    catalog = {"scenario_demo_01": scenario.model_copy(update={"inputs": inputs})}
+    monkeypatch.setattr("app.main.load_scenarios", lambda _: catalog)
+    with TestClient(create_app(tmp_path / "private", artifacts=tmp_path / "public")) as client:
+        incident_id = incident(client)
+        completed = submit(client, incident_id, terminal).json()
+        assert completed["status"] == "completed", completed
+        yield client, None, None, incident_id, completed["forecast_id"]
+
+
 def test_walking_route_found_with_risk_and_walking_warning(walkable, check_openapi):
     client, incident_id, forecast_id = walkable
     driving = client.post("/api/routes", json=request_for(incident_id, forecast_id)).json()
@@ -198,8 +214,8 @@ def test_walking_late_departure_is_blocked_while_driving_is_not(walkable, check_
     assert not any(statuses == ("no_route", "route_found") for statuses in outcomes.values()), outcomes
 
 
-def test_walking_on_old_road_data_is_insufficient_data_with_reason_code(live, check_openapi):
-    client, _, _, incident_id, forecast_id = live
+def test_walking_on_old_road_data_is_insufficient_data_with_reason_code(driving_only, check_openapi):
+    client, _, _, incident_id, forecast_id = driving_only
     command = request_for(incident_id, forecast_id, travel_mode="walking")
     response = client.post("/api/routes", json=command)
     check_route_response(client, response, check_openapi, request=command)
@@ -241,8 +257,8 @@ def test_options_returns_both_modes_exactly_as_single_requests(walkable, check_o
         assert body[mode] == single and single["travel_mode"] == mode
 
 
-def test_options_on_old_road_data_and_request_errors(live, check_openapi):
-    client, _, _, incident_id, forecast_id = live
+def test_options_on_old_road_data_and_request_errors(driving_only, check_openapi):
+    client, _, _, incident_id, forecast_id = driving_only
     body = client.post("/api/routes/options", json=options_body(incident_id, forecast_id)).json()
     assert body["driving"]["status"] == "route_found"
     assert body["walking"]["risk"]["reasons"][0]["code"] == "mode_not_supported"
