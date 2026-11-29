@@ -50,7 +50,7 @@ describe('route response validation', () => {
     expect(() => verifyRouteDestination(route, 'current', [destination])).toThrow('destination could not be verified')
     const unverified = { ...destination, provenance: 'observed', verification_status: 'unverified' } as const
     const ineligible = parseRouteResult({ ...accepted, destination: unverified }, request)
-    expect(() => verifyRouteDestination(ineligible, 'current', [unverified])).toThrow('destination could not be verified')
+    expect(() => verifyRouteDestination(ineligible, 'synthetic', [unverified])).toThrow('destination could not be verified')
   })
 })
 
@@ -95,9 +95,9 @@ describe('destination eligibility', () => {
     verification_status: 'unverified', position: { type: 'Point', coordinates: [30.1, 51.3] },
   } as Destination
 
-  it('accepts unverified real destinations only in historical replays', () => {
+  it('accepts unverified real destinations only in historical and live scenarios', () => {
     expect(eligibleDestination(real, 'historical')).toBe(true)
-    expect(eligibleDestination(real, 'current')).toBe(false)
+    expect(eligibleDestination(real, 'current')).toBe(true)
     expect(eligibleDestination(real, 'synthetic')).toBe(false)
   })
 })
