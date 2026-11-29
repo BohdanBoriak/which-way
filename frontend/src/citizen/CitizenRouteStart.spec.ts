@@ -103,7 +103,7 @@ it('keeps one recovery action and moves long no-route warnings into collapsed de
     expect(wrapper.get('button.calm-primary').text()).toBe('Choose another start on map')
   })
 
-  expect(wrapper.get('h1').text()).toBe('No driving route found')
+  expect(wrapper.get('h1').text()).toBe('No route found')
   const refusal = wrapper.get('.calm-refusal')
   expect(refusal.text()).toContain('Road access and fire restrictions rule out a route.')
   expect(refusal.text()).toContain('Follow official instructions from emergency services.')

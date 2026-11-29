@@ -11,10 +11,10 @@ export const guidance: Record<ActionState, { title: string; description: string 
   },
   location_required: {
     title: 'Confirm where you would leave from',
-    description: 'Choose a starting point to check a driving route for your departure time.',
+    description: 'Choose a starting point to check a car or walking route for your departure time.',
   },
   route_available: {
-    title: 'Review your driving route',
+    title: 'Review your route',
     description: 'The model found a route for the selected point and time. Follow official instructions.',
   },
   evacuating: {
@@ -26,7 +26,7 @@ export const guidance: Record<ActionState, { title: string; description: string 
     description: 'The previous route has been withdrawn. Check the current forecast and departure details.',
   },
   no_route: {
-    title: 'No driving route found',
+    title: 'No route found',
     description: 'Follow official instructions from emergency services.',
   },
   insufficient_data: {
