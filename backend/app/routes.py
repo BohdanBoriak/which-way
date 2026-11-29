@@ -64,9 +64,65 @@ class RouteLine(BaseModel, extra="forbid"):
 NonnegativeNumber = Annotated[float, Field(ge=0, allow_inf_nan=False)]
 
 
+RiskLevel = Literal["safe", "caution", "unsafe"]
+RiskSeverity = Literal["info", "caution", "unsafe"]
+RiskCode = Literal[
+    "outside_modeled_spread", "destination_at_risk", "fallback_destination", "destination_unknown_coverage",
+    "near_active_detection", "access_leg_unevaluated", "unverified_destination",
+    "no_safe_route", "no_route", "insufficient_data", "outside_forecast", "origin_outside_road_network",
+]
+_LEVEL_OF: dict[str, RiskLevel] = {"info": "safe", "caution": "caution", "unsafe": "unsafe"}
+_RANK = {"safe": 0, "caution": 1, "unsafe": 2}
+
+
+class RouteRiskReason(BaseModel, extra="forbid"):
+    code: RiskCode
+    severity: RiskSeverity
+    message: Text
+    # Modeled hazard time at the destination for destination_at_risk; omitted otherwise.
+    at: RouteTime | SkipJsonSchema[None] = None
+
+
+class RouteRisk(BaseModel, extra="forbid"):
+    level: RiskLevel
+    reasons: tuple[RouteRiskReason, ...]
+
+
+def route_risk(reasons: tuple[RouteRiskReason, ...]) -> RouteRisk:
+    """Level is the highest severity over the reasons (informational reasons keep it safe)."""
+    level: RiskLevel = "safe"
+    for item in reasons:
+        candidate = _LEVEL_OF[item.severity]
+        if _RANK[candidate] > _RANK[level]:
+            level = candidate
+    return RouteRisk(level=level, reasons=reasons)
+
+
+def risk_reason(code: RiskCode, severity: RiskSeverity, message: str, at: str | None = None) -> RouteRiskReason:
+    return RouteRiskReason(code=code, severity=severity, message=message, at=at)
+
+
+def hazard_time(reference_time: datetime, hazard_s: float) -> str:
+    """UTC time of the modeled hazard, rounded down to the second so it is never later than modeled."""
+    return (reference_time + timedelta(seconds=int(hazard_s))).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+# Beyond this distance the unevaluated access leg to the attached road node raises the level to caution.
+ACCESS_LEG_CAUTION_M = 500.0
+
+
+def attachment_risk(distance_m: float) -> RouteRiskReason:
+    return risk_reason(
+        "access_leg_unevaluated", "caution" if distance_m > ACCESS_LEG_CAUTION_M else "info",
+        f"The first {round(distance_m):d} m to the road network are not checked against the fire.",
+    )
+
+
 class RouteOutcome(BaseModel, extra="forbid"):
     forecast_id: EntityId
     warnings: tuple[Text, ...]
+    # Structured summary of the same decisions that produce the warnings or the reason. Additive and optional.
+    risk: RouteRisk | SkipJsonSchema[None] = None
     # Straight-line metres from the requested origin to the attached graph node. Present only when attached.
     origin_attachment_m: NonnegativeNumber | SkipJsonSchema[None] = None
 
@@ -169,11 +225,12 @@ def route_departure(departure_time: str, reference_time: datetime) -> tuple[date
 def _choose_route(
     command: RouteRequest, clock: StoredRoadClock, origin: str, goals: dict[str, Destination],
     departure_s: Fraction, margin_s: float,
-) -> tuple[RoutePath | str, tuple[str, ...]]:
+) -> tuple[RoutePath | str, tuple[str, ...], tuple[RouteRiskReason, ...]]:
     """Prefer destinations outside the modeled spread; fall back to at-risk ones only with ample clearance.
 
     Earliest arrival at a node does not depend on the other goals, so dropping a goal and searching again is exact.
-    Returns a RoutePath or "no_route" / "insufficient_data" / "destinations_at_risk", with explanatory warnings.
+    Returns a RoutePath or "no_route" / "insufficient_data" / "destinations_at_risk", with explanatory warnings
+    and the matching structured risk reasons.
     """
     safety = classify_destinations(clock.graph, clock.edges, goals)
     hours = f"{clock.horizon_s / 3600:g} h"
@@ -181,43 +238,59 @@ def _choose_route(
     def search(nodes: set[str]) -> RoutePath | str:
         return earliest_route(clock.graph, clock.edges, origin, nodes, departure_s, clock.horizon_s, margin_s)
 
-    def at_risk_note(node: str, path: RoutePath) -> str:
+    def at_risk_note(node: str, path: RoutePath) -> tuple[str, RouteRiskReason]:
         name = goals[node].name
         hazard_s = safety[node].hazard_s or 0.0
         moment = hazard_clock(clock.reference_time, hazard_s)
+        at = hazard_time(clock.reference_time, hazard_s)
         arrival_s = float(path.duration_s + departure_s)
         if not fallback_allowed(safety[node], arrival_s, margin_s, 0.0):
             return (
                 f"Destination {name} may be reached by the modeled fire at {moment}, before or right after the "
                 "estimated arrival; choose another destination."
+            ), risk_reason(
+                "destination_at_risk", "unsafe", "The fire may reach the destination before or right after arrival.", at,
             )
         if not fallback_allowed(safety[node], arrival_s, margin_s):
+            minutes = int((hazard_s - arrival_s) // 60)
             return (
                 f"Destination {name} may be reached by the modeled fire at {moment}, only "
-                f"{int((hazard_s - arrival_s) // 60)} min after the estimated arrival; do not stay there, "
+                f"{minutes} min after the estimated arrival; do not stay there, "
                 "continue beyond it as soon as possible."
+            ), risk_reason(
+                "destination_at_risk", "unsafe",
+                f"The fire may reach the destination {minutes} min after arrival; do not stay there.", at,
             )
-        return f"Destination {name} may be reached by the modeled fire at {moment}; continue beyond it if possible."
+        return (
+            f"Destination {name} may be reached by the modeled fire at {moment}; continue beyond it if possible."
+        ), risk_reason(
+            "destination_at_risk", "caution", "The fire may reach the destination later; continue beyond it.", at,
+        )
 
-    def explain(node: str, path: RoutePath) -> tuple[str, ...]:
+    def explain(node: str, path: RoutePath) -> tuple[RoutePath, tuple[str, ...], tuple[RouteRiskReason, ...]]:
         status = safety[node].status
         if status == "safe_within_horizon":
-            return (
+            return path, (
                 f"Destination chosen outside the modeled fire spread within the {hours} forecast "
                 f"(no modeled hazard on roads within {SAFETY_RADIUS_M:g} m of it).",
-            )
+            ), (risk_reason(
+                "outside_modeled_spread", "info", f"The destination is outside the modeled fire spread for {hours}.",
+            ),)
         if status == "unknown":
-            return (
+            return path, (
                 f"The forecast does not cover the surroundings of destination {goals[node].name}; "
                 "its exposure to the fire is unknown.",
-            )
-        return (at_risk_note(node, path),)
+            ), (risk_reason(
+                "destination_unknown_coverage", "caution", "The forecast does not cover the destination surroundings.",
+            ),)
+        note, reason = at_risk_note(node, path)
+        return path, (note,), (reason,)
 
     if command.destination_id is not None:
         route = search(set(goals))
         if isinstance(route, RoutePath):
-            return route, explain(route.destination_node, route)
-        return route, ()
+            return explain(route.destination_node, route)
+        return route, (), ()
 
     tiers = (
         {node for node in goals if safety[node].status == "safe_within_horizon"},
@@ -227,7 +300,7 @@ def _choose_route(
         if tier:
             route = search(tier)
             if isinstance(route, RoutePath):
-                return route, explain(route.destination_node, route)
+                return explain(route.destination_node, route)
     # At-risk destinations in arrival order: the first with ample clearance, else the first the hazard reaches
     # no earlier than the configured margin after arrival (last resort). Never one reached before that.
     remaining = {node for node in goals if safety[node].status == "at_risk"}
@@ -244,14 +317,20 @@ def _choose_route(
             last_resort = route
         remaining.discard(route.destination_node)
     if last_resort is not None:
+        note, reason = at_risk_note(last_resort.destination_node, last_resort)
         return last_resort, (
-            f"No destination outside the modeled fire spread is reachable within the {hours} forecast.",
-            at_risk_note(last_resort.destination_node, last_resort),
+            f"No destination outside the modeled fire spread is reachable within the {hours} forecast.", note,
+        ), (
+            risk_reason(
+                "fallback_destination", "caution", f"No destination outside the modeled spread is reachable within {hours}.",
+            ),
+            reason,
         )
     overall = search(set(goals))
     if isinstance(overall, RoutePath):
-        return "destinations_at_risk", (at_risk_note(overall.destination_node, overall),)
-    return overall, ()
+        note, reason = at_risk_note(overall.destination_node, overall)
+        return "destinations_at_risk", (note,), (reason,)
+    return overall, (), ()
 
 
 def evaluate_route(
@@ -269,23 +348,26 @@ def evaluate_route(
     )
 
     attachment: dict[str, float] = {}
+    origin_risk: tuple[RouteRiskReason, ...] = ()
 
-    def insufficient(reason: str) -> RouteUnavailable:
+    def insufficient(reason: str, code: RiskCode = "insufficient_data") -> RouteUnavailable:
         return RouteUnavailable(
             forecast_id=clock.forecast_id, status="insufficient_data", reason=reason, warnings=warnings, **attachment,
+            risk=route_risk((risk_reason(code, "caution", reason), *origin_risk)),
         )
 
     departure, subsecond, departure_s = route_departure(command.departure_time, clock.reference_time)
     if not 0 <= departure_s <= clock.horizon_s:
-        return insufficient("Departure is outside the published forecast horizon.")
+        return insufficient("Departure is outside the published forecast horizon.", "outside_forecast")
 
     resolved = resolve_origin(command, clock, departure_s, attach_m)
     if isinstance(resolved, str):
-        return insufficient(resolved)
+        return insufficient(resolved, "insufficient_data" if resolved == UNMATCHED_ORIGIN else "origin_outside_road_network")
     origin, attached = resolved
     if attached is not None:
         warnings = (*warnings, attachment_warning(attached.distance_m))
         attachment["origin_attachment_m"] = round(attached.distance_m, 1)
+        origin_risk = (attachment_risk(attached.distance_m),)
     node_at = unique_nodes(clock.graph)
 
     destination_ids = {item.destination_id for item in snapshot.destinations}
@@ -305,21 +387,23 @@ def evaluate_route(
             return (*warnings, *notes)
         return (*warnings[:-1], *notes, warnings[-1])
 
-    route, safety_notes = _choose_route(command, clock, origin, goals, departure_s, margin_s)
+    route, safety_notes, risks = _choose_route(command, clock, origin, goals, departure_s, margin_s)
     if route == "insufficient_data" or (route == "no_route" and unmapped):
         return insufficient("The available coverage, destination attachment or forecast horizon does not resolve a route.")
     if route == "no_route":
+        reason = "The known directed access and hazard restrictions rule out a route to the eligible destinations."
         return RouteUnavailable(
-            forecast_id=clock.forecast_id, status="no_route", warnings=warnings, **attachment,
-            reason="The known directed access and hazard restrictions rule out a route to the eligible destinations.",
+            forecast_id=clock.forecast_id, status="no_route", warnings=warnings, **attachment, reason=reason,
+            risk=route_risk((risk_reason("no_route", "unsafe", reason), *origin_risk)),
         )
     if route == "destinations_at_risk":
+        reason = (
+            "Every reachable destination is predicted to be reached by the modeled fire less than "
+            f"{FALLBACK_CLEARANCE_S / 60:g} min after arrival."
+        )
         return RouteUnavailable(
             forecast_id=clock.forecast_id, status="no_route", warnings=with_notes(safety_notes), **attachment,
-            reason=(
-                "Every reachable destination is predicted to be reached by the modeled fire less than "
-                f"{FALLBACK_CLEARANCE_S / 60:g} min after arrival."
-            ),
+            reason=reason, risk=route_risk((risk_reason("no_safe_route", "unsafe", reason), *risks, *origin_risk)),
         )
     if snapshot.inputs.scenario_type == "current":
         detections = [
@@ -335,7 +419,16 @@ def evaluate_route(
                 "starts from the detection point, so conditions next to it may be worse than modeled; keep away "
                 "from it if another way is possible."
             ))
+            risks = (*risks, risk_reason(
+                "near_active_detection", "caution",
+                f"The route passes about {round(closest, -1):.0f} m from a satellite fire detection.",
+            ))
     warnings = with_notes(safety_notes)
+    if snapshot.inputs.scenario_type in ("historical", "current"):
+        risks = (*risks, risk_reason(
+            "unverified_destination", "info", "The destination is a real place not officially verified as safe or open.",
+        ))
+    risks = (*risks, *origin_risk)
 
     duration = ceil(route.duration_s)
     try:
@@ -344,7 +437,7 @@ def evaluate_route(
         return insufficient("The arrival time cannot be represented by the public forecast clock.")
     gap = route.minimum_margin_s
     return RouteFound(
-        forecast_id=clock.forecast_id, status="route_found", warnings=warnings, **attachment,
+        forecast_id=clock.forecast_id, status="route_found", warnings=warnings, **attachment, risk=route_risk(risks),
         geometry=RouteLine(type="LineString", coordinates=route.coordinates),
         destination=goals[route.destination_node], distance_m=route.distance_m, duration_s=duration,
         estimated_arrival_time=arrival.isoformat(timespec="seconds").removesuffix("+00:00") + subsecond + "Z",

@@ -64,6 +64,12 @@ def test_live_demo_route_uses_sealed_fractional_bounds_and_reconstructs_geometry
     assert any("60 s" in item for item in body["warnings"])
     assert any("synthetic" in item for item in body["warnings"])
     assert "origin_attachment_m" not in body and not any("attached" in item for item in body["warnings"])
+    # The requested demo destination is reached by the modeled fire 36 min after arrival: a last-resort place.
+    assert any("at 12:38 UTC, only 36 min after the estimated arrival" in item for item in body["warnings"])
+    assert body["risk"] == {"level": "unsafe", "reasons": [{
+        "code": "destination_at_risk", "severity": "unsafe", "at": "2026-11-27T12:38:21Z",
+        "message": "The fire may reach the destination 36 min after arrival; do not stay there.",
+    }]}
     assert client.post("/api/routes", json=request).json() == body
 
 
@@ -85,19 +91,21 @@ def test_margin_json_decimal_is_conservative_even_for_a_representable_binary_val
     assert Fraction(str(_conservative_float(gap))) <= gap
 
 
-@pytest.mark.parametrize(("changes", "status"), [
-    ({"origin": {"type": "Point", "coordinates": [24.2, 49.2]}}, "insufficient_data"),
-    ({"origin": {"type": "Point", "coordinates": [24.021, 49.016]}}, "insufficient_data"),
-    ({"departure_time": "2026-11-27T11:59:59.9999999Z"}, "insufficient_data"),
-    ({"departure_time": "2026-11-27T13:00:00.0000001Z"}, "insufficient_data"),
-    ({"departure_time": "2026-11-27T12:40:00Z"}, "no_route"),
+@pytest.mark.parametrize(("changes", "status", "code", "level"), [
+    ({"origin": {"type": "Point", "coordinates": [24.2, 49.2]}}, "insufficient_data", "origin_outside_road_network", "caution"),
+    ({"origin": {"type": "Point", "coordinates": [24.021, 49.016]}}, "insufficient_data", "insufficient_data", "caution"),
+    ({"departure_time": "2026-11-27T11:59:59.9999999Z"}, "insufficient_data", "outside_forecast", "caution"),
+    ({"departure_time": "2026-11-27T13:00:00.0000001Z"}, "insufficient_data", "outside_forecast", "caution"),
+    ({"departure_time": "2026-11-27T12:40:00Z"}, "no_route", "no_route", "unsafe"),
 ])
-def test_unavailable_has_no_route_geometry(live, check_openapi, changes, status):
+def test_unavailable_has_no_route_geometry(live, check_openapi, changes, status, code, level):
     client, _, _, incident_id, forecast_id = live
     command = request_for(incident_id, forecast_id, **changes)
     response = client.post("/api/routes", json=command)
-    assert response.status_code == 200 and response.json()["status"] == status
-    assert set(response.json()) == {"forecast_id", "status", "reason", "warnings"}
+    body = response.json()
+    assert response.status_code == 200 and body["status"] == status
+    assert set(body) == {"forecast_id", "status", "reason", "warnings", "risk"}
+    assert body["risk"] == {"level": level, "reasons": [{"code": code, "severity": level, "message": body["reason"]}]}
     check_route_response(client, response, check_openapi, request=command)
 
 

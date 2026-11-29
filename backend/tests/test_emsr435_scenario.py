@@ -139,6 +139,15 @@ def test_full_historical_run_forecasts_and_routes(tmp_path, check_openapi) -> No
         assert any("not officially verified" in warning for warning in found["warnings"])
         assert all(item["status"] in ("route_found", "no_route", "insufficient_data") for item in outcomes.values())
         assert all(item.get("reason") for item in outcomes.values() if item["status"] != "route_found")
+        # Structured risk mirrors the warnings: a real, unverified destination is informational only.
+        assert found["risk"]["level"] == "safe", found["risk"]
+        assert [item["code"] for item in found["risk"]["reasons"]] == ["outside_modeled_spread", "unverified_destination"]
+        kopachi = outcomes["start_emsr435_kopachi"]
+        assert kopachi["status"] == "no_route", kopachi
+        assert kopachi["risk"]["level"] == "unsafe"
+        assert kopachi["risk"]["reasons"][0]["code"] == "no_route"
+        assert kopachi["risk"]["reasons"][0]["message"] == kopachi["reason"]
+        assert all("risk" in item for item in outcomes.values())
 
         # Points off the graph (a tapped map position or a GPS fix) attach to the nearest drivable road node.
         attached = {}
@@ -155,6 +164,10 @@ def test_full_historical_run_forecasts_and_routes(tmp_path, check_openapi) -> No
         assert all(0 < item["origin_attachment_m"] <= 1500 for item in attached.values()), attached
         assert any(item["status"] == "route_found" for item in attached.values()), attached
         assert all(any(w.startswith("Start attached") for w in item["warnings"]) for item in attached.values())
+        assert all(
+            any(reason["code"] == "access_leg_unevaluated" for reason in item["risk"]["reasons"]) for item in attached.values()
+        )
         far = {**body, "origin": {"type": "Point", "coordinates": [31.5, 52.5]}}
         outside = client.post("/api/routes", json=far).json()
         assert outside["status"] == "insufficient_data" and "origin_outside_road_network" in outside["reason"]
+        assert outside["risk"]["reasons"][0]["code"] == "origin_outside_road_network"

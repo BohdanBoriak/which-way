@@ -41,7 +41,9 @@ from app.location import (
     hazard_onset, position_problem, uncertainty_m,
 )
 from app.route_preview import explain_route
-from app.routes import RouteRequest, RouteResult, RouteUnavailable, evaluate_route, route_warnings
+from app.routes import (
+    RouteRequest, RouteResult, RouteUnavailable, evaluate_route, risk_reason, route_risk, route_warnings,
+)
 from app.scenarios import LIVE_PREFIX, ScenarioDetail, ScenarioSummary, load_scenarios
 
 
@@ -218,9 +220,10 @@ def create_app(
         clock = jobs.load_road_clock(job.forecast_id) if status is not None and status.status == "completed" else None
         if clock is None or clock.snapshot.inputs.scenario_id != job.scenario_id:
             clock = None
+            reason = "The completed forecast has no verified private Road Clock data."
             result = RouteUnavailable(
                 forecast_id=job.forecast_id, status="insufficient_data", warnings=route_warnings(margin_s),
-                reason="The completed forecast has no verified private Road Clock data.",
+                reason=reason, risk=route_risk((risk_reason("insufficient_data", "caution", reason),)),
             )
             selected_margin = margin_s
         else:

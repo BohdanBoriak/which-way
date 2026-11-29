@@ -44,6 +44,7 @@ def test_preview_lifecycle_uses_new_id_and_pins_margin_across_restart(tmp_path, 
         body = preview.json()
         explanation = body.pop("explanation")
         assert body == standard.json() and explanation["destination_id"] == body["destination"]["destination_id"]
+        assert body["risk"]["level"] in ("safe", "caution", "unsafe")  # the explanation path keeps the risk summary
         assert [item["strategy"] for item in explanation["comparisons"]] == ["fastest", "static", "adaptive"]
         assert {item["outcome"] for item in explanation["comparisons"]} == {"route_found"}
         assert {item["duration_s"] for item in explanation["comparisons"]} == {132}

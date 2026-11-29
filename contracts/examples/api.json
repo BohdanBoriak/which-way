@@ -469,7 +469,17 @@
         "duration_s": 300,
         "estimated_arrival_time": "2026-11-27T12:10:00Z",
         "minimum_time_margin_s": 120,
-        "warnings": ["Synthetic test route for UI development."]
+        "warnings": ["Synthetic test route for UI development."],
+        "risk": {
+          "level": "safe",
+          "reasons": [
+            {
+              "code": "outside_modeled_spread",
+              "severity": "info",
+              "message": "The destination is outside the modeled fire spread for 1 h."
+            }
+          ]
+        }
       }
     },
     "no_route": {
@@ -490,7 +500,17 @@
         "forecast_id": "forecast_demo_01",
         "status": "no_route",
         "reason": "The configured destination is unreachable at this departure time.",
-        "warnings": ["Synthetic test route for UI development."]
+        "warnings": ["Synthetic test route for UI development."],
+        "risk": {
+          "level": "unsafe",
+          "reasons": [
+            {
+              "code": "no_route",
+              "severity": "unsafe",
+              "message": "The configured destination is unreachable at this departure time."
+            }
+          ]
+        }
       }
     },
     "insufficient_data": {
@@ -511,7 +531,17 @@
         "forecast_id": "forecast_demo_01",
         "status": "insufficient_data",
         "reason": "Departure is outside the published forecast horizon.",
-        "warnings": ["Synthetic test route for UI development."]
+        "warnings": ["Synthetic test route for UI development."],
+        "risk": {
+          "level": "caution",
+          "reasons": [
+            {
+              "code": "outside_forecast",
+              "severity": "caution",
+              "message": "Departure is outside the published forecast horizon."
+            }
+          ]
+        }
       }
     },
     "route_found_attached_origin": {
@@ -558,7 +588,28 @@
         "warnings": [
           "Synthetic test route for UI development.",
           "Start attached to the nearest road node 31 m away; the access leg to it is not evaluated against the hazard."
-        ]
+        ],
+        "risk": {
+          "level": "unsafe",
+          "reasons": [
+            {
+              "code": "fallback_destination",
+              "severity": "caution",
+              "message": "No destination outside the modeled spread is reachable within 1 h."
+            },
+            {
+              "code": "destination_at_risk",
+              "severity": "unsafe",
+              "message": "The fire may reach the destination 36 min after arrival; do not stay there.",
+              "at": "2026-11-27T12:46:00Z"
+            },
+            {
+              "code": "access_leg_unevaluated",
+              "severity": "info",
+              "message": "The first 31 m to the road network are not checked against the fire."
+            }
+          ]
+        }
       }
     },
     "ewss_encode_request": {

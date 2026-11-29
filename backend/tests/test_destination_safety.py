@@ -222,3 +222,78 @@ def test_current_route_close_to_a_detection_is_flagged(clock):
     assert any(item.startswith("The route passes about 220 m from a satellite fire detection") for item in result.warnings)
     far = current(clock, [24.05, 48.95])
     assert not any("satellite fire detection" in item for item in evaluate_route(command(far), far, 60).warnings)
+
+
+def risk_of(result):
+    return result.risk.level, [(item.code, item.severity, item.at) for item in result.risk.reasons]
+
+
+def test_risk_mirrors_each_destination_tier(clock):
+    safe = evaluate_route(command(clock), clock, 60)
+    assert risk_of(safe) == ("safe", [("outside_modeled_spread", "info", None)])
+
+    ample = replace(only(clock, "destination_quick"), edges=exposures(qx_lower=5000.0))
+    assert risk_of(evaluate_route(command(ample), ample, 60)) == ("caution", [
+        ("fallback_destination", "caution", None), ("destination_at_risk", "caution", "2026-11-27T13:23:20Z"),
+    ])
+
+    tight = only(clock, "destination_quick")
+    last = evaluate_route(command(tight), tight, 60)
+    assert risk_of(last) == ("unsafe", [
+        ("fallback_destination", "caution", None), ("destination_at_risk", "unsafe", "2026-11-27T12:16:40Z"),
+    ])
+    assert last.risk.reasons[1].message == "The fire may reach the destination 15 min after arrival; do not stay there."
+
+    hopeless = replace(tight, edges=exposures(qx_lower=100.0))
+    refused = evaluate_route(command(hopeless), hopeless, 60)
+    assert risk_of(refused) == ("unsafe", [
+        ("no_safe_route", "unsafe", None), ("destination_at_risk", "unsafe", "2026-11-27T12:01:40Z"),
+    ])
+    assert refused.risk.reasons[0].message == refused.reason
+
+    explicit = evaluate_route(command(clock, destination_id="destination_quick"), clock, 60)
+    assert risk_of(explicit) == ("unsafe", [("destination_at_risk", "unsafe", "2026-11-27T12:16:40Z")])
+
+    # A side road F-Z without Road Clock coverage leaves the surroundings of F unknown; the road O-F stays clear.
+    far = only(clock, "destination_far")
+    graph = GRAPH.model_copy(update={"edges": (*GRAPH.edges, road("fz", "F", "Z", 600))})
+    inputs = far.snapshot.inputs.model_copy(update={"road_network": graph})
+    unknown = replace(far, snapshot=far.snapshot.model_copy(update={"inputs": inputs}), edges=exposures(
+        fz=RoadClockEdge("fz", "unknown", None, None),
+    ))
+    result = evaluate_route(command(unknown), unknown, 60)
+    assert result.status == "route_found"
+    assert risk_of(result) == ("caution", [("destination_unknown_coverage", "caution", None)])
+
+
+def test_risk_flags_detections_unverified_places_and_long_access_legs(clock):
+    from app.geodata.models import Observation
+
+    observation = Observation.model_validate({
+        "observation_id": "firms_test_001", "source_id": "firms_test", "observed_at": "2026-11-27T11:00:00Z",
+        "observation_type": "active_fire", "provenance": "observed",
+        "geometry": {"type": "Point", "coordinates": [24.003, 49.015]},
+    })
+    inputs = clock.snapshot.inputs.model_copy(update={"scenario_type": "current", "observations": (observation,)})
+    destinations = tuple(
+        item.model_copy(update={"verification_status": "unverified", "provenance": "observed"})
+        for item in clock.snapshot.destinations
+    )
+    near = replace(clock, snapshot=clock.snapshot.model_copy(update={"inputs": inputs, "destinations": destinations}))
+    result = evaluate_route(command(near), near, 60)
+    assert risk_of(result) == ("caution", [
+        ("outside_modeled_spread", "info", None), ("near_active_detection", "caution", None),
+        ("unverified_destination", "info", None),
+    ])
+    assert result.risk.reasons[1].message == "The route passes about 220 m from a satellite fire detection."
+
+    # Attachment: a short access leg is informational, a long one raises the level to caution.
+    short = evaluate_route(command(clock, origin={"type": "Point", "coordinates": [23.997, 49.0]}), clock, 60, 1500)
+    assert short.origin_attachment_m < 500
+    assert risk_of(short) == ("safe", [("outside_modeled_spread", "info", None), ("access_leg_unevaluated", "info", None)])
+    long = evaluate_route(command(clock, origin={"type": "Point", "coordinates": [23.99, 49.0]}), clock, 60, 1500)
+    assert long.origin_attachment_m > 500
+    assert risk_of(long) == (
+        "caution", [("outside_modeled_spread", "info", None), ("access_leg_unevaluated", "caution", None)],
+    )
+    assert f"{round(long.origin_attachment_m)} m" in long.risk.reasons[1].message

@@ -733,6 +733,70 @@ components:
         warnings:
           type: array
           items: { type: string, minLength: 1 }
+        risk:
+          $ref: '#/components/schemas/RouteRisk'
+          description: |
+            Optional structured summary of the same decisions that produce warnings and reason, so clients need
+            not parse warning text. Additive: warnings and reason are unchanged.
+    RouteRisk:
+      type: object
+      additionalProperties: false
+      required: [level, reasons]
+      properties:
+        level:
+          type: string
+          enum: [safe, caution, unsafe]
+          description: |
+            Highest severity over reasons (info counts as safe). safe needs a destination outside the modeled
+            spread within the horizon and no caution or unsafe reason.
+        reasons:
+          type: array
+          items: { $ref: '#/components/schemas/RouteRiskReason' }
+    RouteRiskReason:
+      type: object
+      additionalProperties: false
+      required: [code, severity, message]
+      properties:
+        code:
+          type: string
+          enum:
+            - outside_modeled_spread
+            - destination_at_risk
+            - fallback_destination
+            - destination_unknown_coverage
+            - near_active_detection
+            - access_leg_unevaluated
+            - unverified_destination
+            - no_safe_route
+            - no_route
+            - insufficient_data
+            - outside_forecast
+            - origin_outside_road_network
+          description: |
+            outside_modeled_spread (info): destination has no modeled hazard on roads near it within the horizon.
+            destination_at_risk: the modeled fire reaches the destination at `at`; caution when at least
+            60 min after the estimated arrival, unsafe for a last-resort choice (less than 60 min after arrival,
+            or, for a requested destination, before or right after it).
+            fallback_destination (caution): no destination outside the modeled spread is reachable.
+            destination_unknown_coverage (caution): the forecast does not cover the destination surroundings.
+            near_active_detection (caution): the route passes within 1 km of a satellite fire detection.
+            access_leg_unevaluated: the origin was attached to a road node (see origin_attachment_m); caution
+            beyond 500 m, info otherwise.
+            unverified_destination (info): historical or current scenario; the place is not officially verified.
+            no_safe_route (unsafe): every reachable destination is reached by the fire less than 60 min after
+            arrival. no_route (unsafe): access and hazard restrictions rule out a route.
+            insufficient_data, outside_forecast (departure outside the horizon), origin_outside_road_network
+            (caution): the data do not resolve a route; message repeats reason.
+        severity:
+          type: string
+          enum: [info, caution, unsafe]
+        message:
+          type: string
+          minLength: 1
+          description: Short English text; the frontend may localize by code instead.
+        at:
+          $ref: '#/components/schemas/UtcTime'
+          description: Modeled hazard time at the destination (destination_at_risk only); omitted otherwise.
     RouteFound:
       allOf:
         - $ref: '#/components/schemas/RouteOutcome'
