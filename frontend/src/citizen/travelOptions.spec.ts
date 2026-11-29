@@ -31,6 +31,15 @@ describe('travel mode selection', () => {
     expect(pick(withRisk(car, 'unsafe'), { ...unsupported, risk: undefined } as RouteResult)).toBe('walking')
   })
 
+  it('keeps the car when neither option is usable', () => {
+    const insufficient = cases.insufficient_data.response as RouteResult
+    const noRoute = cases.no_route.response as RouteResult
+    expect(pick(insufficient, { ...insufficient, travel_mode: 'walking' } as RouteResult)).toBe('driving')
+    expect(pick(withRisk(car, 'unsafe'), withRisk(walk, 'unsafe'))).toBe('driving')
+    expect(pick(noRoute, unsupported)).toBe('driving')
+    expect(travelOption('driving', insufficient)).toMatchObject({ available: true, label: 'Not enough data' })
+  })
+
   it('never selects an unsupported walking mode', () => {
     expect(modeSupported(unsupported)).toBe(false)
     expect(modeSupported(walk)).toBe(true)

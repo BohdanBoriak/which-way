@@ -75,7 +75,6 @@ $port = Get-EnvLocalValue 'WHICH_WAY_FRONTEND_PORT'
 if (-not $port) { $port = '8080' }
 Write-Host ''
 Write-Host "Citizen:  http://127.0.0.1:$port/"
-Write-Host "Demo:     http://127.0.0.1:$port/demo"
 Write-Host "Operator: http://127.0.0.1:$port/operator  (login from secrets\operator-password.txt)"
 
 if ($Public) {

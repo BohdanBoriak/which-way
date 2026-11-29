@@ -4,7 +4,6 @@ const copy = {
   stale: 'data is out of date',
   noGuarantee: 'No points does not mean no fire.',
   truncated: 'Showing {shown} of {count}. Zoom in to see all.',
-  source: 'Data source',
   low: 'low',
   nominal: 'nominal',
   high: 'high',
